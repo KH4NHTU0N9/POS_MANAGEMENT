@@ -1,38 +1,62 @@
+import { OrderStatus, OverrideAction, PayStatus, Prisma } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { requirePosPermission } from "@/lib/pos/auth";
+import { requirePermission } from "@/lib/auth/guard";
+import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
+import { isBranchScopeAllowed } from "@/lib/auth/policy";
+import { getClientIp } from "@/lib/auth/rate-limit";
+import { can } from "@/lib/auth/rbac";
+import { withSerializableRetry } from "@/lib/db-retry";
+import { toNumber } from "@/lib/format";
+import { mapPrismaError } from "@/lib/http";
 import { posError, posSuccess } from "@/lib/pos/http";
-import { calculateOrderTotals } from "@/lib/pos/order-pricing";
+import type { DiscountInput } from "@/lib/pos/pricing";
+import {
+  buildMergedOrderPricing,
+  calculateOrderTotalsInTx,
+  DiscountSchema,
+  emitOrderRealtime,
+  ORDER_FULL_INCLUDE,
+  PromotionCodeError,
+  serializeOrder,
+} from "@/app/api/orders/_serialize";
 
 export const runtime = "nodejs";
 
-export async function POST(_request: Request, ctx: { params: Promise<{ orderId: string }> }) {
-  const authResult = await requirePosPermission("order.write");
-  if (!authResult.ok) return authResult.response;
-  const auth = authResult.auth;
+const OrderIdSchema = z.string().uuid();
 
-  const { orderId } = await ctx.params;
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, branchId: auth.branchId },
-    select: { id: true },
-  });
-  if (!order) return posError("NOT_FOUND", "Order not found", 404);
+const RecalculateBodySchema = z
+  .object({
+    orderDiscount: DiscountSchema.optional(),
+    discount: DiscountSchema.optional(),
+    surcharge: z.number().finite().min(0).optional(),
+    promoCode: z.string().trim().max(64).nullable().optional(),
+    clearPromo: z.boolean().optional(),
+    expectedVersion: z.number().int().min(0).optional(),
+    overrideToken: z.string().trim().min(1).optional(),
+  })
+  .strict();
 
-  const { computed } = await calculateOrderTotals(order.id);
-  await prisma.order.update({
-    where: { id: order.id },
-    data: {
-      totalAmount: computed.grandTotal,
-      pricing: {
-        subtotal: computed.subtotal,
-        lineDiscountTotal: computed.lineDiscountTotal,
-        orderDiscountAmount: computed.orderDiscountAmount,
-        totalDiscount: computed.totalDiscount,
-        taxableAmount: computed.taxableAmount,
-        taxTotal: computed.taxTotal,
-        grandTotal: computed.grandTotal,
-      },
-    },
-  });
+class RecalculateError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
 
-  return posSuccess({ totals: computed });
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "RecalculateError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
 }
+
+function isNonZeroDiscount(discount: DiscountInput | undefined): boolean {
+  return Boolean(discount && discount.type !== "NONE" && discount.value > 0);
+}
+
