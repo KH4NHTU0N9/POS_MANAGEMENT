@@ -1,48 +1,103 @@
+import { OrderStatus, PaymentStatus, PayStatus } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { toNumber } from "@/lib/format";
+import { mapPrismaError } from "@/lib/http";
 import { requirePosPermission } from "@/lib/pos/auth";
 import { posError, posSuccess } from "@/lib/pos/http";
-import { calculateOrderTotals } from "@/lib/pos/order-pricing";
-import { PayStatus } from "@prisma/client";
+import {
+  calculateOrderTotalsInTx,
+  DiscountSchema,
+  PromotionCodeError,
+  type OrderPricingOverrides,
+} from "@/app/api/orders/_serialize";
 
 export const runtime = "nodejs";
 
-export async function GET(_request: Request, ctx: { params: Promise<{ orderId: string }> }) {
-  const authResult = await requirePosPermission("order.read");
-  if (!authResult.ok) return authResult.response;
-  const auth = authResult.auth;
+const OrderIdSchema = z.string().uuid();
 
-  const { orderId } = await ctx.params;
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, branchId: auth.branchId },
-    include: {
-      user: { select: { id: true } },
-    },
-  });
-  if (!order) return posError("NOT_FOUND", "Order not found", 404);
+const QuoteBodySchema = z
+  .object({
+    promoCode: z.string().trim().max(64).nullable().optional(),
+    clearPromo: z.boolean().optional(),
+    orderDiscount: DiscountSchema.optional(),
+    discount: DiscountSchema.optional(),
+    surcharge: z.number().finite().min(0).optional(),
+    customerTier: z.string().trim().max(64).nullable().optional(),
+    autoApplyPromotions: z.boolean().optional(),
+  })
+  .strict();
 
-  const { computed } = await calculateOrderTotals(order.id);
-  const paidAmount =
-    order.paymentStatus === PayStatus.PAID
-      ? computed.grandTotal
-      : order.paymentStatus === PayStatus.PARTIAL
-        ? Math.max(0, Math.round(order.totalAmount * 0.5))
-        : 0;
-  const remaining = Math.max(0, computed.grandTotal - paidAmount);
+function parseGetOverrides(request: Request):
+  | { ok: true; overrides: OrderPricingOverrides }
+  | { ok: false; response: Response } {
+  const url = new URL(request.url);
+  const overrides: OrderPricingOverrides = {};
 
-  return posSuccess({
-    orderId: order.id,
-    subtotal: computed.subtotal,
-    discount: computed.totalDiscount,
-    taxableAmount: computed.taxableAmount,
-    taxTotal: computed.taxTotal,
-    grandTotal: computed.grandTotal,
-    paidAmount,
-    remainingAmount: remaining,
-    suggestedAllocations: [
-      { method: "CASH", amount: remaining },
-      { method: "CARD", amount: 0 },
-      { method: "MOMO", amount: 0 },
-      { method: "VNPAY", amount: 0 },
-    ],
-  });
+  const rawClearPromo = url.searchParams.get("clearPromo")?.trim().toLowerCase();
+  if (rawClearPromo === "true" || rawClearPromo === "1") {
+    overrides.clearPromo = true;
+  }
+
+  if (url.searchParams.has("promoCode")) {
+    const rawCode = url.searchParams.get("promoCode")?.trim() ?? "";
+    if (rawCode.length > 64) {
+      return { ok: false, response: posError("VALIDATION_ERROR", "Invalid promoCode", 400) };
+    }
+    overrides.promoCode = rawCode.length > 0 ? rawCode : null;
+  }
+
+  if (url.searchParams.has("surcharge")) {
+    const rawSurcharge = Number(url.searchParams.get("surcharge"));
+    if (!Number.isFinite(rawSurcharge) || rawSurcharge < 0) {
+      return { ok: false, response: posError("VALIDATION_ERROR", "Invalid surcharge", 400) };
+    }
+    overrides.surcharge = rawSurcharge;
+  }
+
+  const rawDiscountType = (
+    url.searchParams.get("orderDiscountType") ?? url.searchParams.get("discountType")
+  )
+    ?.trim()
+    .toUpperCase();
+  if (rawDiscountType) {
+    if (rawDiscountType === "NONE") {
+      overrides.orderDiscount = { type: "NONE" };
+    } else if (rawDiscountType === "PERCENT" || rawDiscountType === "AMOUNT") {
+      const rawVal = Number(
+        url.searchParams.get("orderDiscountValue") ?? url.searchParams.get("discountValue") ?? "0",
+      );
+      const parsedDiscount = DiscountSchema.safeParse({ type: rawDiscountType, value: rawVal });
+      if (!parsedDiscount.success) {
+        return {
+          ok: false,
+          response: posError(
+            "VALIDATION_ERROR",
+            "Invalid orderDiscount parameters",
+            400,
+            parsedDiscount.error.flatten(),
+          ),
+        };
+      }
+      overrides.orderDiscount = parsedDiscount.data;
+    } else {
+      return {
+        ok: false,
+        response: posError("VALIDATION_ERROR", "Invalid orderDiscountType", 400),
+      };
+    }
+  }
+
+  if (url.searchParams.has("customerTier")) {
+    const rawTier = url.searchParams.get("customerTier")?.trim() ?? "";
+    overrides.customerTier = rawTier.length > 0 ? rawTier : null;
+  }
+
+  const rawAutoPromo = url.searchParams.get("autoApplyPromotions")?.trim().toLowerCase();
+  if (rawAutoPromo === "true" || rawAutoPromo === "1") {
+    overrides.autoApplyPromotions = true;
+  }
+
+  return { ok: true, overrides };
 }
+
