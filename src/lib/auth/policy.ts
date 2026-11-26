@@ -86,3 +86,83 @@ export function isBranchScopeAllowed(input: {
   return input.userBranchId === input.requestedBranchId;
 }
 
+export function canAssignRole(actorRole: Role, targetRole: Role): boolean {
+  if (actorRole === "ADMIN") return true;
+  if (actorRole === "MANAGER") return MANAGER_ASSIGNABLE_ROLES.has(targetRole);
+  return false;
+}
+
+function hasSequentialDigitRun(digits: string, minRunLength = 4): boolean {
+  if (digits.length < minRunLength) return false;
+  let ascRun = 1;
+  let descRun = 1;
+  for (let i = 1; i < digits.length; i += 1) {
+    const prev = digits.charCodeAt(i - 1);
+    const curr = digits.charCodeAt(i);
+    if (curr === prev + 1) {
+      ascRun += 1;
+      descRun = 1;
+    } else if (curr === prev - 1) {
+      descRun += 1;
+      ascRun = 1;
+    } else {
+      ascRun = 1;
+      descRun = 1;
+    }
+    if (ascRun >= minRunLength || descRun >= minRunLength) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Detects trivially guessable POS PINs (blocklist, all-identical digits, repeated 2-3 digit
+ * blocks, or strictly ascending/descending consecutive digit sequences of length >= 4).
+ */
+export function isWeakPin(pin: string): boolean {
+  const trimmed = pin.trim();
+  if (trimmed.length === 0) return true;
+  if (COMMON_WEAK_PINS.has(trimmed)) return true;
+  if (/^(\d)\1+$/.test(trimmed)) return true;
+  if (/^(\d{2,3})\1+$/.test(trimmed)) return true;
+  if (/^\d+$/.test(trimmed) && hasSequentialDigitRun(trimmed, 4)) return true;
+  return false;
+}
+
+export function validatePinPolicy(pin: string): PolicyValidationResult {
+  if (typeof pin !== "string" || !/^\d{6,16}$/.test(pin)) {
+    return {
+      ok: false,
+      error: "Mã PIN phải gồm từ 6 đến 16 chữ số (0-9).",
+    };
+  }
+  if (isWeakPin(pin)) {
+    return {
+      ok: false,
+      error: "Mã PIN quá yếu (không dùng số lặp lại, mẫu lặp hoặc dãy số liên tiếp).",
+    };
+  }
+  return { ok: true };
+}
+
+export function validatePasswordPolicy(password: string, role?: Role): PolicyValidationResult {
+  const isPrivileged = role === "ADMIN" || role === "MANAGER";
+  const minLength = isPrivileged ? 12 : 8;
+
+  if (typeof password !== "string" || password.trim().length === 0 || password.length < minLength) {
+    return {
+      ok: false,
+      error: isPrivileged
+        ? "Mật khẩu Quản trị/Quản lý phải có ít nhất 12 ký tự."
+        : "Mật khẩu phải có ít nhất 8 ký tự.",
+    };
+  }
+  if (password.length > 128) {
+    return {
+      ok: false,
+      error: "Mật khẩu tối đa 128 ký tự.",
+    };
+  }
+  return { ok: true };
+}
