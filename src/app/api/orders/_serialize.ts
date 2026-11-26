@@ -347,3 +347,349 @@ export async function authenticateStaffOrQr(
   };
 }
 
+export async function getAllowNegativeStock(tx: DbTx, branchId: string): Promise<boolean> {
+  const settings = await tx.branchSetting.findMany({
+    where: {
+      branchId,
+      key: { in: ["allow_negative_stock", "inventory.allow_negative"] },
+    },
+    select: { key: true, value: true, enabled: true },
+  });
+
+  const preferred =
+    settings.find((s) => s.key === "allow_negative_stock") ??
+    settings.find((s) => s.key === "inventory.allow_negative");
+
+  if (!preferred) return false;
+  if (!preferred.enabled) return false;
+  const val = preferred.value.trim().toLowerCase();
+  return val === "true" || val === "1" || val === "yes" || val === "bật";
+}
+
+export async function freeTableIfSafe(
+  tx: DbTx,
+  tableId: string | null | undefined,
+  excludeOrderId: string,
+): Promise<boolean> {
+  if (!tableId) return false;
+
+  const remainingActive = await tx.order.count({
+    where: {
+      tableId,
+      id: { not: excludeOrderId },
+      status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+      paymentStatus: { not: PayStatus.PAID },
+    },
+  });
+
+  if (remainingActive === 0) {
+    await tx.table.update({
+      where: { id: tableId },
+      data: { status: TableStatus.AVAILABLE },
+    });
+    return true;
+  }
+
+  return false;
+}
+
+export async function restoreOrderInventoryAll(
+  tx: DbTx,
+  params: { branchId: string; orderId: string; userId?: string },
+) {
+  await restoreInventory(tx, params);
+
+  const subDocs = await tx.inventoryTransaction.findMany({
+    where: {
+      branchId: params.branchId,
+      type: TransactionType.SALE,
+      documentId: { startsWith: `${params.orderId}:` },
+    },
+    distinct: ["documentId"],
+    select: { documentId: true },
+  });
+
+  for (const row of subDocs) {
+    if (row.documentId) {
+      await restoreInventory(tx, {
+        branchId: params.branchId,
+        orderId: row.documentId,
+        userId: params.userId,
+      });
+    }
+  }
+}
+
+export async function recordPaidOrderLedger(
+  tx: DbTx,
+  params: {
+    orderId: string;
+    branchId: string;
+    grandTotal: number;
+    taxTotal: number;
+    paymentMethod: PaymentMethod;
+    partnerName: string;
+    userId?: string | null;
+  },
+) {
+  const safeGrandTotal = Math.max(0, Math.round(params.grandTotal));
+  const safeTaxTotal = Math.max(0, Math.min(safeGrandTotal, Math.round(params.taxTotal)));
+  const netRevenue = Math.max(0, safeGrandTotal - safeTaxTotal);
+  const shortId = params.orderId.slice(0, 8).toUpperCase();
+  const cashCode = `PT-${shortId}`;
+  const docCode = `HD-${shortId}`;
+
+  const existingCash = await tx.cashEntry.findFirst({
+    where: {
+      branchId: params.branchId,
+      OR: [
+        { code: cashCode },
+        {
+          orderId: params.orderId,
+          type: CashEntryType.INCOME,
+          status: CashEntryStatus.ACTIVE,
+        },
+      ],
+    },
+    select: { id: true },
+  });
+
+  if (!existingCash && safeGrandTotal > 0) {
+    await tx.cashEntry.create({
+      data: {
+        branchId: params.branchId,
+        code: cashCode,
+        type: CashEntryType.INCOME,
+        category: "Bán hàng",
+        partner: params.partnerName,
+        amount: safeGrandTotal,
+        createdDate: getVnDateKey(),
+        note: `Thu tiền đơn hàng #${shortId} (${params.paymentMethod})`,
+        status: CashEntryStatus.ACTIVE,
+        orderId: params.orderId,
+        userId: params.userId ?? null,
+      },
+    });
+  }
+
+  const existingAccounting = await tx.accountingEntry.findFirst({
+    where: {
+      branchId: params.branchId,
+      orderId: params.orderId,
+    },
+    select: { id: true },
+  });
+
+  if (!existingAccounting && safeGrandTotal > 0) {
+    const debitAccount = params.paymentMethod === PaymentMethod.CASH ? "1111" : "1121";
+    const entries: Prisma.AccountingEntryCreateManyInput[] = [];
+
+    if (netRevenue > 0) {
+      entries.push({
+        branchId: params.branchId,
+        doc: docCode,
+        debit: debitAccount,
+        credit: "5111",
+        amount: netRevenue,
+        note: `Doanh thu bán hàng đơn #${shortId}`,
+        orderId: params.orderId,
+      });
+    }
+
+    if (safeTaxTotal > 0) {
+      entries.push({
+        branchId: params.branchId,
+        doc: docCode,
+        debit: debitAccount,
+        credit: "33311",
+        amount: safeTaxTotal,
+        note: `Thuế GTGT đầu ra đơn #${shortId}`,
+        orderId: params.orderId,
+      });
+    }
+
+    if (entries.length > 0) {
+      await tx.accountingEntry.createMany({ data: entries });
+    }
+  }
+}
+
+export function extractPricingRecord(pricing: unknown): Record<string, unknown> {
+  if (pricing && typeof pricing === "object" && !Array.isArray(pricing)) {
+    return { ...(pricing as Record<string, unknown>) };
+  }
+  return {};
+}
+
+export function buildMergedOrderPricing(
+  existingPricing: unknown,
+  computed: OrderPricingResult,
+  options?: {
+    orderDiscount?: DiscountInput;
+    surcharge?: number;
+    promoCode?: string | null;
+    appliedPromotions?: AppliedPromotion[];
+    channel?: SaleChannel;
+    customerId?: string | null;
+    guestCount?: number;
+    priceBookId?: string | null;
+    note?: string | null;
+  },
+): Prisma.InputJsonValue {
+  const prev = extractPricingRecord(existingPricing);
+  const surchargeAlreadyIncluded = Math.max(0, Math.round(computed.surcharge ?? 0));
+  const surcharge =
+    options?.surcharge !== undefined
+      ? Math.max(0, Math.round(options.surcharge))
+      : surchargeAlreadyIncluded > 0
+        ? surchargeAlreadyIncluded
+        : Math.max(0, Math.round(toNumber(prev.surcharge, 0)));
+  const orderDiscount = options?.orderDiscount ?? parseDiscountSafe(prev.orderDiscount);
+  const finalGrandTotal = Math.max(0, computed.grandTotal - surchargeAlreadyIncluded + surcharge);
+
+  const promoCode =
+    options?.promoCode !== undefined
+      ? options.promoCode
+      : computed.promotionDiscount > 0 && typeof prev.promoCode === "string"
+        ? prev.promoCode
+        : null;
+  const appliedPromotions =
+    options?.appliedPromotions !== undefined
+      ? options.appliedPromotions
+      : computed.promotionDiscount > 0 && Array.isArray(prev.appliedPromotions)
+        ? prev.appliedPromotions
+        : [];
+
+  return {
+    ...prev,
+    ...(options?.channel !== undefined ? { channel: options.channel } : {}),
+    ...(options?.customerId !== undefined ? { customerId: options.customerId } : {}),
+    ...(options?.guestCount !== undefined ? { guestCount: options.guestCount } : {}),
+    ...(options?.priceBookId !== undefined ? { priceBookId: options.priceBookId } : {}),
+    ...(options?.note !== undefined ? { note: options.note } : {}),
+    orderDiscount,
+    surcharge,
+    promoCode,
+    appliedPromotions,
+    subtotal: computed.subtotal,
+    lineDiscountTotal: computed.lineDiscountTotal,
+    promotionDiscount: computed.promotionDiscount,
+    orderDiscountAmount: computed.orderDiscountAmount,
+    totalDiscount: computed.totalDiscount,
+    serviceChargeRate: computed.serviceChargeRate,
+    serviceChargeAmount: computed.serviceChargeAmount,
+    taxInclusive: computed.taxInclusive,
+    taxableAmount: computed.taxableAmount,
+    taxTotal: computed.taxTotal,
+    totalTax: computed.taxTotal,
+    taxBreakdown: computed.taxBreakdown,
+    grandTotal: finalGrandTotal,
+    totalAmount: finalGrandTotal,
+  } as Prisma.InputJsonValue;
+}
+
+async function resolveMenuTaxRateMap(
+  branchId: string | null,
+  allowFallback: boolean,
+): Promise<Map<string, number>> {
+  if (branchId) {
+    return getTaxRateMapInTx(prisma, branchId);
+  }
+  if (!allowFallback) return new Map();
+
+  const firstBranch = await prisma.branch.findFirst({
+    where: { isActive: true },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  if (!firstBranch) return new Map();
+  return getTaxRateMapInTx(prisma, firstBranch.id);
+}
+
+export async function loadMenuProducts(options: {
+  branchId: string | null;
+  includeInactive: boolean;
+  allowAnyActivePriceBookFallback: boolean;
+}) {
+  const { branchId, includeInactive, allowAnyActivePriceBookFallback } = options;
+
+  const products = await prisma.product.findMany({
+    where: includeInactive ? {} : { isActive: true },
+    include: {
+      category: true,
+      variants: {
+        where: includeInactive ? {} : { isActive: true },
+        orderBy: { id: "asc" },
+      },
+      modifierGroups: {
+        include: {
+          options: {
+            orderBy: { name: "asc" },
+          },
+        },
+        orderBy: { name: "asc" },
+      },
+    },
+    orderBy: { name: "asc" },
+  });
+
+  const allVariantIds = products.flatMap((p) => p.variants.map((v) => v.id));
+  const [priceMap, taxRateMap] = await Promise.all([
+    resolvePricesMap(branchId, allVariantIds),
+    resolveMenuTaxRateMap(branchId, allowAnyActivePriceBookFallback),
+  ]);
+
+  if (allowAnyActivePriceBookFallback && allVariantIds.length > 0) {
+    const missingVariantIds = allVariantIds.filter((id) => (priceMap.get(id) ?? 0) <= 0);
+    if (missingVariantIds.length > 0) {
+      const fallbackEntries = await prisma.priceBookEntry.findMany({
+        where: {
+          variantId: { in: missingVariantIds },
+          priceBook: { isActive: true },
+        },
+        orderBy: { priceBook: { id: "asc" } },
+        select: { variantId: true, price: true },
+      });
+
+      for (const entry of fallbackEntries) {
+        if ((priceMap.get(entry.variantId) ?? 0) <= 0) {
+          priceMap.set(entry.variantId, toNumber(entry.price, 0));
+        }
+      }
+    }
+  }
+
+  return products.map((p) => {
+    const resolvedTaxRate = taxRateMap.get(p.taxCategoryId) ?? 0;
+
+    const variants = p.variants.map((v) => ({
+      ...v,
+      isAvailable: v.isAvailable,
+      price: toNumber(priceMap.get(v.id), 0),
+    }));
+
+    const modifierGroups = p.modifierGroups.map((g) => ({
+      ...g,
+      options: g.options.map((opt) => ({
+        ...opt,
+        isAvailable: opt.isAvailable,
+        isDefault: opt.isDefault,
+        extraPrice: toNumber(opt.extraPrice, 0),
+        materialAmount: opt.materialAmount !== null ? toNumber(opt.materialAmount, 0) : null,
+      })),
+    }));
+
+    return {
+      ...p,
+      taxCategoryId: p.taxCategoryId,
+      taxRate: resolvedTaxRate,
+      category: p.category.name,
+      categoryName: p.category.name,
+      station: p.kitchenStation,
+      kitchenStation: p.kitchenStation,
+      price: toNumber(variants[0]?.price, 0),
+      variants,
+      modifierGroups,
+    };
+  });
+}
