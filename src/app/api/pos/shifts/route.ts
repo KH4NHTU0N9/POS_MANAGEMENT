@@ -522,3 +522,525 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const authResult = await authenticateShiftUser();
+  if (!authResult.ok) return authResult.response;
+  const auth = authResult.auth;
+
+  const parsed = await parseJsonBody(request, PostShiftSchema);
+  if (!parsed.ok) return parsed.response;
+  const data = parsed.data;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(
+    auth,
+    data.branchId ?? url.searchParams.get("branchId"),
+  );
+  if (!branchScope.ok) return branchScope.response;
+
+  const branchId = branchScope.branchId;
+  const ipAddress = getClientIp(request);
+
+  if (data.action === "OPEN") {
+    if (!can(auth.role, "shift.manage")) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    try {
+      const shift = await withSerializableRetry(() =>
+        prisma.$transaction(async (tx) => {
+          // Serialize shift creation per branch to enforce at most one OPEN shift
+          await tx.$queryRaw(
+            Prisma.sql`SELECT "id" FROM "Branch" WHERE "id" = ${branchId} FOR UPDATE`,
+          );
+
+          const existingOpen = await tx.shift.findFirst({
+            where: { branchId, status: ShiftStatus.OPEN },
+            select: { id: true },
+          });
+          if (existingOpen) {
+            throw new ShiftRouteError(
+              409,
+              "SHIFT_ALREADY_OPEN",
+              "Chi nhánh đang có ca làm việc đang mở. Vui lòng chốt ca trước khi mở ca mới.",
+              { activeShiftId: existingOpen.id },
+            );
+          }
+
+          const created = await tx.shift.create({
+            data: {
+              branchId,
+              openedByUserId: auth.userId,
+              status: ShiftStatus.OPEN,
+              openingFloat: roundMoney(data.openingFloat),
+              notes: data.notes && data.notes.length > 0 ? data.notes : null,
+            },
+            include: SHIFT_INCLUDE,
+          });
+
+          const serialized = serializeShift(created, { revealExpected: false });
+
+          await tx.auditLog.create({
+            data: {
+              branchId,
+              userId: auth.userId,
+              action: "shift.open",
+              entity: "Shift",
+              entityId: created.id,
+              newValue: toAuditJson({
+                shiftId: created.id,
+                openingFloat: serialized.openingFloat,
+                notes: serialized.notes,
+              }),
+              ipAddress,
+            },
+          });
+
+          return serialized;
+        }),
+      );
+
+      return Response.json({ shift }, { status: 201 });
+    } catch (error) {
+      return handleShiftError(error, "pos.shifts.POST.OPEN");
+    }
+  }
+
+  // Action === "DRAWER_EVENT"
+  const isNoSale = data.type === CashDrawerEventType.NO_SALE;
+  if (isNoSale) {
+    if (
+      !can(auth.role, "drawer.open_no_sale") &&
+      !can(auth.role, "shift.manage") &&
+      !can(auth.role, "order.checkout")
+    ) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
+  } else {
+    if (!can(auth.role, "shift.manage")) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (data.amount === undefined || data.amount <= 0) {
+      return Response.json(
+        { error: "Số tiền thu/chi két phải lớn hơn 0" },
+        { status: 400 },
+      );
+    }
+    if (!data.reason || data.reason.trim().length < 2) {
+      return Response.json(
+        { error: "Vui lòng nhập lý do phát sinh két tiền" },
+        { status: 400 },
+      );
+    }
+  }
+
+  try {
+    const result = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        let lockedShiftId: string | null = null;
+        if (data.shiftId) {
+          const rows = await tx.$queryRaw<Array<{ id: string }>>(
+            Prisma.sql`
+              SELECT "id" FROM "Shift"
+              WHERE "id" = ${data.shiftId} AND "branchId" = ${branchId}
+              FOR UPDATE
+            `,
+          );
+          lockedShiftId = rows[0]?.id ?? null;
+        } else {
+          const rows = await tx.$queryRaw<Array<{ id: string }>>(
+            Prisma.sql`
+              SELECT "id" FROM "Shift"
+              WHERE "branchId" = ${branchId} AND "status" = 'OPEN'
+              ORDER BY "openedAt" DESC
+              LIMIT 1
+              FOR UPDATE
+            `,
+          );
+          lockedShiftId = rows[0]?.id ?? null;
+        }
+
+        if (!lockedShiftId) {
+          throw new ShiftRouteError(
+            409,
+            "NO_OPEN_SHIFT",
+            "Không có ca làm việc đang mở tại chi nhánh này",
+          );
+        }
+
+        const shift = await tx.shift.findFirst({
+          where: { id: lockedShiftId, branchId },
+          select: { id: true, status: true },
+        });
+        if (!shift || shift.status !== ShiftStatus.OPEN) {
+          throw new ShiftRouteError(
+            409,
+            "SHIFT_NOT_OPEN",
+            "Ca làm việc đã đóng, không thể ghi nhận sự kiện két tiền",
+          );
+        }
+
+        let approvedByUserId: string | null = null;
+
+        if (isNoSale) {
+          const hasDirectPermission = can(auth.role, "drawer.open_no_sale");
+          if (data.overrideToken) {
+            const consumed = await consumeOverrideApproval(tx, {
+              overrideToken: data.overrideToken,
+              branchId,
+              action: OverrideAction.NO_SALE_DRAWER,
+              resourceType: "Shift",
+              resourceId: shift.id,
+            });
+            approvedByUserId = consumed.approvedByUserId;
+          } else if (hasDirectPermission) {
+            approvedByUserId = auth.userId;
+          } else {
+            throw new ShiftRouteError(
+              403,
+              "OVERRIDE_REQUIRED",
+              "Mở két không phát sinh giao dịch yêu cầu quyền quản lý hoặc mã PIN phê duyệt.",
+              { action: OverrideAction.NO_SALE_DRAWER, shiftId: shift.id },
+            );
+          }
+        }
+
+        const cleanReason =
+          data.reason && data.reason.trim().length > 0
+            ? data.reason.trim()
+            : isNoSale
+              ? "Mở két không bán hàng (No Sale)"
+              : null;
+
+        const amountValue = isNoSale ? null : roundMoney(data.amount!);
+
+        const drawerEvent = await tx.cashDrawerEvent.create({
+          data: {
+            shiftId: shift.id,
+            branchId,
+            userId: auth.userId,
+            type: data.type,
+            reason: cleanReason,
+            approvedByUserId,
+            amount: amountValue,
+          },
+          include: {
+            user: { select: { id: true, name: true } },
+            approvedBy: { select: { id: true, name: true } },
+          },
+        });
+
+        let createdCashEntry: {
+          id: string;
+          code: string;
+          type: CashEntryType;
+          amount: number;
+        } | null = null;
+
+        if (!isNoSale && amountValue !== null && amountValue > 0) {
+          const cashEntryType =
+            data.type === CashDrawerEventType.PAY_IN
+              ? CashEntryType.INCOME
+              : CashEntryType.EXPENSE;
+          const codePrefix =
+            data.type === CashDrawerEventType.PAY_IN
+              ? "PT-CA"
+              : data.type === CashDrawerEventType.CASH_DROP
+                ? "PC-DROP"
+                : "PC-CA";
+          const cashCode = `${codePrefix}-${drawerEvent.id.slice(0, 8).toUpperCase()}`;
+          const category =
+            data.type === CashDrawerEventType.PAY_IN
+              ? "Nộp tiền két (Pay In)"
+              : data.type === CashDrawerEventType.CASH_DROP
+                ? "Rút tiền két an toàn (Cash Drop)"
+                : "Chi tiền két (Pay Out)";
+
+          const cashEntry = await tx.cashEntry.create({
+            data: {
+              branchId,
+              code: cashCode,
+              type: cashEntryType,
+              category,
+              partner: auth.name && auth.name.trim().length > 0 ? auth.name.trim() : "Thu ngân ca",
+              amount: amountValue,
+              createdDate: getVnDateKey(),
+              note: `[Ca ${shift.id.slice(0, 8).toUpperCase()}] ${cleanReason ?? ""}`.trim(),
+              status: CashEntryStatus.ACTIVE,
+              userId: auth.userId,
+            },
+            select: {
+              id: true,
+              code: true,
+              type: true,
+              amount: true,
+            },
+          });
+
+          createdCashEntry = {
+            id: cashEntry.id,
+            code: cashEntry.code,
+            type: cashEntry.type,
+            amount: toNumber(cashEntry.amount, 0),
+          };
+        }
+
+        const serializedEvent = serializeDrawerEvent(drawerEvent);
+
+        await tx.auditLog.create({
+          data: {
+            branchId,
+            userId: auth.userId,
+            action: `shift.drawer_${data.type.toLowerCase()}`,
+            entity: "CashDrawerEvent",
+            entityId: drawerEvent.id,
+            newValue: toAuditJson({
+              ...serializedEvent,
+              cashEntryId: createdCashEntry?.id ?? null,
+              cashEntryCode: createdCashEntry?.code ?? null,
+            }),
+            ipAddress,
+          },
+        });
+
+        return {
+          event: serializedEvent,
+          cashEntry: createdCashEntry,
+        };
+      }),
+    );
+
+    return Response.json(result, { status: 201 });
+  } catch (error) {
+    return handleShiftError(error, "pos.shifts.POST.DRAWER_EVENT");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const authResult = await authenticateShiftUser();
+  if (!authResult.ok) return authResult.response;
+  const auth = authResult.auth;
+
+  const parsed = await parseJsonBody(request, PatchShiftSchema);
+  if (!parsed.ok) return parsed.response;
+  const data = parsed.data;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(
+    auth,
+    data.branchId ?? url.searchParams.get("branchId"),
+  );
+  if (!branchScope.ok) return branchScope.response;
+
+  const branchId = branchScope.branchId;
+  const ipAddress = getClientIp(request);
+
+  if (data.action === "CLOSE") {
+    if (!can(auth.role, "shift.manage")) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    try {
+      const zReportResult = await withSerializableRetry(() =>
+        prisma.$transaction(async (tx) => {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string }>>(
+            Prisma.sql`
+              SELECT "id" FROM "Shift"
+              WHERE "id" = ${data.shiftId} AND "branchId" = ${branchId}
+              FOR UPDATE
+            `,
+          );
+          if (lockedRows.length === 0) {
+            throw new ShiftRouteError(
+              404,
+              "NOT_FOUND",
+              "Không tìm thấy ca làm việc trong chi nhánh này",
+            );
+          }
+
+          const shift = await tx.shift.findFirst({
+            where: { id: data.shiftId, branchId },
+            select: {
+              id: true,
+              branchId: true,
+              status: true,
+              openingFloat: true,
+              openedAt: true,
+              notes: true,
+            },
+          });
+          if (!shift) {
+            throw new ShiftRouteError(
+              404,
+              "NOT_FOUND",
+              "Không tìm thấy ca làm việc trong chi nhánh này",
+            );
+          }
+          if (shift.status !== ShiftStatus.OPEN) {
+            throw new ShiftRouteError(
+              409,
+              "SHIFT_ALREADY_CLOSED",
+              "Ca làm việc này đã được chốt trước đó",
+            );
+          }
+
+          const now = new Date();
+          const { expectedCash, tenderSummary } = await computeShiftTenderSummary(
+            tx,
+            shift,
+            now,
+          );
+          const countedCash = roundMoney(data.countedCash);
+          const cashVariance = roundMoney(countedCash - expectedCash);
+
+          const nextNotes =
+            data.notes !== undefined
+              ? data.notes && data.notes.length > 0
+                ? data.notes
+                : null
+              : shift.notes;
+
+          const closedShift = await tx.shift.update({
+            where: { id: shift.id },
+            data: {
+              status: ShiftStatus.CLOSED,
+              closedByUserId: auth.userId,
+              closedAt: now,
+              expectedCash,
+              countedCash,
+              cashVariance,
+              tenderSummary: toAuditJson(tenderSummary),
+              notes: nextNotes,
+            },
+            include: SHIFT_INCLUDE,
+          });
+
+          const serialized = serializeShift(closedShift, { revealExpected: true });
+
+          await tx.auditLog.create({
+            data: {
+              branchId,
+              userId: auth.userId,
+              action: "shift.close",
+              entity: "Shift",
+              entityId: closedShift.id,
+              newValue: toAuditJson({
+                shiftId: closedShift.id,
+                expectedCash,
+                countedCash,
+                cashVariance,
+                tenderSummary,
+                notes: nextNotes,
+              }),
+              ipAddress,
+            },
+          });
+
+          return {
+            shift: serialized,
+            expectedCash,
+            countedCash,
+            cashVariance,
+            tenderSummary,
+          };
+        }),
+      );
+
+      return Response.json(zReportResult);
+    } catch (error) {
+      return handleShiftError(error, "pos.shifts.PATCH.CLOSE");
+    }
+  }
+
+  // Action === "REVIEW"
+  const isSupervisor =
+    (auth.role === Role.ADMIN || auth.role === Role.MANAGER) &&
+    (can(auth.role, "audit.read") || can(auth.role, "admin.read"));
+  if (!isSupervisor) {
+    return Response.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  try {
+    const shift = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const lockedRows = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`
+            SELECT "id" FROM "Shift"
+            WHERE "id" = ${data.shiftId} AND "branchId" = ${branchId}
+            FOR UPDATE
+          `,
+        );
+        if (lockedRows.length === 0) {
+          throw new ShiftRouteError(
+            404,
+            "NOT_FOUND",
+            "Không tìm thấy ca làm việc trong chi nhánh này",
+          );
+        }
+
+        const existing = await tx.shift.findFirst({
+          where: { id: data.shiftId, branchId },
+          select: { id: true, status: true, notes: true },
+        });
+        if (!existing) {
+          throw new ShiftRouteError(
+            404,
+            "NOT_FOUND",
+            "Không tìm thấy ca làm việc trong chi nhánh này",
+          );
+        }
+        if (existing.status === ShiftStatus.OPEN) {
+          throw new ShiftRouteError(
+            409,
+            "SHIFT_STILL_OPEN",
+            "Không thể duyệt ca làm việc chưa đóng",
+          );
+        }
+        if (existing.status === ShiftStatus.REVIEWED) {
+          throw new ShiftRouteError(
+            409,
+            "SHIFT_ALREADY_REVIEWED",
+            "Ca làm việc này đã được duyệt trước đó",
+          );
+        }
+
+        const nextNotes =
+          data.notes !== undefined
+            ? data.notes && data.notes.length > 0
+              ? data.notes
+              : null
+            : existing.notes;
+
+        const reviewed = await tx.shift.update({
+          where: { id: existing.id },
+          data: {
+            status: ShiftStatus.REVIEWED,
+            notes: nextNotes,
+          },
+          include: SHIFT_INCLUDE,
+        });
+
+        const serialized = serializeShift(reviewed, { revealExpected: true });
+
+        await tx.auditLog.create({
+          data: {
+            branchId,
+            userId: auth.userId,
+            action: "shift.review",
+            entity: "Shift",
+            entityId: reviewed.id,
+            oldValue: toAuditJson({ status: existing.status, notes: existing.notes }),
+            newValue: toAuditJson({ status: reviewed.status, notes: nextNotes }),
+            ipAddress,
+          },
+        });
+
+        return serialized;
+      }),
+    );
+
+    return Response.json({ shift });
+  } catch (error) {
+    return handleShiftError(error, "pos.shifts.PATCH.REVIEW");
+  }
+}
