@@ -20,3 +20,277 @@ type MenuCatalogPanelProps = {
   onToggleVariant86: (variant: PosVariant, productName: string) => void;
 };
 
+export function MenuCatalogPanel({
+  products,
+  draftLines,
+  searchQuery,
+  onSearchQueryChange,
+  searchInputRef,
+  loadingData,
+  visible,
+  canManage86,
+  toggling86Id,
+  onProductClick,
+  onSkuEnterAdd,
+  onToggleVariant86,
+}: MenuCatalogPanelProps) {
+  const [activeCategory, setActiveCategory] = useState("all");
+  const [eightySixMode, setEightySixMode] = useState(false);
+
+  const categories = useMemo(
+    () => ["all", ...new Set(products.map((p) => p.category))],
+    [products],
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((product) => {
+      const byCategory = activeCategory === "all" || product.category === activeCategory;
+      const bySearch =
+        !q ||
+        product.name.toLowerCase().includes(q) ||
+        (product.variants ?? []).some((v) => v.sku.toLowerCase().includes(q));
+      return byCategory && bySearch;
+    });
+  }, [activeCategory, products, searchQuery]);
+
+  const cartQtyByProduct = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const line of draftLines) {
+      const pid = line.variant.product.id;
+      map.set(pid, (map.get(pid) ?? 0) + line.quantity);
+    }
+    return map;
+  }, [draftLines]);
+
+  return (
+    <main
+      className={`min-h-0 flex-col bg-white ${
+        visible ? "flex" : "hidden xl:flex"
+      }`}
+    >
+      {/* Search + 1-tap 86 Toggle Row */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-2">
+        <div className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-slate-300 bg-white px-2.5 focus-within:border-[#0066cc] focus-within:ring-2 focus-within:ring-blue-100 transition">
+          <Search size={15} className="shrink-0 text-slate-400" />
+          <input
+            ref={searchInputRef}
+            value={searchQuery}
+            onChange={(e) => onSearchQueryChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && searchQuery.trim().length > 0) {
+                e.preventDefault();
+                onSkuEnterAdd(searchQuery.trim());
+              }
+            }}
+            placeholder="Tìm món, quét barcode / nhập SKU rồi Enter (F3)"
+            aria-label="Tìm kiếm thực đơn hoặc quét mã vạch"
+            className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchQueryChange("")}
+              aria-label="Xóa từ khóa tìm kiếm"
+              className="text-slate-400 hover:text-slate-700"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {canManage86 && (
+          <button
+            type="button"
+            onClick={() => setEightySixMode((prev) => !prev)}
+            className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition whitespace-nowrap ${
+              eightySixMode
+                ? "border-rose-500 bg-rose-600 text-white shadow-xs"
+                : "border-slate-300 bg-white text-slate-700 hover:border-rose-300 hover:text-rose-700"
+            }`}
+          >
+            <Ban size={14} />
+            <span>Hết món (86)</span>
+          </button>
+        )}
+      </div>
+
+      {eightySixMode && (
+        <div className="shrink-0 bg-rose-50 border-b border-rose-200 px-3 py-1.5 text-[11px] font-bold text-rose-800 flex items-center justify-between gap-2">
+          <span>Chế độ 86 đang bật: Chạm vào biến thể món để bật/tắt trạng thái Hết món ngay lập tức.</span>
+          <button
+            type="button"
+            onClick={() => setEightySixMode(false)}
+            className="shrink-0 rounded bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700"
+          >
+            Xong
+          </button>
+        </div>
+      )}
+
+      {/* Category Pills */}
+      <div className="flex shrink-0 gap-1.5 overflow-x-auto no-scrollbar border-b border-slate-200 px-3 py-2">
+        {categories.map((category) => (
+          <button
+            key={category}
+            type="button"
+            onClick={() => setActiveCategory(category)}
+            className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3.5 text-xs font-bold transition ${
+              activeCategory === category
+                ? "bg-[#0066cc] text-white shadow-xs"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+            }`}
+          >
+            {category === "all" ? "Tất cả" : category}
+          </button>
+        ))}
+      </div>
+
+      {/* Product Grid */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {loadingData && products.length === 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5 animate-pulse">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <div key={n} className="h-36 rounded-xl bg-slate-100" />
+            ))}
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="py-16 text-center text-sm font-semibold text-slate-500">
+            Không tìm thấy món phù hợp{searchQuery ? ` với "${searchQuery}"` : ""}.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 content-start gap-2.5 sm:grid-cols-3 lg:grid-cols-3 2xl:grid-cols-4">
+            {filteredProducts.map((product) => {
+              const variants = product.variants ?? [];
+              const firstAvailable = variants.find((v) => v.isAvailable !== false) ?? variants[0];
+              const allSoldOut =
+                variants.length > 0 && variants.every((v) => v.isAvailable === false);
+              const someSoldOut =
+                !allSoldOut && variants.some((v) => v.isAvailable === false);
+              const qtyInCart = cartQtyByProduct.get(product.id) ?? 0;
+              const hasChoices =
+                variants.length > 1 || (product.modifierGroups?.length ?? 0) > 0;
+              const station = product.kitchenStation ?? product.station;
+
+              // In 86 mode: render clean variant 86 toggles directly on the card
+              if (eightySixMode) {
+                return (
+                  <div
+                    key={product.id}
+                    className={`flex flex-col rounded-xl border p-2.5 transition ${
+                      allSoldOut
+                        ? "border-rose-300 bg-rose-50/70"
+                        : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <div className="text-xs font-black text-slate-900 line-clamp-2">
+                      {product.name}
+                    </div>
+                    <div className="mt-2 space-y-1.5">
+                      {variants.map((v) => {
+                        const available = v.isAvailable !== false;
+                        const busy = toggling86Id === v.id;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onToggleVariant86(v, product.name)}
+                            className={`flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition disabled:opacity-50 ${
+                              available
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800"
+                                : "border-rose-300 bg-rose-100 text-rose-900 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800"
+                            }`}
+                          >
+                            <span className="truncate">{v.name || v.sku}</span>
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
+                              {available ? <CheckCircle2 size={12} /> : <Ban size={12} />}
+                              {available ? "Còn" : "Hết món"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  key={product.id}
+                  type="button"
+                  disabled={allSoldOut}
+                  onClick={() => onProductClick(product)}
+                  className={`group relative flex min-h-34 flex-col rounded-xl border p-2.5 text-left shadow-xs transition ${
+                    allSoldOut
+                      ? "cursor-not-allowed border-slate-200 bg-slate-100/90 opacity-75"
+                      : "border-slate-200 bg-white hover:border-[#0066cc] hover:shadow-md"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-1.5">
+                    <div
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                        allSoldOut
+                          ? "bg-slate-200 text-slate-500"
+                          : "bg-blue-50 text-[#0066cc]"
+                      }`}
+                    >
+                      <ChefHat size={17} />
+                    </div>
+                    <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-black text-[#0066cc]">
+                      {formatVnd(firstAvailable?.price ?? product.price ?? 0)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 line-clamp-2 text-xs sm:text-sm font-bold text-slate-900">
+                    {product.name}
+                  </div>
+                  <div className="mt-0.5 text-[10px] font-semibold text-slate-500 truncate">
+                    {firstAvailable?.sku}
+                    {hasChoices ? " · Size/Topping" : ""}
+                  </div>
+
+                  <div className="mt-auto flex items-center justify-between gap-1 pt-2 text-[10px] font-bold uppercase text-slate-500">
+                    <span className="truncate">
+                      {station ? `${station} · ` : ""}
+                      {product.category}
+                    </span>
+                    {!allSoldOut && (
+                      <Plus
+                        size={15}
+                        className="shrink-0 text-slate-500 group-hover:text-[#0066cc]"
+                      />
+                    )}
+                  </div>
+
+                  {/* Partial sold-out indicator */}
+                  {someSoldOut && (
+                    <span className="mt-1 inline-block w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-800">
+                      Một số size đã hết
+                    </span>
+                  )}
+
+                  {/* Full Sold-Out (86) Disabled Overlay */}
+                  {allSoldOut && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-xl bg-slate-900/35">
+                      <span className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-black uppercase tracking-wide text-white shadow-md">
+                        Hết món
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Quantity badge in draft cart */}
+                  {qtyInCart > 0 && !allSoldOut && (
+                    <span className="absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-emerald-600 px-1.5 text-xs font-black text-white shadow-md ring-2 ring-white">
+                      {qtyInCart}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
