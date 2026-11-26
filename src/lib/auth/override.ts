@@ -96,3 +96,90 @@ function canonicalizeValue(value: unknown): string {
   return "null";
 }
 
+/**
+ * Computes a deterministic SHA-256 hex digest binding a supervisor override approval
+ * to the exact action, target resource, and canonicalized parameters.
+ */
+export function computeOverrideConstraintHash(input: OverrideConstraintInput): string {
+  const canonical = canonicalizeValue({
+    action: input.action,
+    resourceType: input.resourceType,
+    resourceId: input.resourceId,
+    params: input.params ?? {},
+  });
+
+  return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+/**
+ * Atomically consumes a single-use `OverrideApproval` inside a database transaction.
+ * Guarantees single-use execution via conditional `updateMany` with `usedAt: null` and `expiresAt > now`.
+ */
+export async function consumeOverrideApproval(
+  tx: Pick<Prisma.TransactionClient, "overrideApproval">,
+  input: ConsumeOverrideInput,
+): Promise<ConsumedOverrideApproval> {
+  const token = input.overrideToken?.trim();
+  if (!token) {
+    throw new OverrideError("Supervisor override token is required", 403, "OVERRIDE_REQUIRED");
+  }
+
+  const constraintHash = computeOverrideConstraintHash({
+    action: input.action,
+    resourceType: input.resourceType,
+    resourceId: input.resourceId,
+    params: input.params,
+  });
+
+  const now = new Date();
+  const updated = await tx.overrideApproval.updateMany({
+    where: {
+      id: token,
+      branchId: input.branchId,
+      action: input.action,
+      resourceType: input.resourceType,
+      resourceId: input.resourceId,
+      constraintHash,
+      usedAt: null,
+      expiresAt: { gt: now },
+    },
+    data: {
+      usedAt: now,
+    },
+  });
+
+  if (updated.count !== 1) {
+    throw new OverrideError(
+      "Supervisor override approval is invalid, expired, already used, or does not match this action",
+      403,
+      "OVERRIDE_INVALID",
+    );
+  }
+
+  const approval = await tx.overrideApproval.findUnique({
+    where: { id: token },
+    select: {
+      id: true,
+      approvedByUserId: true,
+      requestedByUserId: true,
+      reason: true,
+      usedAt: true,
+    },
+  });
+
+  if (!approval || !approval.usedAt) {
+    throw new OverrideError(
+      "Supervisor override approval could not be verified",
+      403,
+      "OVERRIDE_INVALID",
+    );
+  }
+
+  return {
+    id: approval.id,
+    approvedByUserId: approval.approvedByUserId,
+    requestedByUserId: approval.requestedByUserId,
+    reason: approval.reason,
+    usedAt: approval.usedAt,
+  };
+}
