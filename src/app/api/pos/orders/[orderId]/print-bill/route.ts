@@ -190,3 +190,177 @@ export async function GET(
   }
 }
 
+export async function POST(
+  request: Request,
+  ctx: { params: Promise<{ orderId: string }> },
+) {
+  const guard = await requirePermission("order.read");
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const { orderId } = await ctx.params;
+  if (!OrderIdSchema.safeParse(orderId).success) {
+    return Response.json({ error: "Mã đơn hàng không hợp lệ" }, { status: 400 });
+  }
+
+  const parsed = await parseJsonBody(request, PrintBillBodySchema);
+  if (!parsed.ok) return parsed.response;
+  const data = parsed.data;
+
+  // Anti-fraud rule: block pre-bill printing when client still has unsaved/unsent draft items
+  if (data.printType === BillPrintType.PRE_BILL && data.hasUnsavedDraftChanges === true) {
+    return Response.json(
+      {
+        error: "Vui lòng gửi bếp / lưu thay đổi trước khi in tạm tính",
+        code: "UNSAVED_DRAFT_CHANGES",
+      },
+      { status: 409 },
+    );
+  }
+
+  const ipAddress = getClientIp(request);
+
+  try {
+    const result = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const lockedOrders = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`,
+        );
+        if (lockedOrders.length === 0) {
+          throw new PrintBillError(404, "NOT_FOUND", "Không tìm thấy đơn hàng");
+        }
+
+        const order = await tx.order.findUnique({
+          where: { id: orderId },
+          select: {
+            id: true,
+            branchId: true,
+            version: true,
+            totalAmount: true,
+            status: true,
+            paymentStatus: true,
+          },
+        });
+        if (!order) {
+          throw new PrintBillError(404, "NOT_FOUND", "Không tìm thấy đơn hàng");
+        }
+
+        if (
+          !isBranchScopeAllowed({
+            role: auth.role,
+            userBranchId: auth.branchId,
+            requestedBranchId: order.branchId,
+          })
+        ) {
+          throw new PrintBillError(403, "FORBIDDEN", "Branch access denied");
+        }
+
+        if (data.expectedVersion !== undefined && order.version !== data.expectedVersion) {
+          throw new PrintBillError(
+            409,
+            "ORDER_VERSION_CONFLICT",
+            "Đơn hàng đã thay đổi, vui lòng tải lại trước khi in",
+            {
+              currentVersion: order.version,
+              expectedVersion: data.expectedVersion,
+            },
+          );
+        }
+
+        const maxPreBillPrints = await resolveMaxPreBillPrints(tx, order.branchId);
+        const existingCount = await tx.billPrintLog.count({
+          where: {
+            orderId: order.id,
+            printType: data.printType,
+          },
+        });
+        const nextSeq = existingCount + 1;
+
+        const exceedsPreBillLimit =
+          data.printType === BillPrintType.PRE_BILL && nextSeq > maxPreBillPrints;
+        const exceedsReprintLimit =
+          data.printType === BillPrintType.REPRINT && nextSeq > REPRINT_LIMIT;
+
+        let approvedByUserId: string | null = null;
+
+        if (exceedsPreBillLimit || exceedsReprintLimit) {
+          const effectiveLimit =
+            data.printType === BillPrintType.REPRINT ? REPRINT_LIMIT : maxPreBillPrints;
+
+          if (data.overrideToken) {
+            const consumed = await consumeOverrideApproval(tx, {
+              overrideToken: data.overrideToken,
+              branchId: order.branchId,
+              action: OverrideAction.REPRINT_OVERRIDE,
+              resourceType: "Order",
+              resourceId: order.id,
+            });
+            approvedByUserId = consumed.approvedByUserId;
+          } else if (can(auth.role, "override.approve")) {
+            approvedByUserId = auth.userId;
+          } else {
+            throw new PrintBillError(
+              403,
+              "OVERRIDE_REQUIRED",
+              "Đã vượt quá giới hạn in tạm tính/in lại. Cần mã PIN quản lý phê duyệt.",
+              {
+                printSeq: nextSeq,
+                limit: effectiveLimit,
+                maxPreBillPrints,
+                action: OverrideAction.REPRINT_OVERRIDE,
+              },
+            );
+          }
+        }
+
+        const createdLog = await tx.billPrintLog.create({
+          data: {
+            orderId: order.id,
+            branchId: order.branchId,
+            userId: auth.userId,
+            printType: data.printType,
+            printSeq: nextSeq,
+            orderTotalAtPrint: order.totalAmount,
+            approvedByUserId,
+          },
+          include: {
+            user: { select: { id: true, name: true } },
+            approvedBy: { select: { id: true, name: true } },
+          },
+        });
+
+        const serialized = serializePrintLog(createdLog);
+
+        await tx.auditLog.create({
+          data: {
+            branchId: order.branchId,
+            userId: auth.userId,
+            action: "order.print_bill",
+            entity: "BillPrintLog",
+            entityId: createdLog.id,
+            newValue: toAuditJson({
+              orderId: order.id,
+              printType: data.printType,
+              printSeq: nextSeq,
+              orderTotalAtPrint: serialized.orderTotalAtPrint,
+              orderVersion: order.version,
+              approvedByUserId,
+              reason: data.reason ?? null,
+            }),
+            ipAddress,
+          },
+        });
+
+        return {
+          printLog: serialized,
+          printSeq: nextSeq,
+          maxPreBillPrints,
+        };
+      }),
+    );
+
+    return Response.json(result, { status: 201 });
+  } catch (error) {
+    return handlePrintBillError(error, "pos.orders.print-bill.POST");
+  }
+}
