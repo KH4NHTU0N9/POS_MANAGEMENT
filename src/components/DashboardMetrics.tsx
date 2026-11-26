@@ -131,3 +131,138 @@ function SkeletonCard() {
   );
 }
 
+export function DashboardMetrics({
+  revenue = 0,
+  ordersCount = 0,
+  grossProfit = 0,
+  cogs = 0,
+  shiftVariance = 0,
+  lowStockCount = 0,
+  nearExpiryCount = 0,
+  fraudAlertCount = 0,
+  loading = false,
+}: DashboardMetricsProps): React.ReactElement {
+  if (loading) {
+    return (
+      <section aria-label="Chỉ số vận hành và sức khỏe hệ thống" className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 8 }).map((_, idx) => (
+            <SkeletonCard key={idx} />
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  const safeRevenue = toNumber(revenue, 0);
+  const safeOrders = Math.max(0, Math.round(toNumber(ordersCount, 0)));
+  const safeGrossProfit = toNumber(grossProfit, 0);
+  const safeCogs = toNumber(cogs, 0);
+  const safeShiftVariance = toNumber(shiftVariance, 0);
+  const safeLowStock = Math.max(0, Math.round(toNumber(lowStockCount, 0)));
+  const safeNearExpiry = Math.max(0, Math.round(toNumber(nearExpiryCount, 0)));
+  const safeFraudAlerts = Math.max(0, Math.round(toNumber(fraudAlertCount, 0)));
+
+  const avgTicket = safeOrders > 0 ? Math.round(safeRevenue / safeOrders) : 0;
+  const grossMarginPct = safeRevenue > 0 ? (safeGrossProfit / safeRevenue) * 100 : null;
+  const cogsPct = safeRevenue > 0 ? (safeCogs / safeRevenue) * 100 : null;
+
+  const shiftTone: Tone =
+    Math.round(safeShiftVariance) === 0
+      ? "positive"
+      : safeShiftVariance < 0
+        ? "danger"
+        : "warning";
+
+  const shiftHint =
+    Math.round(safeShiftVariance) === 0
+      ? "Két tiền khớp 100%"
+      : safeShiftVariance < 0
+        ? "Thiếu tiền mặt so với lý thuyết"
+        : "Dư tiền mặt so với lý thuyết";
+
+  return (
+    <section aria-label="Chỉ số vận hành và sức khỏe hệ thống" className="space-y-4">
+      {/* Row 1: Financial KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard
+          label="Doanh thu thuần"
+          value={formatVnd(safeRevenue)}
+          hint={safeOrders > 0 ? `Giá trị TB/đơn: ${formatVnd(avgTicket)}` : "Theo kỳ báo cáo đã chọn"}
+          icon={<Wallet size={20} />}
+          tone="brand"
+        />
+        <KpiCard
+          label="Tổng số đơn hàng"
+          value={safeOrders.toLocaleString("vi-VN")}
+          hint="Đơn phát sinh trong kỳ"
+          icon={<ShoppingBag size={20} />}
+          tone="neutral"
+          href="/admin/invoices"
+        />
+        <KpiCard
+          label="Lợi nhuận gộp"
+          value={formatVnd(safeGrossProfit)}
+          hint={
+            grossMarginPct !== null
+              ? `Biên LN gộp: ${grossMarginPct.toFixed(1)}%`
+              : "Chưa phát sinh doanh thu"
+          }
+          icon={<TrendingUp size={20} />}
+          tone={safeGrossProfit < 0 ? "danger" : "positive"}
+          href="/admin/reports"
+        />
+        <KpiCard
+          label="Giá vốn hàng bán (COGS)"
+          value={formatVnd(safeCogs)}
+          hint={
+            cogsPct !== null
+              ? `Chiếm ${cogsPct.toFixed(1)}% doanh thu`
+              : "Tính từ định lượng BOM"
+          }
+          icon={<Package size={20} />}
+          tone="neutral"
+          href="/admin/reports"
+        />
+      </div>
+
+      {/* Row 2: Operational & Anti-Fraud Health Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard
+          label="Chênh lệch ca thu ngân"
+          value={formatVnd(safeShiftVariance)}
+          hint={shiftHint}
+          icon={<Scale size={20} />}
+          tone={shiftTone}
+          href="/admin/audit?tab=shifts"
+        />
+        <KpiCard
+          label="Nguyên liệu sắp hết"
+          value={`${safeLowStock.toLocaleString("vi-VN")} mặt hàng`}
+          hint={safeLowStock > 0 ? "Dưới định mức tồn tối thiểu" : "Tồn kho ở mức an toàn"}
+          icon={<AlertTriangle size={20} />}
+          tone={safeLowStock > 0 ? "warning" : "positive"}
+          href="/admin/inventory"
+        />
+        <KpiCard
+          label="Lô sắp hết hạn (FEFO)"
+          value={`${safeNearExpiry.toLocaleString("vi-VN")} lô`}
+          hint={safeNearExpiry > 0 ? "Ưu tiên xuất hoặc kiểm hủy" : "Không có lô cận hạn"}
+          icon={<Clock3 size={20} />}
+          tone={safeNearExpiry > 0 ? "warning" : "positive"}
+          href="/admin/inventory"
+        />
+        <KpiCard
+          label="Cảnh báo kiểm toán"
+          value={`${safeFraudAlerts.toLocaleString("vi-VN")} cảnh báo`}
+          hint={safeFraudAlerts > 0 ? "Nhấn để rà soát bất thường" : "Không ghi nhận bất thường"}
+          icon={<ShieldAlert size={20} />}
+          tone={safeFraudAlerts > 0 ? "danger" : "positive"}
+          href="/admin/audit"
+        />
+      </div>
+    </section>
+  );
+}
+
+export default DashboardMetrics;
