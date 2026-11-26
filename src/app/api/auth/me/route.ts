@@ -1,7 +1,6 @@
 import { prisma } from "@/lib/db";
 import { getSessionCookie } from "@/lib/auth/cookies";
 import { requireAuth } from "@/lib/auth/session";
-import { parseRole } from "@/lib/auth/roles";
 import { listPermissions } from "@/lib/auth/rbac";
 
 export const runtime = "nodejs";
@@ -14,20 +13,20 @@ export async function GET() {
     const auth = await requireAuth(token);
     const user = await prisma.user.findUnique({
       where: { id: auth.userId },
-      include: { role: true },
+      select: { id: true, name: true, email: true, phone: true },
     });
     if (!user) return Response.json({ user: null }, { status: 200 });
-    const role = parseRole(user.role.name);
-    if (!role) return Response.json({ user: null }, { status: 200 });
 
-    return Response.json({ 
+    return Response.json({
       user: {
         id: user.id,
-        phone: user.phone,
+        name: user.name,
         email: user.email,
-        branchId: user.branchId,
-        role,
-        permissions: listPermissions(role),
+        phone: user.phone,
+        branchId: auth.branchId,
+        channel: auth.channel,
+        role: auth.role,
+        permissions: listPermissions(auth.role),
       },
     });
   } catch {
