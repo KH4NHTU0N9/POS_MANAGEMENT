@@ -2412,3 +2412,1210 @@ export default function EnterpriseMenuPage() {
                                   ) : (
                                     <span className="rounded bg-purple-100 px-2 py-0.5 text-xs font-bold text-purple-800">
                                       Combo / Bán thành phẩm
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 font-bold text-slate-900">
+                                  {line.material
+                                    ? line.material.name
+                                    : line.childVariant
+                                      ? formatVariantLabel(
+                                          line.childVariant.product.name,
+                                          line.childVariant.name,
+                                          line.childVariant.sku,
+                                        )
+                                      : "—"}
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2.5 text-right font-bold tabular-nums text-[#0066cc]">
+                                  {line.quantity.toLocaleString("vi-VN")}{" "}
+                                  {line.material ? line.material.unit : "phần"}
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                                  {isHqAdmin ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteBomLine(line.id)}
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                                      title="Xóa dòng định lượng"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  ) : (
+                                    <span className="text-xs text-slate-400">Chỉ xem</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {isHqAdmin && (
+                      <form
+                        onSubmit={(e) => void handleAddBomLine(e)}
+                        className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-black text-slate-900">
+                            Thêm thành phần định lượng
+                          </h3>
+                          <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setBomEntryMode("material")}
+                              className={`rounded px-2.5 py-1 ${
+                                bomEntryMode === "material"
+                                  ? "bg-[#0066cc] text-white"
+                                  : "text-slate-700"
+                              }`}
+                            >
+                              Nguyên liệu (NVL)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBomEntryMode("childVariant")}
+                              className={`rounded px-2.5 py-1 ${
+                                bomEntryMode === "childVariant"
+                                  ? "bg-[#0066cc] text-white"
+                                  : "text-slate-700"
+                              }`}
+                            >
+                              Biến thể con (Combo)
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px_auto]">
+                          {bomEntryMode === "material" ? (
+                            <select
+                              value={bomMaterialId}
+                              onChange={(e) => setBomMaterialId(e.target.value)}
+                              aria-label="Chọn nguyên liệu"
+                              className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                            >
+                              <option value="">-- Chọn nguyên liệu --</option>
+                              {materials.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name} ({m.unit})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <select
+                              value={bomChildVariantId}
+                              onChange={(e) => setBomChildVariantId(e.target.value)}
+                              aria-label="Chọn biến thể con"
+                              className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                            >
+                              <option value="">-- Chọn biến thể con (Combo) --</option>
+                              {allFlattenedVariants
+                                .filter((v) => v.id !== selectedBomVariantId)
+                                .map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {formatVariantLabel(v.productName, v.name, v.sku)}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
+
+                          <input
+                            type="number"
+                            min={0.0001}
+                            step="any"
+                            required
+                            value={bomQuantity}
+                            onChange={(e) => setBomQuantity(e.target.value)}
+                            placeholder="Định lượng"
+                            aria-label="Số lượng định lượng"
+                            className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                          />
+
+                          <button
+                            type="submit"
+                            disabled={savingBom}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                          >
+                            {savingBom ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Plus size={14} />
+                            )}
+                            Thêm dòng
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 4: PRICEBOOK & TAX RULES ==================== */}
+        {activeTab === "pricing" && (
+          <div className="space-y-6">
+            {pricingLoading ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-slate-600">
+                <span className="inline-flex items-center gap-2 font-semibold">
+                  <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                  Đang tải cấu hình bảng giá & biểu thuế...
+                </span>
+              </div>
+            ) : (
+              <>
+                {/* Section A: Regional TaxRule & TaxCategory */}
+                <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-black text-slate-900">
+                        Biểu thuế suất theo Khu vực (TaxRule & TaxCategory)
+                      </h2>
+                      <p className="text-xs font-medium text-slate-600">
+                        Cấu hình VAT theo nhóm thuế (VD: Đồ ăn 8%, Đồ uống có cồn 10%) cho từng khu
+                        vực.
+                      </p>
+                    </div>
+                    {!isHqAdmin && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+                        <Lock size={13} />
+                        Chỉ ADMIN HQ chỉnh sửa
+                      </span>
+                    )}
+                  </div>
+
+                  {isHqAdmin && (
+                    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                      <form
+                        onSubmit={(e) => void handleCreateTaxCategory(e)}
+                        className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
+                      >
+                        <input
+                          value={newTaxCategoryName}
+                          onChange={(e) => setNewTaxCategoryName(e.target.value)}
+                          placeholder="Thêm nhóm thuế mới (VD: Đồ uống có cồn)..."
+                          className="h-9 flex-1 rounded border border-slate-300 bg-white px-3 text-xs font-semibold outline-none focus:border-[#0066cc]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={savingTax || !newTaxCategoryName.trim()}
+                          className="inline-flex h-9 items-center gap-1 rounded bg-slate-800 px-3 text-xs font-bold text-white hover:bg-slate-900 disabled:opacity-50"
+                        >
+                          <Plus size={14} />
+                          Tạo nhóm thuế
+                        </button>
+                      </form>
+
+                      <form
+                        onSubmit={(e) => void handleUpsertTaxRule(e)}
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
+                      >
+                        <select
+                          value={newTaxRuleRegionId}
+                          onChange={(e) => setNewTaxRuleRegionId(e.target.value)}
+                          aria-label="Chọn khu vực"
+                          className="h-9 flex-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                        >
+                          {regions.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={newTaxRuleCatId}
+                          onChange={(e) => setNewTaxRuleCatId(e.target.value)}
+                          aria-label="Chọn nhóm thuế"
+                          className="h-9 flex-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                        >
+                          {pricingTaxCategories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.5"
+                            value={newTaxRulePct}
+                            onChange={(e) => setNewTaxRulePct(e.target.value)}
+                            className="h-9 w-20 rounded border border-slate-300 bg-white px-2 text-right text-xs font-bold"
+                          />
+                          <span className="text-xs font-bold text-slate-600">%</span>
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={savingTax}
+                          className="inline-flex h-9 items-center gap-1 rounded bg-[#0066cc] px-3 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                        >
+                          <Save size={13} />
+                          Áp dụng
+                        </button>
+                      </form>
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="min-w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+                        <tr>
+                          <th className="px-4 py-2.5 font-black">Khu vực</th>
+                          <th className="px-4 py-2.5 font-black">Nhóm thuế</th>
+                          <th className="px-4 py-2.5 text-right font-black">Thuế suất VAT (%)</th>
+                          <th className="px-4 py-2.5 text-right font-black">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {taxRules.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={4}
+                              className="px-4 py-6 text-center text-xs font-semibold text-slate-500"
+                            >
+                              Chưa có quy tắc thuế (TaxRule) nào.
+                            </td>
+                          </tr>
+                        ) : (
+                          taxRules.map((rule) => (
+                            <tr key={rule.id} className="hover:bg-blue-50/30">
+                              <td className="px-4 py-2.5 font-bold text-slate-900">
+                                {rule.region.name}
+                              </td>
+                              <td className="px-4 py-2.5 font-semibold text-slate-700">
+                                {rule.taxCategory.name}
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                {isHqAdmin ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      step="0.5"
+                                      value={
+                                        taxRateDrafts[rule.id] ??
+                                        String(Number((rule.rate * 100).toFixed(2)))
+                                      }
+                                      onChange={(e) =>
+                                        setTaxRateDrafts((prev) => ({
+                                          ...prev,
+                                          [rule.id]: e.target.value,
+                                        }))
+                                      }
+                                      className="h-8 w-20 rounded border border-slate-300 px-2 text-right text-xs font-bold tabular-nums outline-none focus:border-[#0066cc]"
+                                    />
+                                    <span className="text-xs font-bold text-slate-600">%</span>
+                                  </div>
+                                ) : (
+                                  <span className="font-bold tabular-nums text-[#0066cc]">
+                                    {Number((rule.rate * 100).toFixed(2))}%
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                {isHqAdmin ? (
+                                  <button
+                                    type="button"
+                                    disabled={savingTax}
+                                    onClick={() => void handleSaveInlineTaxRule(rule)}
+                                    className="inline-flex h-8 items-center gap-1 rounded bg-[#0066cc] px-3 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                                  >
+                                    <Save size={13} />
+                                    Lưu
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-slate-400">Chỉ xem</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Section B: PriceBooks & Variant Prices */}
+                <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-black text-slate-900">
+                        Bảng giá Toàn hệ thống & Chi nhánh (PriceBook)
+                      </h2>
+                      <p className="text-xs font-medium text-slate-600">
+                        Giá chi nhánh sẽ ưu tiên ghi đè giá chung toàn hệ thống (HQ).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewPriceBookName("");
+                        setNewPriceBookBranchId(
+                          isHqAdmin ? (effectiveBranchId ?? "") : (user?.branchId ?? ""),
+                        );
+                        setShowCreatePriceBook((prev) => !prev);
+                      }}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3.5 text-xs font-bold text-white hover:bg-[#0052a3]"
+                    >
+                      <Plus size={15} />
+                      Tạo bảng giá mới
+                    </button>
+                  </div>
+
+                  {showCreatePriceBook && (
+                    <form
+                      onSubmit={(e) => void handleCreatePriceBook(e)}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/60 p-3"
+                    >
+                      <input
+                        value={newPriceBookName}
+                        onChange={(e) => setNewPriceBookName(e.target.value)}
+                        placeholder="Tên bảng giá (VD: Bảng giá Quận 1 - Cuối tuần)"
+                        className="h-9 min-w-[240px] flex-1 rounded border border-slate-300 bg-white px-3 text-xs font-semibold outline-none focus:border-[#0066cc]"
+                      />
+                      {isHqAdmin && (
+                        <select
+                          value={newPriceBookBranchId}
+                          onChange={(e) => setNewPriceBookBranchId(e.target.value)}
+                          className="h-9 rounded border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                        >
+                          <option value="">Toàn hệ thống (HQ)</option>
+                          {(pricingBranches.length > 0 ? pricingBranches : contextBranches).map(
+                            (b) => (
+                              <option key={b.id} value={b.id}>
+                                Chi nhánh: {b.name}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={savingPriceBook}
+                        className="inline-flex h-9 items-center gap-1 rounded bg-[#0066cc] px-3.5 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                      >
+                        {savingPriceBook ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Save size={13} />
+                        )}
+                        Tạo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreatePriceBook(false)}
+                        className="h-9 rounded border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700"
+                      >
+                        Hủy
+                      </button>
+                    </form>
+                  )}
+
+                  {/* PriceBook Tabs */}
+                  <div className="flex flex-wrap gap-2">
+                    {priceBooks.map((pb) => {
+                      const active = pb.id === selectedPriceBookId;
+                      return (
+                        <button
+                          key={pb.id}
+                          type="button"
+                          onClick={() => setSelectedPriceBookId(pb.id)}
+                          className={`flex flex-col items-start rounded-lg border px-3.5 py-2 text-left transition ${
+                            active
+                              ? "border-[#0066cc] bg-blue-50 text-[#0066cc]"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="text-xs font-black">{pb.name}</span>
+                          <span className="text-[11px] font-semibold opacity-80">
+                            {pb.branch ? `CN: ${pb.branch.name}` : "Toàn hệ thống (HQ)"} ·{" "}
+                            {pb.entriesCount} mức giá
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {selectedPriceBook && (
+                    <div className="space-y-3">
+                      {!canEditSelectedPriceBook && (
+                        <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                          <Lock size={14} />
+                          Bảng giá chung HQ ở chế độ chỉ đọc đối với Quản lý chi nhánh. Hãy chọn
+                          hoặc tạo bảng giá riêng của chi nhánh để điều chỉnh giá bán.
+                        </div>
+                      )}
+
+                      <div className="relative max-w-md">
+                        <Search
+                          size={15}
+                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                        />
+                        <input
+                          type="search"
+                          value={priceBookSearch}
+                          onChange={(e) => setPriceBookSearch(e.target.value)}
+                          placeholder="Tìm món ăn hoặc SKU trong bảng giá..."
+                          className="h-9 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-xs font-semibold outline-none focus:border-[#0066cc]"
+                        />
+                      </div>
+
+                      <div className="overflow-x-auto rounded-lg border border-slate-200">
+                        <table className="min-w-full text-left text-sm">
+                          <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+                            <tr>
+                              <th className="px-4 py-2.5 font-black">SKU</th>
+                              <th className="px-4 py-2.5 font-black">Sản phẩm / Biến thể</th>
+                              <th className="px-4 py-2.5 text-right font-black">Giá chuẩn HQ</th>
+                              <th className="px-4 py-2.5 text-right font-black">
+                                Giá bảng giá này (VND)
+                              </th>
+                              <th className="px-4 py-2.5 text-right font-black">Thao tác</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredPricingVariants.map((variant) => {
+                              const entry = selectedBookEntryMap.get(variant.id);
+                              const hqPrice = globalPriceMap.get(variant.id) ?? 0;
+                              const draftKey = `${selectedPriceBook.id}:${variant.id}`;
+                              const inputValue =
+                                priceEntryDrafts[draftKey] ??
+                                (entry ? String(entry.price) : String(hqPrice));
+
+                              return (
+                                <tr key={variant.id} className="hover:bg-blue-50/30">
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold text-slate-600">
+                                    {variant.sku}
+                                  </td>
+                                  <td className="whitespace-nowrap px-4 py-2.5 font-bold text-slate-900">
+                                    {variant.product.name}
+                                    {variant.name ? ` (${variant.name})` : ""}
+                                  </td>
+                                  <td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold tabular-nums text-slate-600">
+                                    {formatVnd(hqPrice)}
+                                  </td>
+                                  <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                                    {canEditSelectedPriceBook ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        {selectedPriceBook.branchId && entry && (
+                                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-[#0066cc]">
+                                            Ghi đè
+                                          </span>
+                                        )}
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          step="500"
+                                          value={inputValue}
+                                          onChange={(e) =>
+                                            setPriceEntryDrafts((prev) => ({
+                                              ...prev,
+                                              [draftKey]: e.target.value,
+                                            }))
+                                          }
+                                          className="h-8 w-32 rounded border border-slate-300 px-2 text-right text-xs font-bold tabular-nums outline-none focus:border-[#0066cc]"
+                                        />
+                                      </div>
+                                    ) : (
+                                      <span className="font-bold tabular-nums text-[#0066cc]">
+                                        {formatVnd(entry ? entry.price : hqPrice)}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                                    {canEditSelectedPriceBook ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={savingPriceEntryId === variant.id}
+                                          onClick={() => void handleSavePriceBookEntry(variant.id)}
+                                          className="inline-flex h-8 items-center gap-1 rounded bg-[#0066cc] px-2.5 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                                        >
+                                          {savingPriceEntryId === variant.id ? (
+                                            <Loader2 size={12} className="animate-spin" />
+                                          ) : (
+                                            <Save size={12} />
+                                          )}
+                                          Lưu
+                                        </button>
+                                        {selectedPriceBook.branchId && entry && (
+                                          <button
+                                            type="button"
+                                            disabled={savingPriceEntryId === variant.id}
+                                            onClick={() => void handleDeletePriceBookEntry(entry)}
+                                            title="Gỡ ghi đè chi nhánh, quay về giá HQ"
+                                            className="inline-flex h-8 items-center rounded border border-slate-200 px-2 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                                          >
+                                            Gỡ
+                                          </button>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="text-xs text-slate-400">Chỉ xem</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ==================== MODAL: CREATE / EDIT PRODUCT ==================== */}
+      {productModalMode && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="prod-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingProduct) setProductModalMode(null);
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="prod-modal-title" className="text-lg font-black text-slate-900">
+                {productModalMode === "create"
+                  ? "Thêm sản phẩm & biến thể mới"
+                  : `Cập nhật: ${editingProduct?.name ?? ""}`}
+              </h2>
+              <button
+                type="button"
+                disabled={savingProduct}
+                onClick={() => setProductModalMode(null)}
+                aria-label="Đóng hộp thoại sản phẩm"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSaveProduct(e)}
+              noValidate
+              className="flex flex-col overflow-y-auto"
+            >
+              <div className="space-y-4 p-5">
+                {prodFormError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                  >
+                    {prodFormError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="prod-name"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Tên sản phẩm <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="prod-name"
+                      required
+                      value={prodName}
+                      onChange={(e) => setProdName(e.target.value)}
+                      placeholder="VD: Trà Đào Cam Sả"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prod-cat"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Nhóm hàng
+                    </label>
+                    <select
+                      id="prod-cat"
+                      value={prodCategoryId}
+                      onChange={(e) => setProdCategoryId(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                    >
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                      <option value="__NEW__">+ Tạo nhóm hàng mới...</option>
+                    </select>
+                  </div>
+
+                  {prodCategoryId === "__NEW__" && (
+                    <div>
+                      <label
+                        htmlFor="prod-new-cat"
+                        className="block text-xs font-bold uppercase text-slate-700"
+                      >
+                        Tên nhóm hàng mới <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="prod-new-cat"
+                        value={prodNewCategory}
+                        onChange={(e) => setProdNewCategory(e.target.value)}
+                        placeholder="VD: Trà trái cây"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="prod-tax"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Nhóm thuế (TaxCategory)
+                    </label>
+                    <select
+                      id="prod-tax"
+                      value={prodTaxCategoryId}
+                      onChange={(e) => setProdTaxCategoryId(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                    >
+                      {taxCategories.map((tc) => (
+                        <option key={tc.id} value={tc.id}>
+                          {tc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prod-station"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Trạm bếp / KDS
+                    </label>
+                    <select
+                      id="prod-station"
+                      value={prodStation}
+                      onChange={(e) => setProdStation(e.target.value as KitchenStation)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                    >
+                      <option value="HOT">Bếp nóng</option>
+                      <option value="COLD">Bếp lạnh</option>
+                      <option value="BAR">Quầy bar</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="prod-desc"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Mô tả ngắn
+                    </label>
+                    <input
+                      id="prod-desc"
+                      value={prodDesc}
+                      onChange={(e) => setProdDesc(e.target.value)}
+                      placeholder="Ghi chú hương vị, thành phần hiển thị trên QR..."
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                </div>
+
+                {productModalMode === "create" && (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black uppercase text-slate-700">
+                        Danh sách biến thể (Size / Phân loại)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftVariants((prev) => [
+                            ...prev,
+                            {
+                              key: `v-${Date.now()}-${prev.length}`,
+                              name: prev.length === 1 ? "Size L" : "",
+                              sku: "",
+                              price: prev[0]?.price ?? "0",
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 rounded bg-blue-100 px-2.5 py-1 text-xs font-bold text-[#0066cc] hover:bg-blue-200"
+                      >
+                        <Plus size={13} />
+                        Thêm biến thể
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {draftVariants.map((row, idx) => (
+                        <div
+                          key={row.key}
+                          className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_130px_36px]"
+                        >
+                          <input
+                            value={row.name}
+                            onChange={(e) =>
+                              setDraftVariants((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)),
+                              )
+                            }
+                            placeholder="Tên biến thể (VD: Size M)"
+                            className="h-9 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold outline-none focus:border-[#0066cc]"
+                          />
+                          <input
+                            value={row.sku}
+                            onChange={(e) =>
+                              setDraftVariants((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, sku: e.target.value } : r)),
+                              )
+                            }
+                            placeholder="SKU (tự sinh nếu trống)"
+                            className="h-9 rounded border border-slate-300 bg-white px-2.5 font-mono text-xs font-semibold outline-none focus:border-[#0066cc]"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.price}
+                            onChange={(e) =>
+                              setDraftVariants((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, price: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            placeholder="Giá bán"
+                            className="h-9 rounded border border-slate-300 bg-white px-2.5 text-right text-xs font-semibold outline-none focus:border-[#0066cc]"
+                          />
+                          <button
+                            type="button"
+                            disabled={draftVariants.length <= 1}
+                            onClick={() =>
+                              setDraftVariants((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="inline-flex h-9 w-9 items-center justify-center rounded border border-slate-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-40"
+                            aria-label="Xóa dòng biến thể"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={prodActive}
+                    onChange={(e) => setProdActive(e.target.checked)}
+                  />
+                  Đang kinh doanh trên POS & QR
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+                <button
+                  type="button"
+                  disabled={savingProduct}
+                  onClick={() => setProductModalMode(null)}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProduct}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {savingProduct ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Save size={16} />
+                  )}
+                  {productModalMode === "create" ? "Tạo sản phẩm" : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: EDIT VARIANT ==================== */}
+      {editingVariant && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingVariant) setEditingVariant(null);
+          }}
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="text-xs font-bold uppercase text-[#0066cc]">Cập nhật biến thể</div>
+                <h2 className="text-base font-black text-slate-900">
+                  {editingVariant.productName}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingVariant(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded bg-slate-100 text-slate-700"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSaveVariantEdit(e)} className="space-y-4 p-5">
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">
+                  Tên biến thể / Size
+                </label>
+                <input
+                  value={editVarName}
+                  onChange={(e) => setEditVarName(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">SKU</label>
+                <input
+                  value={editVarSku}
+                  onChange={(e) => setEditVarSku(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">
+                  Giá bán (VND)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editVarPrice}
+                  onChange={(e) => setEditVarPrice(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={editVarActive}
+                  onChange={(e) => setEditVarActive(e.target.checked)}
+                />
+                Đang kinh doanh
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingVariant(null)}
+                  className="h-9 rounded-lg border border-slate-300 px-4 text-xs font-bold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingVariant}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white"
+                >
+                  {savingVariant ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Save size={14} />
+                  )}
+                  Lưu biến thể
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: DELETE PRODUCT ==================== */}
+      {deletingProduct && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="border-b border-slate-200 px-5 py-4">
+              <h2 className="text-lg font-black text-slate-900">Xác nhận xóa sản phẩm</h2>
+            </div>
+            <div className="p-5 text-sm text-slate-700">
+              Bạn có chắc chắn muốn xóa sản phẩm{" "}
+              <strong className="font-black text-slate-900">{deletingProduct.name}</strong>? Nếu sản
+              phẩm đã phát sinh lịch sử đơn hàng hoặc nằm trong combo, hệ thống sẽ tự động chuyển
+              sang trạng thái <strong>Tạm dừng</strong> để bảo toàn đối soát.
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeletingProduct(null)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => void handleConfirmDeleteProduct()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deletingBusy ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Trash2 size={14} />
+                )}
+                Xác nhận xóa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: MODIFIER GROUP ==================== */}
+      {groupModalMode && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 className="text-base font-black text-slate-900">
+                {groupModalMode === "create" ? "Thêm nhóm Topping" : "Cập nhật nhóm Topping"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setGroupModalMode(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded bg-slate-100 text-slate-700"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSaveGroup(e)} className="space-y-4 p-5">
+              {groupModalMode === "create" && (
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Sản phẩm áp dụng
+                  </label>
+                  <select
+                    required
+                    value={grpProductId}
+                    onChange={(e) => setGrpProductId(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold"
+                  >
+                    {(allCatalogProducts.length > 0 ? allCatalogProducts : products).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">
+                  Tên nhóm Topping
+                </label>
+                <input
+                  required
+                  value={grpName}
+                  onChange={(e) => setGrpName(e.target.value)}
+                  placeholder="VD: Mức đường, Topping thêm..."
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Chọn tối thiểu
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={grpMin}
+                    onChange={(e) => setGrpMin(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Chọn tối đa
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={grpMax}
+                    onChange={(e) => setGrpMax(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setGroupModalMode(null)}
+                  className="h-9 rounded-lg border border-slate-300 px-4 text-xs font-bold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingGroup}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white"
+                >
+                  {savingGroup ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Save size={14} />
+                  )}
+                  Lưu nhóm
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: MODIFIER OPTION ==================== */}
+      {optionModalMode && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 className="text-base font-black text-slate-900">
+                {optionModalMode === "create"
+                  ? "Thêm tùy chọn Topping"
+                  : "Cập nhật tùy chọn Topping"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setOptionModalMode(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded bg-slate-100 text-slate-700"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSaveOption(e)} className="space-y-4 p-5">
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">
+                  Tên tùy chọn
+                </label>
+                <input
+                  required
+                  value={optName}
+                  onChange={(e) => setOptName(e.target.value)}
+                  placeholder="VD: Trân châu trắng, Ít đá..."
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">
+                  Phụ thu (VND)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="500"
+                  value={optExtraPrice}
+                  onChange={(e) => setOptExtraPrice(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Trừ kho nguyên liệu (tùy chọn)
+                  </label>
+                  <select
+                    value={optMaterialId}
+                    onChange={(e) => setOptMaterialId(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold"
+                  >
+                    <option value="">-- Không trừ kho --</option>
+                    {materials.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.unit})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Định lượng trừ
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    disabled={!optMaterialId}
+                    value={optMaterialAmount}
+                    onChange={(e) => setOptMaterialAmount(e.target.value)}
+                    placeholder="VD: 30"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold disabled:bg-slate-100"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-4">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={optIsDefault}
+                    onChange={(e) => setOptIsDefault(e.target.checked)}
+                  />
+                  Chọn sẵn mặc định
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={optIsAvailable}
+                    onChange={(e) => setOptIsAvailable(e.target.checked)}
+                  />
+                  Còn hàng (không 86)
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setOptionModalMode(null)}
+                  className="h-9 rounded-lg border border-slate-300 px-4 text-xs font-bold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOption}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white"
+                >
+                  {savingOption ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Save size={14} />
+                  )}
+                  Lưu tùy chọn
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
