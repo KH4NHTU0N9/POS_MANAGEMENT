@@ -729,3 +729,368 @@ export default function AdminBranchesPage() {
                                 <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-[#0066cc]">
                                   Đang chọn
                                 </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-medium text-slate-500">
+                              {branch.regionName || "—"} · {branch.currency}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-700">{branch.address || "—"}</td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right font-semibold tabular-nums text-[#0066cc]">
+                            {formatPercent(branch.taxRate)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right font-semibold tabular-nums text-slate-700">
+                            {formatPercent(branch.serviceChargeRate)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5">
+                            {branch.isActive ? (
+                              <span className="inline-flex rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800">
+                                Đang hoạt động
+                              </span>
+                            ) : (
+                              <div>
+                                <span className="inline-flex rounded-md bg-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700">
+                                  Đã lưu trữ
+                                </span>
+                                {branch.archivedAt && (
+                                  <div className="mt-0.5 text-[11px] font-medium text-slate-500">
+                                    {formatDateTimeVn(branch.archivedAt)}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                            {isHqAdmin ? (
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(branch)}
+                                  title="Chỉnh sửa chi nhánh"
+                                  aria-label={`Chỉnh sửa ${branch.name}`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                >
+                                  <Pencil size={14} />
+                                </button>
+                                {branch.isActive ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setArchiveError(null);
+                                      setArchivingBranch(branch);
+                                    }}
+                                    title="Lưu trữ chi nhánh (soft-archive)"
+                                    aria-label={`Lưu trữ ${branch.name}`}
+                                    className="inline-flex h-8 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                                  >
+                                    <Archive size={13} />
+                                    Lưu trữ
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={restoringId === branch.id}
+                                    onClick={() => void handleRestoreBranch(branch)}
+                                    title="Khôi phục chi nhánh hoạt động"
+                                    className="inline-flex h-8 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                                  >
+                                    {restoringId === branch.id ? (
+                                      <Loader2 size={13} className="animate-spin" />
+                                    ) : (
+                                      <RotateCcw size={13} />
+                                    )}
+                                    Khôi phục
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-xs font-semibold text-slate-400">Chỉ xem</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ==================== MODAL: EDIT BRANCH ==================== */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="branch-edit-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !savingEdit) {
+              setEditing(null);
+              setEditError(null);
+            }
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="branch-edit-title" className="text-lg font-black text-slate-900">
+                Cập nhật chi nhánh
+              </h2>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditing(null);
+                  setEditError(null);
+                }}
+                aria-label="Đóng hộp thoại cập nhật chi nhánh"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(event) => void handleUpdate(event)}
+              noValidate
+              className="flex flex-col overflow-y-auto"
+            >
+              <div className="space-y-4 p-5">
+                {editError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                  >
+                    {editError}
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="branch-edit-name"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
+                    Tên chi nhánh <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="branch-edit-name"
+                    required
+                    value={editName}
+                    onChange={(event) => setEditName(event.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="branch-edit-address"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
+                    Địa chỉ
+                  </label>
+                  <input
+                    id="branch-edit-address"
+                    value={editAddress}
+                    onChange={(event) => setEditAddress(event.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+
+                {regions.length > 0 && (
+                  <div>
+                    <label
+                      htmlFor="branch-edit-region"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Khu vực
+                    </label>
+                    <select
+                      id="branch-edit-region"
+                      value={editRegionId}
+                      onChange={(event) => setEditRegionId(event.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      {regions.map((region) => (
+                        <option key={region.id} value={region.id}>
+                          {region.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="branch-edit-tax"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Thuế GTGT (%)
+                    </label>
+                    <input
+                      id="branch-edit-tax"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.5"
+                      value={editTaxPercent}
+                      onChange={(event) => setEditTaxPercent(event.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="branch-edit-service"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Phí dịch vụ (%)
+                    </label>
+                    <input
+                      id="branch-edit-service"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.5"
+                      value={editServicePercent}
+                      onChange={(event) => setEditServicePercent(event.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="branch-edit-currency"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
+                    Tiền tệ
+                  </label>
+                  <select
+                    id="branch-edit-currency"
+                    value={editCurrency}
+                    onChange={(event) => setEditCurrency(event.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="VND">VND</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => {
+                    setEditing(null);
+                    setEditError(null);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {savingEdit ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                  {savingEdit ? "Đang lưu..." : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: SOFT-ARCHIVE CONFIRMATION ==================== */}
+      {archivingBranch && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="branch-archive-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !archiving) {
+              setArchivingBranch(null);
+              setArchiveError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <Archive size={18} className="text-amber-700" />
+                <h2 id="branch-archive-title" className="text-lg font-black text-slate-900">
+                  Xác nhận lưu trữ chi nhánh
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={() => {
+                  setArchivingBranch(null);
+                  setArchiveError(null);
+                }}
+                aria-label="Đóng hộp thoại lưu trữ chi nhánh"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-sm text-slate-700">
+              <p>
+                Bạn có chắc chắn muốn chuyển chi nhánh{" "}
+                <strong className="font-black text-slate-900">{archivingBranch.name}</strong> sang
+                trạng thái <strong>Đã lưu trữ (ngừng hoạt động)</strong>?
+              </p>
+              <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs font-semibold text-blue-900">
+                <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[#0066cc]" />
+                <div>
+                  <strong>Bảo toàn lịch sử kiểm toán:</strong> Hệ thống áp dụng cơ chế lưu trữ mềm
+                  (soft-archive). Toàn bộ hóa đơn, sổ quỹ (CashEntry), bút toán kế toán
+                  (AccountingEntry), lịch sử in bill và nhật ký kiểm toán (AuditLog) của chi nhánh
+                  này sẽ được giữ nguyên vẹn và có thể tra cứu hoặc khôi phục lại bất cứ lúc nào.
+                </div>
+              </div>
+              <p className="text-xs font-medium text-slate-500">
+                Lưu ý: Không thể lưu trữ nếu chi nhánh vẫn còn đơn hàng hoặc ca làm việc đang mở.
+              </p>
+              {archiveError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                >
+                  {archiveError}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={() => {
+                  setArchivingBranch(null);
+                  setArchiveError(null);
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={() => void confirmArchiveBranch()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-amber-600 px-4 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {archiving ? <Loader2 size={15} className="animate-spin" /> : <Archive size={15} />}
+                {archiving ? "Đang lưu trữ..." : "Xác nhận lưu trữ"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
