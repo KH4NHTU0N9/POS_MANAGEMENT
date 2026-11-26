@@ -757,3 +757,383 @@ export default function StocktakesPage() {
                           {doc.createdDate}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold ${
+                              doc.rawStatus === "COMPLETED"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : doc.rawStatus === "CANCELLED"
+                                  ? "bg-slate-200 text-slate-700"
+                                  : "bg-amber-100 text-amber-900"
+                            }`}
+                          >
+                            {doc.rawStatus === "COMPLETED" && <CheckCircle2 size={12} />}
+                            {doc.status}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canComplete && (
+                              <button
+                                type="button"
+                                disabled={completingId === doc.id}
+                                onClick={() => void handleCompleteStocktake(doc)}
+                                className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-600 px-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                {completingId === doc.id ? (
+                                  <Loader2 size={13} className="animate-spin" />
+                                ) : (
+                                  <ClipboardCheck size={13} />
+                                )}
+                                Cân bằng kho (Hoàn thành)
+                              </button>
+                            )}
+                            {canModify && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(doc)}
+                                  title="Sửa phiếu kiểm kho"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === doc.id}
+                                  onClick={() => void handleDeleteDocument(doc)}
+                                  title="Xóa phiếu"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* ==================== MODAL: CREATE / EDIT STOCKTAKE ==================== */}
+      {modalMode && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setModalMode(null);
+          }}
+        >
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="text-xs font-bold uppercase text-[#0066cc]">
+                  Phiếu kiểm kê & Cân bằng tồn kho
+                </div>
+                <h2 className="text-lg font-black text-slate-900">
+                  {modalMode === "create"
+                    ? "Tạo phiếu kiểm kho (STOCKTAKE)"
+                    : `Cập nhật phiếu ${editingDoc?.code ?? ""}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setModalMode(null)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {formError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800"
+                >
+                  {formError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Mã kiểm kho <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">Kho</label>
+                  <select
+                    value={warehouse}
+                    onChange={(e) => setWarehouse(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold"
+                  >
+                    {WAREHOUSE_OPTIONS.map((w) => (
+                      <option key={w} value={w}>
+                        {w}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Người kiểm <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    value={auditor}
+                    onChange={(e) => setAuditor(e.target.value)}
+                    placeholder="VD: Quản lý ca sáng"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Ngày kiểm
+                  </label>
+                  <input
+                    type="date"
+                    value={createdDate}
+                    onChange={(e) => setCreatedDate(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2.5 text-sm font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">
+                  Ghi chú kiểm kho
+                </label>
+                <input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="VD: Kiểm kho định kỳ cuối tuần..."
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                />
+              </div>
+
+              {/* Stocktake Line Picker */}
+              <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                    Bảng đối chiếu tồn hệ thống vs thực tế ({lines.length} dòng)
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={materials.length === 0}
+                      onClick={populateAllBranchMaterials}
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      <ListChecks size={14} />
+                      Nạp toàn bộ kho ({materials.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLines((prev) => [...prev, createEmptyLine()])}
+                      className="inline-flex h-8 items-center gap-1 rounded-md bg-blue-100 px-3 text-xs font-bold text-[#0066cc] hover:bg-blue-200"
+                    >
+                      <Plus size={14} />
+                      Thêm dòng
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                  <table className="min-w-full text-left text-xs">
+                    <thead className="bg-slate-100 text-[11px] uppercase text-slate-600">
+                      <tr>
+                        <th className="px-3 py-2 font-black">Nguyên liệu</th>
+                        <th className="px-3 py-2 text-right font-black">Tồn hệ thống</th>
+                        <th className="px-3 py-2 text-right font-black">Tồn thực tế (Đếm)</th>
+                        <th className="px-3 py-2 text-right font-black">Chênh lệch</th>
+                        <th className="px-3 py-2 text-right font-black">Đơn giá (VND)</th>
+                        <th className="w-10 px-2 py-2" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {lines.map((line, idx) => {
+                        const mat = materialById.get(line.materialId);
+                        const sysQty = mat?.systemQty ?? 0;
+                        const countedNum = Number(line.countedQty);
+                        const varianceQty = Number.isFinite(countedNum)
+                          ? Number((countedNum - sysQty).toFixed(4))
+                          : 0;
+
+                        return (
+                          <tr key={line.key}>
+                            <td className="px-3 py-2">
+                              <select
+                                value={line.materialId}
+                                onChange={(e) => {
+                                  const nextMat = materialById.get(e.target.value);
+                                  setLines((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? {
+                                            ...r,
+                                            materialId: e.target.value,
+                                            countedQty: nextMat ? String(nextMat.systemQty) : "0",
+                                            unitCost: nextMat
+                                              ? String(nextMat.latestUnitCost)
+                                              : "0",
+                                          }
+                                        : r,
+                                    ),
+                                  );
+                                }}
+                                className="h-9 min-w-[200px] w-full rounded border border-slate-300 bg-white px-2 text-xs font-bold"
+                              >
+                                <option value="">-- Chọn nguyên liệu --</option>
+                                {materials.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name} ({m.unit})
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2 text-right font-bold tabular-nums text-slate-700">
+                              {sysQty.toLocaleString("vi-VN")} {mat?.unit ?? ""}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={line.countedQty}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx ? { ...r, countedQty: e.target.value } : r,
+                                    ),
+                                  )
+                                }
+                                className="h-9 w-28 rounded border border-slate-300 px-2 text-right text-xs font-bold tabular-nums outline-none focus:border-[#0066cc]"
+                              />
+                            </td>
+                            <td
+                              className={`whitespace-nowrap px-3 py-2 text-right font-black tabular-nums ${
+                                varianceQty > 0
+                                  ? "text-emerald-700"
+                                  : varianceQty < 0
+                                    ? "text-rose-700"
+                                    : "text-slate-500"
+                              }`}
+                            >
+                              {varianceQty > 0 ? "+" : ""}
+                              {varianceQty.toLocaleString("vi-VN")} {mat?.unit ?? ""}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={line.unitCost}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx ? { ...r, unitCost: e.target.value } : r,
+                                    ),
+                                  )
+                                }
+                                className="h-9 w-28 rounded border border-slate-300 px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[#0066cc]"
+                              />
+                            </td>
+                            <td className="px-2 py-2 text-right">
+                              <button
+                                type="button"
+                                disabled={lines.length <= 1}
+                                onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                                aria-label="Xóa dòng"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-200 text-rose-600 hover:bg-rose-50 disabled:opacity-40"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-xs font-bold text-slate-700">
+                  <div className="flex flex-wrap gap-3">
+                    <span>
+                      Thừa: <strong className="text-emerald-700">{draftSummary.surplusCount}</strong>
+                    </span>
+                    <span>
+                      Thiếu: <strong className="text-rose-700">{draftSummary.deficitCount}</strong>
+                    </span>
+                    <span>
+                      Tổng lệch SL:{" "}
+                      <strong
+                        className={
+                          draftSummary.totalQtyVariance < 0
+                            ? "text-rose-700"
+                            : draftSummary.totalQtyVariance > 0
+                              ? "text-emerald-700"
+                              : "text-slate-700"
+                        }
+                      >
+                        {draftSummary.totalQtyVariance > 0 ? "+" : ""}
+                        {draftSummary.totalQtyVariance.toLocaleString("vi-VN")}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="text-sm font-black tabular-nums text-[#0066cc]">
+                    Giá trị chênh lệch: {formatVnd(draftSummary.totalMoneyVariance)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setModalMode(null)}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitDocument("PENDING")}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#0066cc] bg-white px-4 text-sm font-bold text-[#0066cc] hover:bg-blue-50 disabled:opacity-50"
+              >
+                {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                Lưu phiếu đang kiểm
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitDocument("COMPLETED")}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {saving ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <ClipboardCheck size={15} />
+                )}
+                Cân bằng kho (Hoàn thành ngay)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
