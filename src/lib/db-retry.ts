@@ -53,3 +53,40 @@ export function isRetryableDbError(error: unknown): boolean {
   return false;
 }
 
+export type SerializableRetryOptions = {
+  maxRetries?: number;
+  baseDelayMs?: number;
+};
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Retries a transactional unit of work on Prisma `P2034` or PostgreSQL `40001`/`40P01`
+ * serialization/deadlock errors using bounded exponential jittered backoff.
+ */
+export async function withSerializableRetry<T>(
+  fn: (attempt: number) => Promise<T>,
+  options?: SerializableRetryOptions,
+): Promise<T> {
+  const maxRetries = Math.max(0, Math.floor(options?.maxRetries ?? 4));
+  const baseDelayMs = Math.max(0, options?.baseDelayMs ?? 25);
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fn(attempt);
+    } catch (error) {
+      if (!isRetryableDbError(error) || attempt >= maxRetries) {
+        throw error;
+      }
+
+      const maxDelay = baseDelayMs * 2 ** attempt;
+      const jitteredDelay = Math.floor(maxDelay * (0.5 + Math.random() * 0.5));
+      await sleep(jitteredDelay);
+    }
+  }
+}
