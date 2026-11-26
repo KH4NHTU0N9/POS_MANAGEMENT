@@ -30,3 +30,77 @@ export type RequireServerSessionOptions = {
   redirectTo?: string;
 };
 
+/**
+ * Centralized Data Access Layer (DAL) session verifier.
+ * Memoized per React server render pass via React `cache()`.
+ * Performs full cryptographic + database Session/User active verification.
+ */
+export const verifySession = cache(
+  async (): Promise<VerifiedServerSession | null> => {
+    const token = await getSessionCookie();
+    if (!token) {
+      return null;
+    }
+
+    try {
+      const auth = await requireAuth(token);
+      const user = await prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          isActive: true,
+        },
+      });
+
+      if (!user || !user.isActive) {
+        return null;
+      }
+
+      return {
+        userId: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        role: auth.role,
+        branchId: auth.branchId,
+        channel: auth.channel,
+        jti: auth.jti,
+        permissions: listPermissions(auth.role),
+      };
+    } catch (error) {
+      if (error instanceof AuthError) {
+        return null;
+      }
+      throw error;
+    }
+  },
+);
+
+/**
+ * Enforces an authenticated & authorized server session inside Server Components / Layouts.
+ * Redirects via `next/navigation` `redirect()` when unauthenticated or unauthorized.
+ */
+export async function requireServerSession(
+  options?: RequireServerSessionOptions,
+): Promise<VerifiedServerSession> {
+  const defaultRedirect = options?.channel === "POS" ? "/pos" : "/auth/admin";
+  const redirectTarget = sanitizeNextPath(options?.redirectTo, defaultRedirect);
+
+  const session = await verifySession();
+  if (!session) {
+    redirect(redirectTarget);
+  }
+
+  if (options?.channel && session.channel !== options.channel) {
+    redirect(redirectTarget);
+  }
+
+  if (options?.roles && options.roles.length > 0 && !options.roles.includes(session.role)) {
+    redirect(redirectTarget);
+  }
+
+  return session;
+}
