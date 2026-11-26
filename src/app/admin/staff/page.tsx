@@ -119,3 +119,777 @@ async function extractError(res: Response, fallback: string): Promise<string> {
   return `${fallback} (HTTP ${res.status})`;
 }
 
+export default function AdminStaffPage() {
+  const {
+    user: currentUser,
+    branches,
+    activeBranchId,
+    effectiveBranchId,
+    isHqAggregate,
+    withBranchParam,
+  } = useAdminBranch();
+
+  const isAdmin = currentUser?.role === "ADMIN";
+  const isHqAdmin = Boolean(isAdmin && !currentUser?.branchId);
+  const assignableRoles = isAdmin ? ALL_ROLE_OPTIONS : MANAGER_ROLE_OPTIONS;
+
+  const branchNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of branches) {
+      map.set(b.id, b.name);
+    }
+    return map;
+  }, [branches]);
+
+  const [users, setUsers] = useState<Staff[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("Tất cả");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE" | "LOCKED">("ALL");
+
+  // Create form state
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [roleSelection, setRole] = useState<StaffRole>("WAITER");
+  const [branchIdSelection, setBranchId] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const role: StaffRole = !isAdmin && PRIVILEGED_ROLES.has(roleSelection) ? "WAITER" : roleSelection;
+  const branchId = branchIdSelection !== null ? branchIdSelection : effectiveBranchId ?? "";
+
+  // Edit modal state
+  const [editing, setEditing] = useState<Staff | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editRole, setEditRole] = useState<StaffRole>("WAITER");
+  const [editBranchId, setEditBranchId] = useState<string>("");
+  const [editPassword, setEditPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editPin, setEditPin] = useState("");
+  const [showEditPin, setShowEditPin] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Quick action / delete state
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [deletingUser, setDeletingUser] = useState<Staff | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const fetchStaff = useCallback(
+    async (signal?: AbortSignal): Promise<Staff[]> => {
+      const endpoint = isHqAggregate
+        ? "/api/admin/staff"
+        : withBranchParam("/api/admin/staff");
+      const res = await fetch(endpoint, { signal, cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await extractError(res, "Không thể tải danh sách nhân viên"));
+      }
+      const data = (await res.json()) as { users?: RawStaff[] };
+      const list = Array.isArray(data.users) ? data.users : [];
+      return list.map((u) => {
+        const rawRole = typeof u.role === "string" ? u.role : u.role?.name ?? "WAITER";
+        return {
+          id: String(u.id ?? ""),
+          name: String(u.name ?? ""),
+          phone: String(u.phone ?? ""),
+          email: u.email ?? null,
+          role: isValidStaffRole(rawRole) ? rawRole : "WAITER",
+          branchId: u.branchId ?? null,
+          isActive: u.isActive !== false,
+          lockedUntil: u.lockedUntil ?? null,
+          hasPassword: Boolean(u.hasPassword),
+          hasPin: Boolean(u.hasPin),
+        };
+      });
+    },
+    [isHqAggregate, withBranchParam],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+
+    async function init() {
+      try {
+        const loaded = await fetchStaff(controller.signal);
+        if (!alive) return;
+        setUsers(loaded);
+        setError(null);
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Không thể tải danh sách nhân viên.");
+      } finally {
+        if (alive) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    }
+
+    void init();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [activeBranchId, effectiveBranchId, fetchStaff]);
+
+  useEffect(() => {
+    if (!editing && !deletingUser) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (deletingUser && !deleting) {
+        setDeletingUser(null);
+        setDeleteError(null);
+      } else if (editing && !savingEdit) {
+        setEditing(null);
+        setEditError(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing, deletingUser, deleting, savingEdit]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return users.filter((u) => {
+      const branchLabel = u.branchId ? branchNameById.get(u.branchId) ?? "" : "HQ";
+      const byText =
+        !q ||
+        `${u.name} ${u.phone} ${u.email ?? ""} ${u.role} ${branchLabel}`
+          .toLowerCase()
+          .includes(q);
+      const byRole = roleFilter === "Tất cả" || u.role === roleFilter;
+      const locked = isUserCurrentlyLocked(u.lockedUntil);
+      const byStatus =
+        statusFilter === "ALL" ||
+        (statusFilter === "ACTIVE" && u.isActive && !locked) ||
+        (statusFilter === "INACTIVE" && !u.isActive) ||
+        (statusFilter === "LOCKED" && locked);
+      return byText && byRole && byStatus;
+    });
+  }, [users, search, roleFilter, statusFilter, branchNameById]);
+
+  const summary = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    let locked = 0;
+    for (const u of users) {
+      if (u.isActive) active += 1;
+      else inactive += 1;
+      if (isUserCurrentlyLocked(u.lockedUntil)) locked += 1;
+    }
+    return { total: users.length, active, inactive, locked };
+  }, [users]);
+
+  function canManageTarget(target: Staff): boolean {
+    if (isAdmin) return true;
+    return !PRIVILEGED_ROLES.has(target.role);
+  }
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      const loaded = await fetchStaff();
+      setUsers(loaded);
+      setError(null);
+      setNotice("Đã đồng bộ danh sách nhân viên mới nhất.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể tải lại nhân viên.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (creating) return;
+
+    const trimmedName = name.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedEmail = email.trim();
+    const trimmedPassword = password;
+    const trimmedPin = pin.trim();
+    const isPrivilegedTarget = PRIVILEGED_ROLES.has(role);
+
+    if (trimmedName.length < 2) {
+      setCreateError("Vui lòng nhập họ và tên nhân viên (tối thiểu 2 ký tự).");
+      return;
+    }
+    if (trimmedPhone.length < 6) {
+      setCreateError("Số điện thoại phải có ít nhất 6 ký tự.");
+      return;
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setCreateError("Địa chỉ email không hợp lệ.");
+      return;
+    }
+
+    const resolvedBranchId = isAdmin
+      ? branchId.trim() || (role === "ADMIN" && isHqAdmin ? null : effectiveBranchId)
+      : effectiveBranchId;
+
+    if (!resolvedBranchId && role !== "ADMIN") {
+      setCreateError("Nhân viên không phải ADMIN bắt buộc thuộc một chi nhánh.");
+      return;
+    }
+
+    if (isPrivilegedTarget) {
+      if (!trimmedPassword) {
+        setCreateError("Tài khoản ADMIN/MANAGER bắt buộc có mật khẩu đăng nhập Quản trị (>= 12 ký tự).");
+        return;
+      }
+      const pwCheck = validatePasswordPolicy(trimmedPassword, role);
+      if (!pwCheck.ok) {
+        setCreateError(pwCheck.error);
+        return;
+      }
+    } else if (trimmedPassword) {
+      const pwCheck = validatePasswordPolicy(trimmedPassword, role);
+      if (!pwCheck.ok) {
+        setCreateError(pwCheck.error);
+        return;
+      }
+    }
+
+    if (!isPrivilegedTarget && !trimmedPin && !trimmedPassword) {
+      setCreateError("Nhân viên POS bắt buộc có mã PIN POS (tối thiểu 6 chữ số không dễ đoán).");
+      return;
+    }
+
+    if (trimmedPin) {
+      const pinCheck = validatePinPolicy(trimmedPin);
+      if (!pinCheck.ok) {
+        setCreateError(pinCheck.error);
+        return;
+      }
+    }
+
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        name: trimmedName,
+        phone: trimmedPhone,
+        email: trimmedEmail || null,
+        roleName: role,
+        branchId: resolvedBranchId,
+      };
+      if (trimmedPassword) payload.password = trimmedPassword;
+      if (trimmedPin) payload.pin = trimmedPin;
+
+      const res = await fetch("/api/admin/staff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        setCreateError(await extractError(res, "Không thể tạo nhân viên"));
+        return;
+      }
+
+      const loaded = await fetchStaff();
+      setUsers(loaded);
+      setName("");
+      setPhone("");
+      setEmail("");
+      setPassword("");
+      setPin("");
+      setShowPassword(false);
+      setShowPin(false);
+      setNotice(`Đã thêm nhân viên ${trimmedName} (${trimmedPhone} · ${role}) thành công.`);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  function openEditModal(target: Staff) {
+    setEditing(target);
+    setEditName(target.name);
+    setEditEmail(target.email ?? "");
+    setEditRole(target.role);
+    setEditBranchId(target.branchId ?? "");
+    setEditPassword("");
+    setShowEditPassword(false);
+    setEditPin("");
+    setShowEditPin(false);
+    setEditError(null);
+  }
+
+  async function handleUpdate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing || savingEdit) return;
+
+    const trimmedName = editName.trim();
+    const trimmedEmail = editEmail.trim();
+    const trimmedPassword = editPassword;
+    const trimmedPin = editPin.trim();
+    const isPrivilegedTarget = PRIVILEGED_ROLES.has(editRole);
+
+    if (trimmedName.length < 2) {
+      setEditError("Họ và tên phải có ít nhất 2 ký tự.");
+      return;
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setEditError("Địa chỉ email không hợp lệ.");
+      return;
+    }
+    if (isPrivilegedTarget && !editing.hasPassword && !trimmedPassword) {
+      setEditError("Tài khoản ADMIN/MANAGER bắt buộc phải có mật khẩu đăng nhập (>= 12 ký tự).");
+      return;
+    }
+    if (trimmedPassword) {
+      const pwCheck = validatePasswordPolicy(trimmedPassword, editRole);
+      if (!pwCheck.ok) {
+        setEditError(pwCheck.error);
+        return;
+      }
+    }
+    if (trimmedPin) {
+      const pinCheck = validatePinPolicy(trimmedPin);
+      if (!pinCheck.ok) {
+        setEditError(pinCheck.error);
+        return;
+      }
+    }
+
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        id: editing.id,
+        name: trimmedName,
+        email: trimmedEmail || null,
+        roleName: editRole,
+      };
+      if (isAdmin) {
+        payload.branchId = editBranchId.trim() || null;
+      }
+      if (trimmedPassword) payload.password = trimmedPassword;
+      if (trimmedPin) payload.pin = trimmedPin;
+
+      const res = await fetch("/api/admin/staff", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        setEditError(await extractError(res, "Không thể cập nhật nhân viên"));
+        return;
+      }
+
+      const loaded = await fetchStaff();
+      setUsers(loaded);
+      setNotice(`Đã cập nhật thông tin nhân viên ${trimmedName} (${editing.phone}).`);
+      setEditing(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleQuickPatch(
+    target: Staff,
+    body: { unlock?: boolean; isActive?: boolean },
+    successMessage: string,
+  ) {
+    if (busyActionId) return;
+    setBusyActionId(target.id);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/staff", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: target.id, ...body }),
+      });
+      if (!res.ok) {
+        setError(await extractError(res, "Không thể cập nhật trạng thái nhân viên"));
+        return;
+      }
+      const loaded = await fetchStaff();
+      setUsers(loaded);
+      setNotice(successMessage);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setBusyActionId(null);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deletingUser || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch("/api/admin/staff", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: deletingUser.id }),
+      });
+      if (!res.ok) {
+        setDeleteError(await extractError(res, "Không thể xóa nhân viên"));
+        return;
+      }
+
+      const deletedLabel = deletingUser.name || deletingUser.phone;
+      const loaded = await fetchStaff();
+      setUsers(loaded);
+      setDeletingUser(null);
+      setNotice(`Đã xóa nhân viên ${deletedLabel}.`);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function exportCsv() {
+    const headers = ["Họ và tên", "Số điện thoại", "Email", "Vai trò", "Chi nhánh", "Trạng thái", "Có MK", "Có PIN"];
+    const rows = filtered.map((u) => [
+      u.name || "—",
+      u.phone,
+      u.email ?? "",
+      u.role,
+      u.branchId ? branchNameById.get(u.branchId) ?? u.branchId : "HQ (Toàn hệ thống)",
+      u.isActive ? "Đang hoạt động" : "Tạm khóa",
+      u.hasPassword ? "Có" : "Không",
+      u.hasPin ? "Có" : "Không",
+    ]);
+    const csv = buildCsv(headers, rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `nhan-vien-${getVnDateKey()}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Đã xuất ${filtered.length} nhân viên ra tệp CSV.`);
+  }
+
+  const createRequiresPassword = PRIVILEGED_ROLES.has(role);
+
+  return (
+    <AppShell
+      title="Nhân viên & Phân quyền"
+      subtitle="Quản lý tài khoản, phân quyền theo chi nhánh, mật khẩu quản trị, mã PIN POS và mở khóa tài khoản."
+      right={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            disabled={refreshing}
+            aria-label="Làm mới danh sách nhân viên"
+            title="Làm mới"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+          >
+            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
+          </button>
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={filtered.length === 0}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+          >
+            <Download size={15} />
+            Xuất CSV
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle size={18} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              className="rounded-md bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800"
+            >
+              Thử lại
+            </button>
+          </div>
+        )}
+
+        {notice && !error && (
+          <div
+            role="status"
+            className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-[#0066cc]"
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Đóng thông báo"
+              className="rounded p-1 text-[#0066cc] hover:bg-blue-100"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng tài khoản</div>
+            <div className="mt-1.5 text-2xl font-black text-slate-900">{summary.total}</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Đang hoạt động</div>
+            <div className="mt-1.5 text-2xl font-black text-emerald-700">{summary.active}</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tạm khóa</div>
+            <div className="mt-1.5 text-2xl font-black text-slate-700">{summary.inactive}</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Bị khóa đăng nhập</div>
+            <div className="mt-1.5 text-2xl font-black text-rose-700">{summary.locked}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[380px_1fr]">
+          <form
+            onSubmit={(event) => void handleCreate(event)}
+            noValidate
+            className="h-fit rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+          >
+            <h2 className="text-base font-black text-slate-900">Thêm nhân viên mới</h2>
+            <p className="mt-1 text-xs font-medium text-slate-600">
+              ADMIN/MANAGER bắt buộc mật khẩu &ge; 12 ký tự. Nhân viên POS dùng mã PIN &ge; 6 chữ số không dễ đoán.
+            </p>
+
+            <div className="mt-4 space-y-3.5">
+              {createError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                >
+                  <AlertCircle size={15} className="shrink-0" />
+                  <span>{createError}</span>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="staff-name" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Họ và tên <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="staff-name"
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="VD: Nguyễn Văn An"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="staff-phone" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Số điện thoại <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="staff-phone"
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(event) => setPhone(event.target.value)}
+                    placeholder="0901234567"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="staff-email" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Email
+                  </label>
+                  <input
+                    id="staff-email"
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="nhanvien@congty.vn"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="staff-role" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Vai trò <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  id="staff-role"
+                  value={role}
+                  onChange={(event) => setRole(event.target.value as StaffRole)}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                >
+                  {assignableRoles.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {isAdmin && (
+                <div>
+                  <label htmlFor="staff-branch" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Chi nhánh {role !== "ADMIN" && <span className="text-rose-600">*</span>}
+                  </label>
+                  <select
+                    id="staff-branch"
+                    value={branchId}
+                    onChange={(event) => setBranchId(event.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  >
+                    {role === "ADMIN" && isHqAdmin && (
+                      <option value="">Toàn hệ thống (HQ Admin)</option>
+                    )}
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="staff-password" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Mật khẩu đăng nhập Quản trị{" "}
+                  {createRequiresPassword ? (
+                    <span className="text-rose-600">* (&ge; 12 ký tự)</span>
+                  ) : (
+                    <span className="font-medium normal-case text-slate-500">(tùy chọn)</span>
+                  )}
+                </label>
+                <div className="relative mt-1">
+                  <input
+                    id="staff-password"
+                    type={showPassword ? "text" : "password"}
+                    required={createRequiresPassword}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder={createRequiresPassword ? "Tối thiểu 12 ký tự" : "Để trống nếu chỉ dùng POS"}
+                    className="h-10 w-full rounded-lg border border-slate-300 pl-3 pr-10 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-600 hover:bg-slate-100"
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="staff-pin" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Mã PIN POS{" "}
+                  {!createRequiresPassword ? (
+                    <span className="text-rose-600">* (&ge; 6 số)</span>
+                  ) : (
+                    <span className="font-medium normal-case text-slate-500">(tùy chọn phê duyệt)</span>
+                  )}
+                </label>
+                <div className="relative mt-1">
+                  <input
+                    id="staff-pin"
+                    type={showPin ? "text" : "password"}
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    value={pin}
+                    onChange={(event) => setPin(event.target.value)}
+                    placeholder="6–16 chữ số không dễ đoán (VD: 482915)"
+                    className="h-10 w-full rounded-lg border border-slate-300 pl-3 pr-10 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((prev) => !prev)}
+                    aria-label={showPin ? "Ẩn mã PIN" : "Hiện mã PIN"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-600 hover:bg-slate-100"
+                  >
+                    {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+              >
+                {creating ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
+                {creating ? "Đang tạo..." : "Tạo nhân viên"}
+              </button>
+            </div>
+          </form>
+
+          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Tìm họ tên, số điện thoại, email, vai trò..."
+                    aria-label="Tìm kiếm nhân viên"
+                    className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+                <select
+                  value={roleFilter}
+                  aria-label="Lọc theo vai trò"
+                  onChange={(event) => setRoleFilter(event.target.value)}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                >
+                  <option value="Tất cả">Tất cả vai trò</option>
+                  {ALL_ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.value}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={statusFilter}
+                  aria-label="Lọc theo trạng thái tài khoản"
+                  onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                >
+                  <option value="ALL">Mọi trạng thái</option>
+                  <option value="ACTIVE">Đang hoạt động</option>
+                  <option value="INACTIVE">Tạm khóa</option>
+                  <option value="LOCKED">Đang bị khóa</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+                  <tr>
+                    <th className="whitespace-nowrap px-4 py-3 font-black">Nhân viên</th>
+                    <th className="whitespace-nowrap px-4 py-3 font-black">Chi nhánh</th>
+                    <th className="whitespace-nowrap px-4 py-3 font-black">Vai trò</th>
