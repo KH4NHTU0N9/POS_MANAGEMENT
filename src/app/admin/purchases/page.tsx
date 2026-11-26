@@ -731,3 +731,370 @@ export default function PurchasesPage() {
                                 : doc.rawStatus === "CANCELLED"
                                   ? "bg-rose-100 text-rose-800"
                                   : "bg-amber-100 text-amber-900"
+                            }`}
+                          >
+                            {doc.rawStatus === "COMPLETED" && <CheckCircle2 size={12} />}
+                            {doc.status}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canComplete && (
+                              <button
+                                type="button"
+                                disabled={completingId === doc.id}
+                                onClick={() => void handleCompleteDocument(doc)}
+                                className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-600 px-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                {completingId === doc.id ? (
+                                  <Loader2 size={13} className="animate-spin" />
+                                ) : (
+                                  <PackageCheck size={13} />
+                                )}
+                                Hoàn thành & Nhập kho
+                              </button>
+                            )}
+                            {canModify && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(doc)}
+                                  title="Chỉnh sửa phiếu"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === doc.id}
+                                  onClick={() => void handleDeleteDocument(doc)}
+                                  title="Xóa phiếu"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* ==================== MODAL: CREATE / EDIT PURCHASE ==================== */}
+      {modalMode && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setModalMode(null);
+          }}
+        >
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="text-xs font-bold uppercase text-[#0066cc]">
+                  Chứng từ nhập kho nguyên liệu
+                </div>
+                <h2 className="text-lg font-black text-slate-900">
+                  {modalMode === "create"
+                    ? "Tạo phiếu nhập hàng (PO / GRN)"
+                    : `Cập nhật phiếu ${editingDoc?.code ?? ""}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setModalMode(null)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {formError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800"
+                >
+                  {formError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Loại chứng từ
+                  </label>
+                  <select
+                    value={docType}
+                    disabled={modalMode === "edit"}
+                    onChange={(e) => {
+                      const next = e.target.value as InboundDocType;
+                      setDocType(next);
+                      if (modalMode === "create") setCode(generateDocCode(next));
+                    }}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold disabled:bg-slate-100"
+                  >
+                    <option value="PO">PO — Đặt nhập hàng</option>
+                    <option value="GRN">GRN — Nhập kho thực tế</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Mã phiếu <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Nhà cung cấp
+                  </label>
+                  <input
+                    value={supplier}
+                    onChange={(e) => setSupplier(e.target.value)}
+                    placeholder="VD: Fresh Food VN"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">Kho</label>
+                  <select
+                    value={warehouse}
+                    onChange={(e) => setWarehouse(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold"
+                  >
+                    {WAREHOUSE_OPTIONS.map((w) => (
+                      <option key={w} value={w}>
+                        {w}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Ngày lập
+                  </label>
+                  <input
+                    type="date"
+                    value={createdDate}
+                    onChange={(e) => setCreatedDate(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2.5 text-sm font-semibold"
+                  />
+                </div>
+              </div>
+
+              {/* Line Items */}
+              <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                    Danh sách dòng nguyên liệu ({lines.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setLines((prev) => [...prev, createEmptyLine()])}
+                    className="inline-flex h-8 items-center gap-1 rounded-md bg-blue-100 px-3 text-xs font-bold text-[#0066cc] hover:bg-blue-200"
+                  >
+                    <Plus size={14} />
+                    Thêm dòng nguyên liệu
+                  </button>
+                </div>
+
+                {materials.length === 0 && (
+                  <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                    Chưa có nguyên liệu nào trong hệ thống. Hãy tạo nguyên liệu ở mục Tồn kho trước.
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {lines.map((line, idx) => {
+                    const mat = materials.find((m) => m.id === line.materialId);
+                    const subTotal =
+                      Math.max(0, Number(line.quantity) || 0) *
+                      Math.max(0, Number(line.unitCost) || 0);
+
+                    return (
+                      <div
+                        key={line.key}
+                        className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-3 lg:grid-cols-[1.8fr_0.8fr_0.9fr_0.9fr_1fr_auto]"
+                      >
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500">
+                            Nguyên liệu #{idx + 1}
+                          </label>
+                          <select
+                            value={line.materialId}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, materialId: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            className="mt-0.5 h-9 w-full rounded border border-slate-300 bg-white px-2 text-xs font-bold"
+                          >
+                            <option value="">-- Chọn nguyên liệu --</option>
+                            {materials.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name} ({m.unit} · tồn {m.stockQuantity})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500">
+                            Số lượng {mat ? `(${mat.unit})` : ""}
+                          </label>
+                          <input
+                            type="number"
+                            min={0.0001}
+                            step="any"
+                            value={line.quantity}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, quantity: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            className="mt-0.5 h-9 w-full rounded border border-slate-300 px-2 text-right text-xs font-bold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500">
+                            Đơn giá (VND)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={line.unitCost}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, unitCost: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            className="mt-0.5 h-9 w-full rounded border border-slate-300 px-2 text-right text-xs font-bold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500">
+                            Mã lô (Batch)
+                          </label>
+                          <input
+                            value={line.batchCode}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, batchCode: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            placeholder="LOT-01"
+                            className="mt-0.5 h-9 w-full rounded border border-slate-300 px-2 font-mono text-xs font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500">
+                            Hạn sử dụng (FEFO)
+                          </label>
+                          <input
+                            type="date"
+                            value={line.expiryDate}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, expiryDate: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            className="mt-0.5 h-9 w-full rounded border border-slate-300 px-2 text-xs font-semibold"
+                          />
+                        </div>
+
+                        <div className="flex flex-col items-end justify-between">
+                          <span className="text-[11px] font-bold tabular-nums text-[#0066cc]">
+                            {formatVnd(subTotal)}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={lines.length <= 1}
+                            onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label="Xóa dòng"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-200 text-rose-600 hover:bg-rose-50 disabled:opacity-40"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between border-t border-slate-200 pt-3 text-sm">
+                  <span className="font-bold text-slate-700">
+                    Tổng cộng ({lines.length} dòng nguyên liệu):
+                  </span>
+                  <span className="text-lg font-black tabular-nums text-[#0066cc]">
+                    {formatVnd(draftTotalAmount)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setModalMode(null)}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitDocument("DRAFT")}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#0066cc] bg-white px-4 text-sm font-bold text-[#0066cc] hover:bg-blue-50 disabled:opacity-50"
+              >
+                {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                Lưu phiếu tạm (DRAFT)
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitDocument("COMPLETED")}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {saving ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <PackageCheck size={15} />
+                )}
+                Hoàn thành & Nhập kho ngay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
