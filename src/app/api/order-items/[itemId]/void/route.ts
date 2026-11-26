@@ -290,3 +290,323 @@ function emitVoidRealtime(
   }
 }
 
+export async function POST(
+  request: Request,
+  ctx: { params: Promise<{ itemId: string }> },
+) {
+  try {
+    const guard = await requirePermission("order.write");
+    if (!guard.ok) return guard.response;
+    const { auth } = guard;
+
+    const { itemId } = await ctx.params;
+    if (!ItemIdSchema.safeParse(itemId).success) {
+      return Response.json({ error: "Invalid itemId", code: "VALIDATION_ERROR" }, { status: 400 });
+    }
+
+    const parsedBody = await parseJsonBody(request, VoidItemBodySchema);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.data;
+
+    const result = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const lookupItem = await tx.orderItem.findUnique({
+          where: { id: itemId },
+          select: {
+            id: true,
+            orderId: true,
+            order: { select: { branchId: true } },
+          },
+        });
+        if (!lookupItem) {
+          throw new VoidItemError(404, "NOT_FOUND", "Không tìm thấy món cần hủy");
+        }
+
+        if (
+          !isBranchScopeAllowed({
+            role: auth.role,
+            userBranchId: auth.branchId,
+            requestedBranchId: lookupItem.order.branchId,
+          })
+        ) {
+          throw new VoidItemError(403, "FORBIDDEN", "Forbidden");
+        }
+
+        // Lock parent Order row FOR UPDATE first
+        await tx.$queryRaw(
+          Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${lookupItem.orderId} FOR UPDATE`,
+        );
+
+        const [order, item, voidReason] = await Promise.all([
+          tx.order.findUnique({
+            where: { id: lookupItem.orderId },
+            select: {
+              id: true,
+              branchId: true,
+              tableId: true,
+              status: true,
+              paymentStatus: true,
+              totalAmount: true,
+              pricing: true,
+              table: { select: { name: true } },
+            },
+          }),
+          tx.orderItem.findUnique({
+            where: { id: itemId },
+            include: {
+              variant: { include: { product: true } },
+            },
+          }),
+          tx.voidReason.findFirst({
+            where: {
+              id: body.voidReasonId,
+              isActive: true,
+              OR: [{ branchId: lookupItem.order.branchId }, { branchId: null }],
+            },
+          }),
+        ]);
+
+        if (!order || !item) {
+          throw new VoidItemError(404, "NOT_FOUND", "Không tìm thấy đơn hàng hoặc món");
+        }
+
+        if (!voidReason) {
+          throw new VoidItemError(
+            404,
+            "VOID_REASON_NOT_FOUND",
+            "Lý do hủy món không tồn tại hoặc đã ngừng sử dụng",
+          );
+        }
+
+        if (order.paymentStatus === PayStatus.PAID || order.status === OrderStatus.COMPLETED) {
+          throw new VoidItemError(
+            409,
+            "USE_REFUND_ENDPOINT",
+            "Đơn hàng đã thanh toán hoặc hoàn tất. Vui lòng dùng chức năng Hoàn tiền (Refund).",
+          );
+        }
+
+        if (order.status === OrderStatus.CANCELLED) {
+          throw new VoidItemError(409, "ORDER_CANCELLED", "Đơn hàng đã bị hủy");
+        }
+
+        if (item.status === ItemStatus.CANCELLED) {
+          throw new VoidItemError(409, "ITEM_ALREADY_CANCELLED", "Món này đã được hủy trước đó");
+        }
+
+        // Manager PIN / Override approval enforcement
+        let approvedByUserId: string | null = null;
+        if (voidReason.requiresManagerPin) {
+          if (body.overrideToken) {
+            const consumed = await consumeOverrideApproval(tx, {
+              overrideToken: body.overrideToken,
+              branchId: order.branchId,
+              action: OverrideAction.ITEM_VOID,
+              resourceType: "OrderItem",
+              resourceId: itemId,
+            });
+            approvedByUserId = consumed.approvedByUserId;
+          } else if (can(auth.role, "override.approve")) {
+            approvedByUserId = auth.userId;
+          } else {
+            throw new VoidItemError(
+              403,
+              "OVERRIDE_REQUIRED",
+              "Cần mã PIN quản lý để hủy món đã gửi bếp",
+              {
+                action: OverrideAction.ITEM_VOID,
+                resourceType: "OrderItem",
+                resourceId: itemId,
+              },
+            );
+          }
+        }
+
+        const previousStatus = item.status;
+        const voidedAt = new Date();
+        const extraNote = body.note?.trim();
+        const nextNote = extraNote
+          ? item.note
+            ? `${item.note} | [Hủy: ${extraNote}]`
+            : `[Hủy: ${extraNote}]`
+          : item.note;
+
+        const voidedItem = await tx.orderItem.update({
+          where: { id: item.id },
+          data: {
+            status: ItemStatus.CANCELLED,
+            voidReasonId: voidReason.id,
+            voidedByUserId: auth.userId,
+            voidedAt,
+            note: nextNote,
+          },
+          include: {
+            variant: { include: { product: true } },
+            voidReason: { select: { code: true, label: true } },
+            itemModifiers: {
+              orderBy: { id: "asc" },
+              select: {
+                id: true,
+                modifierOptionId: true,
+                nameSnapshot: true,
+                extraPriceSnapshot: true,
+              },
+            },
+          },
+        });
+
+        let inventoryRestored = false;
+        if (voidReason.restoresInventory && previousStatus !== ItemStatus.SERVED) {
+          inventoryRestored = await restoreSingleItemInventoryInTx(tx, {
+            branchId: order.branchId,
+            orderId: order.id,
+            itemId: item.id,
+            variantId: item.variantId,
+            quantity: item.quantity,
+            modifiers: item.modifiers,
+            userId: auth.userId,
+          });
+        }
+
+        const {
+          computed,
+          orderDiscount,
+          surcharge,
+          promoCode,
+          appliedPromotions,
+          finalGrandTotal,
+        } = await calculateOrderTotalsInTx(tx, order.id);
+
+        // Sync parent order status from remaining active items
+        const remainingActiveItems = await tx.orderItem.findMany({
+          where: { orderId: order.id, status: { not: ItemStatus.CANCELLED } },
+          select: { status: true },
+        });
+        const activeStatuses = remainingActiveItems.map((i) => i.status);
+        const nextOrderStatus =
+          activeStatuses.length === 0
+            ? order.status
+            : activeStatuses.every((s) => s === ItemStatus.SERVED)
+              ? OrderStatus.SERVED
+              : activeStatuses.some(
+                    (s) =>
+                      s === ItemStatus.PREPARING ||
+                      s === ItemStatus.READY ||
+                      s === ItemStatus.SERVED,
+                  )
+                ? OrderStatus.PREPARING
+                : OrderStatus.PENDING;
+
+        const updatedOrder = await tx.order.update({
+          where: { id: order.id },
+          data: {
+            status: nextOrderStatus,
+            totalAmount: finalGrandTotal,
+            pricing: buildMergedOrderPricing(order.pricing, computed, {
+              orderDiscount,
+              surcharge,
+              promoCode,
+              appliedPromotions,
+            }),
+            version: { increment: 1 },
+          },
+          include: ORDER_FULL_INCLUDE,
+        });
+
+        const existingVoidPrintCount = await tx.billPrintLog.count({
+          where: {
+            orderId: order.id,
+            printType: BillPrintType.KITCHEN_VOID,
+          },
+        });
+
+        await tx.billPrintLog.create({
+          data: {
+            orderId: order.id,
+            branchId: order.branchId,
+            userId: auth.userId,
+            printType: BillPrintType.KITCHEN_VOID,
+            printSeq: existingVoidPrintCount + 1,
+            orderTotalAtPrint: finalGrandTotal,
+            approvedByUserId,
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: order.branchId,
+            userId: auth.userId,
+            action: "order_item.void",
+            entity: "OrderItem",
+            entityId: item.id,
+            oldValue: {
+              status: previousStatus,
+              orderTotalAmount: toNumber(order.totalAmount, 0),
+            },
+            newValue: {
+              orderId: order.id,
+              status: ItemStatus.CANCELLED,
+              voidReasonId: voidReason.id,
+              voidReasonCode: voidReason.code,
+              voidReasonLabel: voidReason.label,
+              restoresInventory: voidReason.restoresInventory,
+              inventoryRestored,
+              approvedByUserId,
+              note: extraNote ?? null,
+              orderTotalAmount: finalGrandTotal,
+            },
+          },
+        });
+
+        const itemName = item.variant.name
+          ? `${item.variant.product.name} (${item.variant.name})`
+          : item.variant.product.name;
+
+        return {
+          item: voidedItem,
+          order: updatedOrder,
+          inventoryRestored,
+          voidedPayload: {
+            orderId: order.id,
+            itemId: item.id,
+            tableName: order.table?.name ?? null,
+            itemName,
+            quantity: item.quantity,
+            reasonLabel: voidReason.label,
+            voidedAt: voidedAt.toISOString(),
+          },
+        };
+      }),
+    );
+
+    const serializedItem = serializeOrderItem(result.item);
+    const serializedOrder = serializeOrder(result.order);
+
+    emitVoidRealtime(serializedOrder, result.voidedPayload);
+
+    return Response.json({
+      item: serializedItem,
+      order: serializedOrder,
+      voided: result.voidedPayload,
+      inventoryRestored: result.inventoryRestored,
+    });
+  } catch (error) {
+    if (error instanceof OverrideError) {
+      return Response.json(
+        { error: error.message, code: error.code },
+        { status: error.status },
+      );
+    }
+    if (error instanceof VoidItemError) {
+      return Response.json(
+        {
+          error: error.message,
+          code: error.code,
+          ...(error.details ? { details: error.details } : {}),
+        },
+        { status: error.status },
+      );
+    }
+    return mapPrismaError(error, "POST /api/order-items/[itemId]/void");
+  }
+}
