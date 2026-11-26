@@ -85,7 +85,7 @@ export default async function DocsPage() {
     <AdminBranchProvider initialUser={initialUser} initialBranches={initialBranches}>
       <AppShell
         title="Tài liệu Hệ thống"
-        subtitle="Tổng quan kiến trúc vận hành KrinnT POS Enterprise và các phân hệ chính (chỉ dành cho Quản trị & Quản lý)."
+        subtitle="Tổng quan kiến trúc vận hành POSmangement và các phân hệ chính (chỉ dành cho Quản trị & Quản lý)."
       >
         <div className="space-y-6">
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -98,7 +98,7 @@ export default async function DocsPage() {
                   Kiến trúc & Tài liệu tham khảo
                 </h2>
                 <p className="text-sm text-slate-600">
-                  KrinnT POS Enterprise xây dựng trên Next.js App Router, Prisma ORM (PostgreSQL),
+                  POSmangement xây dựng trên Next.js App Router, Prisma ORM (PostgreSQL),
                   Socket.io realtime và phân quyền RBAC theo chi nhánh.
                 </p>
               </div>

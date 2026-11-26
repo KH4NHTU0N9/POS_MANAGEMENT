@@ -473,7 +473,7 @@ export default function AdminTablesPage() {
 
   const activeBranchName = useMemo(() => {
     const found = branches.find((b) => b.id === effectiveBranchId);
-    return found?.name ?? "KRINNT POS";
+    return found?.name ?? "POSmangement";
   }, [branches, effectiveBranchId]);
 
   const fetchTables = useCallback(

@@ -159,7 +159,7 @@ describe("CRC-16/CCITT-FALSE & EMVCo/NAPAS 247 Dynamic VietQR (vietqr.ts)", () =
     const url = buildVietQrImageUrl({
       bankBin: "970436",
       accountNo: "0123456789",
-      accountName: "KRINNT POS",
+      accountName: "POSMANGEMENT",
       amount: 125000,
       addInfo: "POS1234ABCD",
       template: "compact2",
@@ -170,15 +170,15 @@ describe("CRC-16/CCITT-FALSE & EMVCo/NAPAS 247 Dynamic VietQR (vietqr.ts)", () =
     expect(parsed.pathname).toBe("/image/970436-0123456789-compact2.png");
     expect(parsed.searchParams.get("amount")).toBe("125000");
     expect(parsed.searchParams.get("addInfo")).toBe("POS1234ABCD");
-    expect(parsed.searchParams.get("accountName")).toBe("KRINNT POS");
+    expect(parsed.searchParams.get("accountName")).toBe("POSMANGEMENT");
 
     process.env["NEXT_PUBLIC_VIETQR_BANK_ID"] = "970436";
     process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NO"] = "0123456789";
-    process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NAME"] = "KRINNT POS";
+    process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NAME"] = "POSMANGEMENT";
     expect(getConfiguredVietQrAccount()).toEqual({
       bankBin: "970436",
       accountNo: "0123456789",
-      accountName: "KRINNT POS",
+      accountName: "POSMANGEMENT",
     });
 
     delete process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NO"];

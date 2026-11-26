@@ -144,10 +144,10 @@ function AdminLoginInner() {
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0066cc] text-white font-black text-lg shadow-sm">
-              K
+              P
             </div>
             <div>
-              <div className="text-sm font-black text-[#0066cc] tracking-tight">KrinnT POS Enterprise</div>
+              <div className="text-sm font-black text-[#0066cc] tracking-tight">POSmangement</div>
               <div className="text-xs font-medium text-slate-600">Cổng quản trị hệ thống &amp; vận hành</div>
             </div>
           </div>

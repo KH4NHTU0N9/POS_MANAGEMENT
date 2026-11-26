@@ -1450,7 +1450,7 @@ export default function KdsPage() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base sm:text-lg font-black tracking-tight">
-                  KrinnT POS · Màn hình Bếp (KDS)
+                  POSmangement · Màn hình Bếp (KDS)
                 </h1>
                 <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
                   {totalPendingTickets} món chờ

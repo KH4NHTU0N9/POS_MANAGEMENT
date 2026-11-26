@@ -242,7 +242,7 @@ export function getConfiguredVietQrAccount(): VietQrAccountConfig | null {
   const rawBankId = process.env["NEXT_PUBLIC_VIETQR_BANK_ID"]?.trim() ?? "";
   const rawAccountNo = process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NO"]?.trim() ?? "";
   const accountName =
-    process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NAME"]?.trim() || "KRINNT POS";
+    process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NAME"]?.trim() || "POSMANGEMENT";
 
   if (!rawBankId || !rawAccountNo) {
     return null;

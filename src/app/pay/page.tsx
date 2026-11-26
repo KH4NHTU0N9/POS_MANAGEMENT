@@ -543,11 +543,11 @@ function CustomerPaymentInner() {
         <div className="mx-auto max-w-xl px-4 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0066cc] text-white font-black text-sm">
-              K
+              P
             </div>
             <div className="min-w-0">
               <div className="text-sm font-black text-slate-900 truncate">
-                KrinnT POS Enterprise
+                POSmangement
               </div>
               <div className="text-xs font-medium text-slate-600 truncate">{providerLabel}</div>
             </div>

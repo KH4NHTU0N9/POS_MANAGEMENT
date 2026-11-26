@@ -10,7 +10,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "KrinnT POS Enterprise",
+  title: "POSmangement",
   description: "Hệ thống quản lý bán hàng chuyên nghiệp cho F&B",
 };
 
