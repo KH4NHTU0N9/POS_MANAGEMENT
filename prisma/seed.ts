@@ -1,12 +1,26 @@
-import { PrismaClient, KitchenStation } from "@prisma/client";
+import "dotenv/config";
+import crypto from "node:crypto";
+import {
+  CashEntryStatus,
+  CashEntryType,
+  DocumentStatus,
+  DocumentType,
+  KitchenStation,
+  PrismaClient,
+} from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { hashPassword } from "../src/lib/auth/password";
 
+if (process.env["NODE_ENV"] === "production") {
+  console.error("Refusing to run prisma/seed.ts in production environment.");
+  process.exit(1);
+}
+
 function decodePrismaDevApiKeyToDatabaseUrl(apiKey: string): string | null {
   try {
     const json = Buffer.from(apiKey, "base64url").toString("utf8");
-    const parsed = JSON.parse(json);
+    const parsed = JSON.parse(json) as { databaseUrl?: unknown };
     if (typeof parsed?.databaseUrl === "string") {
       return parsed.databaseUrl.replace("localhost", "127.0.0.1");
     }
@@ -37,129 +51,39 @@ function resolvePgConnectionString(): string | null {
 
 const connectionString = resolvePgConnectionString();
 if (!connectionString) {
-  throw new Error("No usable Postgres URL found.");
+  throw new Error("No usable Postgres URL found. Set DATABASE_URL or PG_DATABASE_URL.");
 }
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg(new Pool({ connectionString })),
 });
 
-async function main() {
-  console.log("🌱 Seeding Enterprise Data...");
-
-  // 1. Hierarchy
-  const hq = await prisma.hQ.upsert({
-    where: { name: "KrinnT Group" },
-    update: {},
-    create: { name: "KrinnT Group" },
+async function upsertBomItem(variantId: string, materialId: string, quantity: number) {
+  const existing = await prisma.bOM.findFirst({
+    where: { variantId, materialId, childVariantId: null },
+    select: { id: true },
   });
-
-  const region = await prisma.region.create({
-    data: { hqId: hq.id, name: "Vietnam North" },
-  });
-
-  const branch = await prisma.branch.upsert({
-    where: { name: "Main Branch" },
-    update: { regionId: region.id },
-    create: { name: "Main Branch", regionId: region.id, timezone: "Asia/Ho_Chi_Minh", currency: "VND" },
-  });
-
-  // 2. Roles & Permissions
-  const adminRole = await prisma.userRole.upsert({
-    where: { name: "ADMIN" },
-    update: {},
-    create: { name: "ADMIN" },
-  });
-
-  // 3. User
-  const adminPass = "Admin@123";
-  await prisma.user.upsert({
-    where: { phone: "0900000000" },
-    update: { roleId: adminRole.id, branchId: branch.id },
-    create: {
-      phone: "0900000000",
-      email: "admin@krinnt.local",
-      roleId: adminRole.id,
-      passcode: "1234",
-      passwordHash: await hashPassword(adminPass),
-      branchId: branch.id,
-    },
-  });
-
-  // 4. Tax
-  const taxFood = await prisma.taxCategory.upsert({
-    where: { name: "Food" },
-    update: {},
-    create: { name: "Food" },
-  });
-  
-  await prisma.taxRule.upsert({
-    where: { regionId_taxCategoryId: { regionId: region.id, taxCategoryId: taxFood.id } },
-    update: { rate: 0.08 }, // 8% VAT
-    create: { regionId: region.id, taxCategoryId: taxFood.id, rate: 0.08 },
-  });
-
-  // 5. Category & Products
-  const catBev = await prisma.category.upsert({ where: { name: "Beverage" }, update: {}, create: { name: "Beverage" } });
-  const catFood = await prisma.category.upsert({ where: { name: "Food" }, update: {}, create: { name: "Food" } });
-
-  const products = [
-    { name: "Cà phê sữa", categoryId: catBev.id, taxCategoryId: taxFood.id, station: KitchenStation.BAR },
-    { name: "Americano", categoryId: catBev.id, taxCategoryId: taxFood.id, station: KitchenStation.BAR },
-    { name: "Gà chiên", categoryId: catFood.id, taxCategoryId: taxFood.id, station: KitchenStation.HOT },
-  ];
-
-  const priceBook = await prisma.priceBook.create({
-    data: { name: "Standard Price Book", branchId: branch.id },
-  });
-
-  for (const p of products) {
-    const product = await prisma.product.create({
-      data: {
-        name: p.name,
-        categoryId: p.categoryId,
-        taxCategoryId: p.taxCategoryId,
-        kitchenStation: p.station,
-      },
+  if (existing) {
+    await prisma.bOM.update({
+      where: { id: existing.id },
+      data: { quantity },
     });
-
-    const variant = await prisma.productVariant.create({
-      data: { productId: product.id, sku: `SKU-${p.name.toUpperCase()}`, name: "Standard" },
-    });
-
-    await prisma.priceBookEntry.create({
-      data: { priceBookId: priceBook.id, variantId: variant.id, price: 35000 + Math.random() * 10000 },
+  } else {
+    await prisma.bOM.create({
+      data: { variantId, materialId, quantity },
     });
   }
-
-  // 6. Materials & BOM
-  const beans = await prisma.material.upsert({ where: { name: "Coffee beans" }, update: {}, create: { name: "Coffee beans", unit: "g" } });
-  
-  await prisma.inventoryBalance.upsert({
-    where: { branchId_materialId: { branchId: branch.id, materialId: beans.id } },
-    update: { quantity: 10000 },
-    create: { branchId: branch.id, materialId: beans.id, quantity: 10000 },
-  });
-
-  // 7. Tables
-  const tableNames = ["Table 01", "Table 02"];
-  for (const name of tableNames) {
-    await prisma.table.upsert({
-      where: { qrToken: name.replace(" ", "") },
-      update: {},
-      create: { name, qrToken: name.replace(" ", ""), branchId: branch.id },
-    });
-  }
-
-  console.log("✅ Seed completed.");
 }
 
-main()
-  .then(async () => {
-    await prisma.$disconnect();
-  })
-  .catch(async (e) => {
-    console.error(e);
-    await prisma.$disconnect();
-    process.exit(1);
-  });
+function computeSeedQrToken(tableName: string): string {
+  if (process.env["SEED_DEV_SHORT_QR"] === "true") {
+    return tableName;
+  }
+  return crypto
+    .createHash("sha256")
+    .update(`krinnt-seed-qr:${tableName}`)
+    .digest()
+    .subarray(0, 16)
+    .toString("base64url");
+}
+
