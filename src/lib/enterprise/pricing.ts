@@ -93,3 +93,48 @@ export async function resolvePricesMap(
   return result;
 }
 
+/**
+ * Bulk loads all tax rates (taxCategoryId -> Decimal rate as number) for a branch's region.
+ */
+export async function getTaxRateMap(branchId: string): Promise<Map<string, number>> {
+  const branch = await prisma.branch.findUnique({
+    where: { id: branchId },
+    select: { regionId: true },
+  });
+  if (!branch) return new Map();
+
+  const taxRules = await prisma.taxRule.findMany({
+    where: { regionId: branch.regionId },
+    select: { taxCategoryId: true, rate: true },
+  });
+
+  const rateMap = new Map<string, number>();
+  for (const rule of taxRules) {
+    rateMap.set(rule.taxCategoryId, toNumber(rule.rate, 0));
+  }
+  return rateMap;
+}
+
+/**
+ * Calculates tax for an item based on region and tax category.
+ */
+export async function calculateTax(branchId: string, taxCategoryId: string, amount: number): Promise<number> {
+  const branch = await prisma.branch.findUnique({
+    where: { id: branchId },
+    select: { regionId: true },
+  });
+
+  if (!branch) return 0;
+
+  const taxRule = await prisma.taxRule.findUnique({
+    where: {
+      regionId_taxCategoryId: {
+        regionId: branch.regionId,
+        taxCategoryId,
+      },
+    },
+    select: { rate: true },
+  });
+
+  return Math.round(amount * toNumber(taxRule?.rate, 0));
+}
