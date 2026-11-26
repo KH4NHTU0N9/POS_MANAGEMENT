@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { toNumber } from "@/lib/format";
 
 export type PriceResolutionContext = {
   branchId: string;
@@ -7,7 +8,7 @@ export type PriceResolutionContext = {
 
 /**
  * Resolves the price for a product variant at a specific branch.
- * Strategy: Find the most specific PriceBook for the branch, then look for the variant entry.
+ * Deterministic precedence: active branch PriceBook (lowest id) -> active global HQ PriceBook (lowest id) -> 0.
  */
 export async function resolvePrice(ctx: PriceResolutionContext): Promise<number> {
   const priceBookEntry = await prisma.priceBookEntry.findFirst({
@@ -18,12 +19,12 @@ export async function resolvePrice(ctx: PriceResolutionContext): Promise<number>
         isActive: true,
       },
     },
+    orderBy: { priceBook: { id: "asc" } },
     select: { price: true },
   });
 
-  if (priceBookEntry) return priceBookEntry.price;
+  if (priceBookEntry) return toNumber(priceBookEntry.price, 0);
 
-  // Fallback to a global/HQ PriceBook (one with no branchId)
   const fallbackEntry = await prisma.priceBookEntry.findFirst({
     where: {
       variantId: ctx.variantId,
@@ -32,32 +33,63 @@ export async function resolvePrice(ctx: PriceResolutionContext): Promise<number>
         isActive: true,
       },
     },
+    orderBy: { priceBook: { id: "asc" } },
     select: { price: true },
   });
 
-  return fallbackEntry?.price ?? 0;
+  return toNumber(fallbackEntry?.price, 0);
 }
 
 /**
- * Calculates tax for an item based on region and tax category.
+ * Bulk resolves prices for a list of variant IDs at a branch using at most 2 queries (eliminating N+1).
  */
-export async function calculateTax(branchId: string, taxCategoryId: string, amount: number): Promise<number> {
-  const branch = await prisma.branch.findUnique({
-    where: { id: branchId },
-    select: { regionId: true },
-  });
+export async function resolvePricesMap(
+  branchId: string | null,
+  variantIds: string[],
+): Promise<Map<string, number>> {
+  const uniqueIds = [...new Set(variantIds.filter(Boolean))];
+  const result = new Map<string, number>();
+  if (uniqueIds.length === 0) return result;
 
-  if (!branch) return 0;
-
-  const taxRule = await prisma.taxRule.findUnique({
-    where: {
-      regionId_taxCategoryId: {
-        regionId: branch.regionId,
-        taxCategoryId: taxCategoryId,
+  const [globalEntries, branchEntries] = await Promise.all([
+    prisma.priceBookEntry.findMany({
+      where: {
+        variantId: { in: uniqueIds },
+        priceBook: { branchId: null, isActive: true },
       },
-    },
-    select: { rate: true },
-  });
+      orderBy: { priceBook: { id: "asc" } },
+      select: { variantId: true, price: true },
+    }),
+    branchId
+      ? prisma.priceBookEntry.findMany({
+          where: {
+            variantId: { in: uniqueIds },
+            priceBook: { branchId, isActive: true },
+          },
+          orderBy: { priceBook: { id: "asc" } },
+          select: { variantId: true, price: true },
+        })
+      : Promise.resolve([]),
+  ]);
 
-  return Math.round(amount * (taxRule?.rate ?? 0));
+  const globalMap = new Map<string, number>();
+  for (const entry of globalEntries) {
+    if (!globalMap.has(entry.variantId)) {
+      globalMap.set(entry.variantId, toNumber(entry.price, 0));
+    }
+  }
+
+  const branchMap = new Map<string, number>();
+  for (const entry of branchEntries) {
+    if (!branchMap.has(entry.variantId)) {
+      branchMap.set(entry.variantId, toNumber(entry.price, 0));
+    }
+  }
+
+  for (const variantId of uniqueIds) {
+    result.set(variantId, branchMap.get(variantId) ?? globalMap.get(variantId) ?? 0);
+  }
+
+  return result;
 }
+
