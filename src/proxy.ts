@@ -61,3 +61,71 @@ export function buildCspHeader(
   ].join("; ");
 }
 
+function redirectToAdminLogin(request: NextRequest) {
+  const url = request.nextUrl.clone();
+  const nextRaw = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+  url.pathname = "/auth/admin";
+  url.search = "";
+  url.searchParams.set("next", sanitizeNextPath(nextRaw, "/admin"));
+  return NextResponse.redirect(url);
+}
+
+export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  for (const rule of LEGACY_REDIRECTS) {
+    if (pathname === rule.prefix || pathname.startsWith(`${rule.prefix}/`)) {
+      const url = request.nextUrl.clone();
+      url.pathname = `${rule.target}${pathname.slice(rule.prefix.length)}`;
+      return NextResponse.redirect(url);
+    }
+  }
+
+  if (isProtectedAdminPath(pathname)) {
+    const token = request.cookies.get(getAuthCookieName())?.value;
+    if (!token) {
+      return redirectToAdminLogin(request);
+    }
+
+    try {
+      const payload = await verifySessionToken(token);
+      if (
+        payload.channel !== "ADMIN" ||
+        typeof payload.role !== "string" ||
+        !ALLOWED_ADMIN_ROLES.has(payload.role)
+      ) {
+        return redirectToAdminLogin(request);
+      }
+    } catch {
+      return redirectToAdminLogin(request);
+    }
+  }
+
+  const nonce = generateCspNonce();
+  const cspHeader = buildCspHeader(nonce);
+
+  const requestHeaders = new Headers(request.headers);
+  // Overwrite any client-supplied headers to prevent nonce fixation.
+  requestHeaders.set("x-nonce", nonce);
+  // Next.js 16 App Router extracts the SSR script nonce from the incoming CSP request header.
+  requestHeaders.set("Content-Security-Policy", cspHeader);
+
+  const response = NextResponse.next({
+    request: {
+      headers: requestHeaders,
+    },
+  });
+  response.headers.set("Content-Security-Policy", cspHeader);
+
+  return response;
+}
+
+export const config = {
+  matcher: [
+    /*
+     * Apply CSP + preflight guards to page and app routes while excluding
+     * static assets, Next.js image optimizer, favicon, and Socket.IO endpoints.
+     */
+    "/((?!_next/static|_next/image|favicon.ico|api/socketio|api/socket).*)",
+  ],
+};
