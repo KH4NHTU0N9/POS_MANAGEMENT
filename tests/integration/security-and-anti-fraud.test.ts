@@ -1013,3 +1013,511 @@ describe("Security & Anti-Fraud Integration Suite (Real Route Handlers + Postgre
           ),
         "UPDATE AuditLog",
       );
+      await expectRestrictViolation(
+        () => prisma.$executeRaw(Prisma.sql`DELETE FROM "AuditLog" WHERE "id" = ${auditRow.id}`),
+        "DELETE AuditLog",
+      );
+
+      // BillPrintLog
+      await expectRestrictViolation(
+        () =>
+          prisma.$executeRaw(
+            Prisma.sql`UPDATE "BillPrintLog" SET "printSeq" = 99 WHERE "id" = ${printRow.id}`,
+          ),
+        "UPDATE BillPrintLog",
+      );
+      await expectRestrictViolation(
+        () =>
+          prisma.$executeRaw(Prisma.sql`DELETE FROM "BillPrintLog" WHERE "id" = ${printRow.id}`),
+        "DELETE BillPrintLog",
+      );
+
+      // CashEntry
+      await expectRestrictViolation(
+        () =>
+          prisma.$executeRaw(
+            Prisma.sql`UPDATE "CashEntry" SET "amount" = 1 WHERE "id" = ${cashRow.id}`,
+          ),
+        "UPDATE CashEntry",
+      );
+      await expectRestrictViolation(
+        () => prisma.$executeRaw(Prisma.sql`DELETE FROM "CashEntry" WHERE "id" = ${cashRow.id}`),
+        "DELETE CashEntry",
+      );
+
+      // AccountingEntry
+      await expectRestrictViolation(
+        () =>
+          prisma.$executeRaw(
+            Prisma.sql`UPDATE "AccountingEntry" SET "amount" = 1 WHERE "id" = ${acctRow.id}`,
+          ),
+        "UPDATE AccountingEntry",
+      );
+      await expectRestrictViolation(
+        () =>
+          prisma.$executeRaw(
+            Prisma.sql`DELETE FROM "AccountingEntry" WHERE "id" = ${acctRow.id}`,
+          ),
+        "DELETE AccountingEntry",
+      );
+    });
+  });
+
+  // =========================================================================
+  // 4. Payment IDOR & Webhook Hardening (T5, T6)
+  // =========================================================================
+  describe("4. Payment IDOR & Webhook Hardening (T5, T6)", () => {
+    it("closes GET /api/payments/[id] IDOR (401 unauth) and serves VietQR + items via viewToken without leaking tableQrToken", async () => {
+      const cashierToken = await issueSession(cashierActor, "POS");
+      const table = await createTempTable("t5-idor");
+      const order = await createPosOrderViaRoute(cashierToken, table.id, 1);
+
+      cookieJar.token = cashierToken;
+      const createPayRes = await paymentsPOST(
+        jsonReq("http://localhost/api/payments", "POST", {
+          orderId: order.id,
+          provider: PaymentProvider.VIETQR,
+          idempotencyKey: `qa-pay-idor-${crypto.randomUUID()}`,
+        }),
+      );
+      const createPayBody = (await createPayRes.json()) as {
+        payment?: { id: string };
+        viewToken?: string;
+      };
+      expect(createPayRes.status).toBe(201);
+      const paymentId = createPayBody.payment!.id;
+      const viewToken = createPayBody.viewToken!;
+      expect(viewToken.length).toBeGreaterThan(20);
+
+      // 1. Unauthenticated request (no cookie, no x-qr-session, no token) -> 401
+      cookieJar.token = null;
+      const unauthRes = await paymentByIdGET(
+        new Request(`http://localhost/api/payments/${paymentId}`),
+        { params: Promise.resolve({ paymentId }) },
+      );
+      expect(unauthRes.status).toBe(401);
+
+      // 2. Valid viewToken -> 200 with vietQrImageUrl + itemized items, NEVER leaking tableQrToken
+      const authRes = await paymentByIdGET(
+        new Request(
+          `http://localhost/api/payments/${paymentId}?token=${encodeURIComponent(viewToken)}`,
+        ),
+        { params: Promise.resolve({ paymentId }) },
+      );
+      expect(authRes.status).toBe(200);
+      const authText = await authRes.text();
+      expect(authText).not.toContain("tableQrToken");
+      expect(authText).not.toContain(table.qrToken);
+
+      const authBody = JSON.parse(authText) as {
+        payment?: { vietQrImageUrl?: string | null; qrCode?: string | null };
+        order?: { items?: Array<{ name: string; quantity: number; unitPrice: number }> };
+      };
+      expect(authBody.payment?.vietQrImageUrl).toMatch(/^https:\/\/img\.vietqr\.io\/image\//);
+      expect(Array.isArray(authBody.order?.items)).toBe(true);
+      expect(authBody.order!.items!.length).toBe(1);
+      expect(authBody.order!.items![0]?.unitPrice).toBe(zeroBomUnitPrice);
+    });
+
+    it("hardens MoMo & VNPay webhooks (413 >64KB, 400 bad amount/raw-SHA256, settle, deduplicate, 409 REFUNDED & PAID)", async () => {
+      const momoSecret = process.env["MOMO_WEBHOOK_SECRET"]!.trim();
+      const vnpaySecret = process.env["VNPAY_WEBHOOK_SECRET"]!.trim();
+      expect(momoSecret.length).toBeGreaterThan(0);
+      expect(vnpaySecret.length).toBeGreaterThan(0);
+
+      const cashierToken = await issueSession(cashierActor, "POS");
+      const managerToken = await issueSession(managerActor, "POS");
+
+      // --- 4a. Oversized payload (> 64 KB) returns 413 on BOTH MoMo & VNPay ---
+      const oversizedBody = JSON.stringify({
+        padding: "A".repeat(WEBHOOK_MAX_BODY_BYTES + 2048),
+      });
+      const momo413 = await momoWebhookPOST(
+        new Request("http://localhost/api/webhooks/momo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: oversizedBody,
+        }),
+      );
+      expect(momo413.status).toBe(413);
+
+      const vnpay413 = await vnpayWebhookPOST(
+        new Request("http://localhost/api/webhooks/vnpay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: oversizedBody,
+        }),
+      );
+      expect(vnpay413.status).toBe(413);
+
+      // --- 4b. MoMo webhook: omitted/wrong amount (400), valid settlement, deduplicate, REFUNDED 409 ---
+      const momoTable = await createTempTable("t6-momo");
+      const momoOrder = await createPosOrderViaRoute(cashierToken, momoTable.id, 1);
+
+      cookieJar.token = cashierToken;
+      const momoPayRes = await paymentsPOST(
+        jsonReq("http://localhost/api/payments", "POST", {
+          orderId: momoOrder.id,
+          provider: PaymentProvider.MOMO,
+          idempotencyKey: `qa-momo-${crypto.randomUUID()}`,
+        }),
+      );
+      expect(momoPayRes.status).toBe(201);
+      const momoPaymentId = ((await momoPayRes.json()) as { payment: { id: string } }).payment.id;
+
+      const signMomo = (payload: Record<string, unknown>) => {
+        const sig = hmacSha256Hex(
+          momoSecret,
+          buildCanonicalQuery(payload, { encode: false, excludeKeys: ["signature"] }),
+        );
+        return { ...payload, signature: sig };
+      };
+
+      // Omitted amount -> 400
+      const momoNoAmt = await momoWebhookPOST(
+        jsonReq(
+          "http://localhost/api/webhooks/momo",
+          "POST",
+          signMomo({
+            paymentId: momoPaymentId,
+            resultCode: 0,
+            transId: `momo-noamt-${crypto.randomUUID()}`,
+          }),
+        ),
+      );
+      expect(momoNoAmt.status).toBe(400);
+
+      // Wrong amount -> 400
+      const momoWrongAmt = await momoWebhookPOST(
+        jsonReq(
+          "http://localhost/api/webhooks/momo",
+          "POST",
+          signMomo({
+            paymentId: momoPaymentId,
+            resultCode: 0,
+            amount: momoOrder.totalAmount - 1000,
+            transId: `momo-wrongamt-${crypto.randomUUID()}`,
+          }),
+        ),
+      );
+      expect(momoWrongAmt.status).toBe(400);
+
+      // Valid signed MoMo webhook settles Payment -> SUCCEEDED & Order -> PAID
+      const momoTransId = `momo-ok-${crypto.randomUUID()}`;
+      const validMomoPayload = signMomo({
+        paymentId: momoPaymentId,
+        resultCode: 0,
+        amount: momoOrder.totalAmount,
+        transId: momoTransId,
+      });
+      const momoOk = await momoWebhookPOST(
+        jsonReq("http://localhost/api/webhooks/momo", "POST", validMomoPayload),
+      );
+      expect(momoOk.status).toBe(200);
+      expect(await momoOk.json()).toEqual({ ok: true });
+
+      const [settledMomoPay, settledMomoOrder] = await Promise.all([
+        prisma.payment.findUniqueOrThrow({ where: { id: momoPaymentId } }),
+        prisma.order.findUniqueOrThrow({ where: { id: momoOrder.id } }),
+      ]);
+      expect(settledMomoPay.status).toBe(PaymentStatus.SUCCEEDED);
+      expect(settledMomoOrder.paymentStatus).toBe(PayStatus.PAID);
+      expect(settledMomoOrder.paymentMethod).toBe(PaymentMethod.MOMO);
+
+      // Replay identical providerEventRef -> 200 { ok: true, deduplicated: true }
+      const momoDup = await momoWebhookPOST(
+        jsonReq("http://localhost/api/webhooks/momo", "POST", validMomoPayload),
+      );
+      expect(momoDup.status).toBe(200);
+      expect(await momoDup.json()).toEqual({ ok: true, deduplicated: true });
+
+      // Refund the MoMo order, then replay webhook with new transId against REFUNDED payment -> 409
+      cookieJar.token = managerToken;
+      const refundMomoRes = await orderRefundPOST(
+        jsonReq(`http://localhost/api/orders/${momoOrder.id}/refund`, "POST", {
+          reason: "Test terminal state webhook replay",
+        }),
+        { params: Promise.resolve({ orderId: momoOrder.id }) },
+      );
+      expect(refundMomoRes.status).toBe(200);
+
+      const momoAfterRefund = await momoWebhookPOST(
+        jsonReq(
+          "http://localhost/api/webhooks/momo",
+          "POST",
+          signMomo({
+            paymentId: momoPaymentId,
+            resultCode: 0,
+            amount: momoOrder.totalAmount,
+            transId: `momo-resurrect-${crypto.randomUUID()}`,
+          }),
+        ),
+      );
+      expect(momoAfterRefund.status).toBe(409);
+      const momoPayStillRefunded = await prisma.payment.findUniqueOrThrow({
+        where: { id: momoPaymentId },
+      });
+      expect(momoPayStillRefunded.status).toBe(PaymentStatus.REFUNDED);
+
+      // --- 4c. VNPay webhook: raw-SHA256 bypass rejected (400), wrong/omitted vnp_Amount (400), valid HMAC-SHA512, deduplicate ---
+      const vnpTable = await createTempTable("t6-vnpay");
+      const vnpOrder = await createPosOrderViaRoute(cashierToken, vnpTable.id, 1);
+
+      cookieJar.token = cashierToken;
+      const vnpPayRes = await paymentsPOST(
+        jsonReq("http://localhost/api/payments", "POST", {
+          orderId: vnpOrder.id,
+          provider: PaymentProvider.VNPAY,
+          idempotencyKey: `qa-vnpay-${crypto.randomUUID()}`,
+        }),
+      );
+      expect(vnpPayRes.status).toBe(201);
+      const vnpPaymentId = ((await vnpPayRes.json()) as { payment: { id: string } }).payment.id;
+
+      const signVnpay = (params: Record<string, unknown>) => {
+        const sig = hmacSha512Hex(
+          vnpaySecret,
+          buildCanonicalQuery(params, {
+            encode: true,
+            excludeKeys: ["vnp_SecureHash", "vnp_SecureHashType"],
+          }),
+        );
+        return { ...params, vnp_SecureHashType: "HMACSHA512", vnp_SecureHash: sig };
+      };
+
+      // VNPay raw-body HMAC-SHA256 bypass attempt MUST be rejected (400) and leave Payment PENDING
+      const rawBypassObj = {
+        paymentId: vnpPaymentId,
+        vnp_TxnRef: vnpPaymentId,
+        vnp_ResponseCode: "00",
+        vnp_Amount: String(vnpOrder.totalAmount * 100),
+        vnp_TransactionNo: `vnp-bypass-${crypto.randomUUID()}`,
+      };
+      const rawBypassStr = JSON.stringify(rawBypassObj);
+      const forgedRawSha256 = hmacSha256Hex(vnpaySecret, rawBypassStr);
+      const bypassRes = await vnpayWebhookPOST(
+        new Request("http://localhost/api/webhooks/vnpay", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-vnpay-signature": forgedRawSha256,
+          },
+          body: rawBypassStr,
+        }),
+      );
+      expect(bypassRes.status).toBe(400);
+      const stillPendingAfterBypass = await prisma.payment.findUniqueOrThrow({
+        where: { id: vnpPaymentId },
+      });
+      expect(stillPendingAfterBypass.status).toBe(PaymentStatus.PENDING);
+
+      // Omitted vnp_Amount -> 400
+      const vnpNoAmt = await vnpayWebhookPOST(
+        jsonReq(
+          "http://localhost/api/webhooks/vnpay",
+          "POST",
+          signVnpay({
+            paymentId: vnpPaymentId,
+            vnp_TxnRef: vnpPaymentId,
+            vnp_ResponseCode: "00",
+            vnp_TransactionNo: `vnp-noamt-${crypto.randomUUID()}`,
+          }),
+        ),
+      );
+      expect(vnpNoAmt.status).toBe(400);
+
+      // Wrong vnp_Amount -> 400
+      const vnpWrongAmt = await vnpayWebhookPOST(
+        jsonReq(
+          "http://localhost/api/webhooks/vnpay",
+          "POST",
+          signVnpay({
+            paymentId: vnpPaymentId,
+            vnp_TxnRef: vnpPaymentId,
+            vnp_ResponseCode: "00",
+            vnp_Amount: String((vnpOrder.totalAmount - 500) * 100),
+            vnp_TransactionNo: `vnp-wrong-${crypto.randomUUID()}`,
+          }),
+        ),
+      );
+      expect(vnpWrongAmt.status).toBe(400);
+
+      // Valid canonical HMAC-SHA512 VNPay webhook settles Payment -> SUCCEEDED & Order -> PAID
+      const validVnpPayload = signVnpay({
+        paymentId: vnpPaymentId,
+        vnp_TxnRef: vnpPaymentId,
+        vnp_ResponseCode: "00",
+        vnp_Amount: String(vnpOrder.totalAmount * 100),
+        vnp_TransactionNo: `vnp-ok-${crypto.randomUUID()}`,
+      });
+      const vnpOk = await vnpayWebhookPOST(
+        jsonReq("http://localhost/api/webhooks/vnpay", "POST", validVnpPayload),
+      );
+      expect(vnpOk.status).toBe(200);
+      expect(await vnpOk.json()).toEqual({ ok: true });
+
+      const [settledVnpPay, settledVnpOrder] = await Promise.all([
+        prisma.payment.findUniqueOrThrow({ where: { id: vnpPaymentId } }),
+        prisma.order.findUniqueOrThrow({ where: { id: vnpOrder.id } }),
+      ]);
+      expect(settledVnpPay.status).toBe(PaymentStatus.SUCCEEDED);
+      expect(settledVnpOrder.paymentStatus).toBe(PayStatus.PAID);
+      expect(settledVnpOrder.paymentMethod).toBe(PaymentMethod.VNPAY);
+
+      // Replay identical VNPay providerEventRef -> 200 { ok: true, deduplicated: true }
+      const vnpDup = await vnpayWebhookPOST(
+        jsonReq("http://localhost/api/webhooks/vnpay", "POST", validVnpPayload),
+      );
+      expect(vnpDup.status).toBe(200);
+      expect(await vnpDup.json()).toEqual({ ok: true, deduplicated: true });
+
+      // --- 4d. Overpayment guard: webhook against ALREADY-PAID order returns 409 WITHOUT mutating order.paymentMethod ---
+      const overpayTable = await createTempTable("t6-overpay");
+      const overpayOrder = await createPosOrderViaRoute(cashierToken, overpayTable.id, 1);
+
+      // Create PENDING MoMo intent before cashier settles the order in CASH
+      cookieJar.token = cashierToken;
+      const pendingMomoRes = await paymentsPOST(
+        jsonReq("http://localhost/api/payments", "POST", {
+          orderId: overpayOrder.id,
+          provider: PaymentProvider.MOMO,
+          idempotencyKey: `qa-overpay-${crypto.randomUUID()}`,
+        }),
+      );
+      expect(pendingMomoRes.status).toBe(201);
+      const pendingMomoId = ((await pendingMomoRes.json()) as { payment: { id: string } }).payment.id;
+
+      // Cashier settles order in CASH
+      const cashSettleRes = await checkoutPOST(
+        jsonReq(`http://localhost/api/pos/orders/${overpayOrder.id}/checkout`, "POST", {
+          paymentMethod: "CASH",
+          amountPaid: overpayOrder.totalAmount,
+        }),
+        { params: Promise.resolve({ orderId: overpayOrder.id }) },
+      );
+      expect(cashSettleRes.status).toBe(200);
+
+      // Late MoMo webhook arrives for the already-PAID order -> 409, order.paymentMethod remains CASH
+      const lateWebhookRes = await momoWebhookPOST(
+        jsonReq(
+          "http://localhost/api/webhooks/momo",
+          "POST",
+          signMomo({
+            paymentId: pendingMomoId,
+            resultCode: 0,
+            amount: overpayOrder.totalAmount,
+            transId: `momo-late-${crypto.randomUUID()}`,
+          }),
+        ),
+      );
+      expect(lateWebhookRes.status).toBe(409);
+
+      const orderAfterLateWebhook = await prisma.order.findUniqueOrThrow({
+        where: { id: overpayOrder.id },
+        select: { paymentMethod: true, paymentStatus: true },
+      });
+      expect(orderAfterLateWebhook.paymentStatus).toBe(PayStatus.PAID);
+      expect(orderAfterLateWebhook.paymentMethod).toBe(PaymentMethod.CASH);
+
+      const overpaymentAudit = await prisma.auditLog.findFirst({
+        where: {
+          action: "OVERPAYMENT_REVIEW",
+          entity: "Order",
+          entityId: overpayOrder.id,
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      expect(overpaymentAudit).not.toBeNull();
+    });
+  });
+
+  // =========================================================================
+  // 5. Admin RBAC Guards (W4)
+  // =========================================================================
+  describe("5. Admin RBAC Guards (W4)", () => {
+    it("blocks single-branch MANAGER from mutating global catalog (POST /api/admin/products -> 403)", async () => {
+      cookieJar.token = await issueSession(managerActor, "ADMIN");
+      const res = await adminProductsPOST(
+        jsonReq("http://localhost/api/admin/products", "POST", {
+          name: `QA Forbidden Product ${Date.now()}`,
+          price: 50000,
+        }),
+      );
+      const body = (await res.json()) as { code?: string };
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("HQ_ADMIN_ONLY");
+    });
+
+    it("blocks MANAGER from mutating sensitive inventory.allow_negative and tax.* settings (403)", async () => {
+      cookieJar.token = await issueSession(managerActor, "ADMIN");
+
+      const allowNegativeSetting = await prisma.branchSetting.findUniqueOrThrow({
+        where: {
+          branchId_key: {
+            branchId: mainBranchId,
+            key: "inventory.allow_negative",
+          },
+        },
+        select: { id: true, value: true, enabled: true },
+      });
+
+      const patchRes = await adminSettingsPATCH(
+        jsonReq("http://localhost/api/admin/settings", "PATCH", {
+          id: allowNegativeSetting.id,
+          value: "true",
+          enabled: true,
+        }),
+      );
+      expect(patchRes.status).toBe(403);
+
+      // Also verify POST with sensitive key prefix (tax.*) is rejected 403 for MANAGER
+      const postRes = await adminSettingsPOST(
+        jsonReq("http://localhost/api/admin/settings", "POST", {
+          group: "Thuế & Phí",
+          key: "tax.qa_unauthorized_test",
+          name: "Unauthorized Tax Setting",
+          value: "0",
+          enabled: true,
+        }),
+      );
+      expect(postRes.status).toBe(403);
+
+      // Verify setting in DB was NOT modified
+      const unchanged = await prisma.branchSetting.findUniqueOrThrow({
+        where: { id: allowNegativeSetting.id },
+        select: { value: true, enabled: true },
+      });
+      expect(unchanged.value).toBe(allowNegativeSetting.value);
+      expect(unchanged.enabled).toBe(allowNegativeSetting.enabled);
+    });
+
+    it("blocks PATCH /api/admin/customers mutating debt or points without adjustmentReason (400)", async () => {
+      cookieJar.token = await issueSession(adminActor, "ADMIN");
+      const customer = await createTempCustomer("W4CUST", 100000, 100);
+
+      const noReasonDebtRes = await adminCustomersPATCH(
+        jsonReq("http://localhost/api/admin/customers", "PATCH", {
+          id: customer.id,
+          debt: 0,
+        }),
+      );
+      expect(noReasonDebtRes.status).toBe(400);
+
+      const noReasonPointsRes = await adminCustomersPATCH(
+        jsonReq("http://localhost/api/admin/customers", "PATCH", {
+          id: customer.id,
+          points: 9999,
+        }),
+      );
+      expect(noReasonPointsRes.status).toBe(400);
+
+      // Verify customer debt & points remain untouched
+      const unchanged = await prisma.customer.findUniqueOrThrow({
+        where: { id: customer.id },
+        select: { debt: true, points: true },
+      });
+      expect(Math.round(toNumber(unchanged.debt, 0))).toBe(100000);
+      expect(unchanged.points).toBe(100);
+    });
+  });
+});
