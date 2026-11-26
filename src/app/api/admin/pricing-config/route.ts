@@ -507,3 +507,462 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, PatchPricingConfigSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const body = parsed.data;
+
+  try {
+    if (body.entity === "tax_category") {
+      if (auth.role !== Role.ADMIN) {
+        return Response.json({ error: TAX_ADMIN_ONLY_ERROR, code: "HQ_ADMIN_ONLY" }, { status: 403 });
+      }
+
+      const taxCategory = await prisma.$transaction(async (tx) => {
+        const existing = await tx.taxCategory.findUnique({ where: { id: body.id } });
+        if (!existing) throw new ApiHttpError(404, "Không tìm thấy nhóm thuế");
+
+        const updated = await tx.taxCategory.update({
+          where: { id: existing.id },
+          data: { name: body.name },
+          include: { _count: { select: { products: true } } },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "tax_category.update",
+            entity: "TaxCategory",
+            entityId: updated.id,
+            oldValue: toAuditJson({ name: existing.name }),
+            newValue: toAuditJson({ name: updated.name }),
+            ipAddress,
+          },
+        });
+
+        return { id: updated.id, name: updated.name, productsCount: updated._count.products };
+      });
+
+      return Response.json({ taxCategory });
+    }
+
+    if (body.entity === "tax_rule") {
+      if (auth.role !== Role.ADMIN) {
+        return Response.json({ error: TAX_ADMIN_ONLY_ERROR, code: "HQ_ADMIN_ONLY" }, { status: 403 });
+      }
+
+      const normalizedRate = Number(body.rate.toFixed(4));
+      const taxRule = await prisma.$transaction(async (tx) => {
+        const existing = body.id
+          ? await tx.taxRule.findUnique({ where: { id: body.id } })
+          : body.regionId && body.taxCategoryId
+            ? await tx.taxRule.findUnique({
+                where: {
+                  regionId_taxCategoryId: {
+                    regionId: body.regionId,
+                    taxCategoryId: body.taxCategoryId,
+                  },
+                },
+              })
+            : null;
+
+        if (!existing && !(body.regionId && body.taxCategoryId)) {
+          throw new ApiHttpError(404, "Không tìm thấy quy tắc thuế (TaxRule)");
+        }
+
+        const updated = existing
+          ? await tx.taxRule.update({
+              where: { id: existing.id },
+              data: { rate: normalizedRate },
+              include: {
+                region: { select: { id: true, name: true } },
+                taxCategory: { select: { id: true, name: true } },
+              },
+            })
+          : await tx.taxRule.create({
+              data: {
+                regionId: body.regionId!,
+                taxCategoryId: body.taxCategoryId!,
+                rate: normalizedRate,
+              },
+              include: {
+                region: { select: { id: true, name: true } },
+                taxCategory: { select: { id: true, name: true } },
+              },
+            });
+
+        const serialized = {
+          id: updated.id,
+          regionId: updated.regionId,
+          taxCategoryId: updated.taxCategoryId,
+          rate: toNumber(updated.rate, 0),
+          region: updated.region,
+          taxCategory: updated.taxCategory,
+        };
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "tax_rule.update",
+            entity: "TaxRule",
+            entityId: updated.id,
+            oldValue: existing ? toAuditJson({ rate: toNumber(existing.rate, 0) }) : toAuditJson(null),
+            newValue: toAuditJson(serialized),
+            ipAddress,
+          },
+        });
+
+        return serialized;
+      });
+
+      return Response.json({ taxRule });
+    }
+
+    if (body.entity === "price_book") {
+      const priceBook = await prisma.$transaction(async (tx) => {
+        const existing = await tx.priceBook.findUnique({
+          where: { id: body.id },
+          include: { branch: { select: { id: true, name: true } } },
+        });
+        if (!existing) throw new ApiHttpError(404, "Không tìm thấy bảng giá");
+
+        assertPriceBookWritePermission(auth, existing.branchId);
+
+        const updated = await tx.priceBook.update({
+          where: { id: existing.id },
+          data: {
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+          },
+          include: {
+            branch: { select: { id: true, name: true } },
+            _count: { select: { entries: true } },
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: updated.branchId,
+            userId: auth.userId,
+            action: "price_book.update",
+            entity: "PriceBook",
+            entityId: updated.id,
+            oldValue: toAuditJson({ name: existing.name, isActive: existing.isActive }),
+            newValue: toAuditJson({ name: updated.name, isActive: updated.isActive }),
+            ipAddress,
+          },
+        });
+
+        return {
+          id: updated.id,
+          name: updated.name,
+          branchId: updated.branchId,
+          branch: updated.branch,
+          isActive: updated.isActive,
+          entriesCount: updated._count.entries,
+        };
+      });
+
+      return Response.json({ priceBook });
+    }
+
+    // entity === "price_book_entry"
+    const normalizedPrice = Number(body.price.toFixed(2));
+    const entry = await prisma.$transaction(async (tx) => {
+      let existing = body.id
+        ? await tx.priceBookEntry.findUnique({
+            where: { id: body.id },
+            include: { priceBook: { select: { id: true, name: true, branchId: true } } },
+          })
+        : null;
+
+      if (!existing && body.priceBookId && body.variantId) {
+        existing = await tx.priceBookEntry.findUnique({
+          where: {
+            priceBookId_variantId: {
+              priceBookId: body.priceBookId,
+              variantId: body.variantId,
+            },
+          },
+          include: { priceBook: { select: { id: true, name: true, branchId: true } } },
+        });
+      }
+
+      if (existing) {
+        assertPriceBookWritePermission(auth, existing.priceBook.branchId);
+        const updated = await tx.priceBookEntry.update({
+          where: { id: existing.id },
+          data: { price: normalizedPrice },
+          include: {
+            variant: {
+              select: {
+                id: true,
+                sku: true,
+                name: true,
+                isActive: true,
+                product: { select: { id: true, name: true } },
+              },
+            },
+          },
+        });
+
+        const serialized = {
+          id: updated.id,
+          priceBookId: updated.priceBookId,
+          variantId: updated.variantId,
+          price: toNumber(updated.price, 0),
+          variant: updated.variant,
+        };
+
+        await tx.auditLog.create({
+          data: {
+            branchId: existing.priceBook.branchId,
+            userId: auth.userId,
+            action: "price_book_entry.update",
+            entity: "PriceBookEntry",
+            entityId: updated.id,
+            oldValue: toAuditJson({ price: toNumber(existing.price, 0) }),
+            newValue: toAuditJson({
+              priceBookId: existing.priceBookId,
+              variantId: updated.variantId,
+              sku: updated.variant.sku,
+              price: serialized.price,
+            }),
+            ipAddress,
+          },
+        });
+
+        return serialized;
+      }
+
+      if (!body.priceBookId || !body.variantId) {
+        throw new ApiHttpError(400, "Thiếu priceBookId và variantId để cập nhật giá bán");
+      }
+
+      const [priceBook, variant] = await Promise.all([
+        tx.priceBook.findUnique({
+          where: { id: body.priceBookId },
+          select: { id: true, name: true, branchId: true },
+        }),
+        tx.productVariant.findUnique({
+          where: { id: body.variantId },
+          select: {
+            id: true,
+            sku: true,
+            name: true,
+            isActive: true,
+            product: { select: { id: true, name: true } },
+          },
+        }),
+      ]);
+      if (!priceBook) throw new ApiHttpError(404, "Không tìm thấy bảng giá");
+      if (!variant) throw new ApiHttpError(404, "Không tìm thấy biến thể sản phẩm");
+
+      assertPriceBookWritePermission(auth, priceBook.branchId);
+
+      const created = await tx.priceBookEntry.create({
+        data: {
+          priceBookId: priceBook.id,
+          variantId: variant.id,
+          price: normalizedPrice,
+        },
+      });
+
+      const serialized = {
+        id: created.id,
+        priceBookId: created.priceBookId,
+        variantId: created.variantId,
+        price: toNumber(created.price, 0),
+        variant,
+      };
+
+      await tx.auditLog.create({
+        data: {
+          branchId: priceBook.branchId,
+          userId: auth.userId,
+          action: "price_book_entry.create",
+          entity: "PriceBookEntry",
+          entityId: created.id,
+          newValue: toAuditJson({
+            priceBookId: priceBook.id,
+            priceBookName: priceBook.name,
+            variantId: variant.id,
+            sku: variant.sku,
+            price: serialized.price,
+          }),
+          ipAddress,
+        },
+      });
+
+      return serialized;
+    });
+
+    return Response.json({ entry });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.pricing-config.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeletePricingConfigSchema, (url) => {
+    const entity = url.searchParams.get("entity");
+    if (!entity) return undefined;
+    const id = url.searchParams.get("id") ?? undefined;
+    const priceBookId = url.searchParams.get("priceBookId") ?? undefined;
+    const variantId = url.searchParams.get("variantId") ?? undefined;
+    return { entity, id, priceBookId, variantId };
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { entity, id, priceBookId, variantId } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (entity === "tax_category") {
+        if (auth.role !== Role.ADMIN) {
+          throw new ApiHttpError(403, TAX_ADMIN_ONLY_ERROR, "HQ_ADMIN_ONLY");
+        }
+        if (!id) throw new ApiHttpError(400, "Thiếu mã nhóm thuế (id)");
+
+        const existing = await tx.taxCategory.findUnique({
+          where: { id },
+          include: { _count: { select: { products: true } } },
+        });
+        if (!existing) throw new ApiHttpError(404, "Không tìm thấy nhóm thuế");
+        if (existing._count.products > 0) {
+          throw new ApiHttpError(
+            409,
+            `Nhóm thuế "${existing.name}" đang gắn với ${existing._count.products} sản phẩm, không thể xóa.`,
+          );
+        }
+
+        await tx.taxRule.deleteMany({ where: { taxCategoryId: existing.id } });
+        await tx.taxCategory.delete({ where: { id: existing.id } });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "tax_category.delete",
+            entity: "TaxCategory",
+            entityId: existing.id,
+            oldValue: toAuditJson({ id: existing.id, name: existing.name }),
+            ipAddress,
+          },
+        });
+        return;
+      }
+
+      if (entity === "tax_rule") {
+        if (auth.role !== Role.ADMIN) {
+          throw new ApiHttpError(403, TAX_ADMIN_ONLY_ERROR, "HQ_ADMIN_ONLY");
+        }
+        if (!id) throw new ApiHttpError(400, "Thiếu mã quy tắc thuế (id)");
+
+        const existing = await tx.taxRule.findUnique({ where: { id } });
+        if (!existing) throw new ApiHttpError(404, "Không tìm thấy quy tắc thuế");
+
+        await tx.taxRule.delete({ where: { id } });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "tax_rule.delete",
+            entity: "TaxRule",
+            entityId: existing.id,
+            oldValue: toAuditJson({
+              regionId: existing.regionId,
+              taxCategoryId: existing.taxCategoryId,
+              rate: toNumber(existing.rate, 0),
+            }),
+            ipAddress,
+          },
+        });
+        return;
+      }
+
+      if (entity === "price_book") {
+        if (!id) throw new ApiHttpError(400, "Thiếu mã bảng giá (id)");
+        const existing = await tx.priceBook.findUnique({
+          where: { id },
+          include: { _count: { select: { entries: true } } },
+        });
+        if (!existing) throw new ApiHttpError(404, "Không tìm thấy bảng giá");
+
+        assertPriceBookWritePermission(auth, existing.branchId);
+
+        await tx.priceBookEntry.deleteMany({ where: { priceBookId: existing.id } });
+        await tx.priceBook.delete({ where: { id: existing.id } });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: existing.branchId,
+            userId: auth.userId,
+            action: "price_book.delete",
+            entity: "PriceBook",
+            entityId: existing.id,
+            oldValue: toAuditJson({
+              name: existing.name,
+              branchId: existing.branchId,
+              entriesCount: existing._count.entries,
+            }),
+            ipAddress,
+          },
+        });
+        return;
+      }
+
+      // entity === "price_book_entry"
+      const existing = id
+        ? await tx.priceBookEntry.findUnique({
+            where: { id },
+            include: { priceBook: { select: { id: true, branchId: true } } },
+          })
+        : priceBookId && variantId
+          ? await tx.priceBookEntry.findUnique({
+              where: { priceBookId_variantId: { priceBookId, variantId } },
+              include: { priceBook: { select: { id: true, branchId: true } } },
+            })
+          : null;
+
+      if (!existing) throw new ApiHttpError(404, "Không tìm thấy dòng giá trong bảng giá");
+      assertPriceBookWritePermission(auth, existing.priceBook.branchId);
+
+      await tx.priceBookEntry.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: existing.priceBook.branchId,
+          userId: auth.userId,
+          action: "price_book_entry.delete",
+          entity: "PriceBookEntry",
+          entityId: existing.id,
+          oldValue: toAuditJson({
+            priceBookId: existing.priceBookId,
+            variantId: existing.variantId,
+            price: toNumber(existing.price, 0),
+          }),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, entity, id: id ?? null });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.pricing-config.DELETE");
+  }
+}
