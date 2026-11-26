@@ -836,3 +836,422 @@ export async function POST(request: Request) {
                     variantId: item.variantId,
                     quantity: item.quantity,
                     unitPrice: item.unitPrice,
+                    modifiers: item.modifiersJson,
+                    status: ItemStatus.PENDING,
+                    note: item.note,
+                    course: item.course,
+                    holdState: item.holdState,
+                    firedAt: item.firedAt,
+                    seatLabel: item.seatLabel,
+                    ...(item.itemModifiersCreate.length > 0
+                      ? {
+                          itemModifiers: {
+                            create: item.itemModifiersCreate,
+                          },
+                        }
+                      : {}),
+                  },
+                  select: { id: true },
+                });
+                createdItems.push({
+                  id: createdItem.id,
+                  variantId: item.variantId,
+                  quantity: item.quantity,
+                  modifierOptionIds: item.modifiers,
+                });
+              }
+
+              if (!pendingQrApproval) {
+                await deductOrderItemsInventoryInTx(tx, {
+                  branchId: effectiveBranchId,
+                  orderId: targetOrderId,
+                  items: createdItems,
+                  userId: actorUserId ?? undefined,
+                  allowNegative,
+                });
+              }
+
+              const {
+                computed,
+                orderDiscount,
+                surcharge,
+                promoCode,
+                appliedPromotions,
+                finalGrandTotal,
+              } = await calculateOrderTotalsInTx(tx, targetOrderId);
+
+              const nextStatus =
+                lockedOrder.status === OrderStatus.SERVED
+                  ? OrderStatus.PREPARING
+                  : lockedOrder.status;
+
+              const updatedOrder = await tx.order.update({
+                where: { id: targetOrderId },
+                data: {
+                  status: nextStatus,
+                  totalAmount: finalGrandTotal,
+                  version: { increment: 1 },
+                  ...(!lockedOrder.shiftId && openShift ? { shiftId: openShift.id } : {}),
+                  ...(pendingQrApproval
+                    ? { qrApprovedAt: null, qrApprovedById: null }
+                    : {}),
+                  pricing: buildMergedOrderPricing(lockedOrder.pricing, computed, {
+                    orderDiscount,
+                    surcharge,
+                    promoCode,
+                    appliedPromotions,
+                  }),
+                },
+                include: ORDER_FULL_INCLUDE,
+              });
+
+              await tx.auditLog.create({
+                data: {
+                  branchId: effectiveBranchId,
+                  userId: actorUserId,
+                  action: "APPEND_ORDER_ITEMS",
+                  entity: "Order",
+                  entityId: targetOrderId,
+                  newValue: {
+                    addedCount: preparedOrderItems.length,
+                    totalAmount: finalGrandTotal,
+                    pendingQrApproval,
+                  },
+                },
+              });
+
+              return {
+                order: updatedOrder,
+                appended: true,
+                pendingQrApproval,
+                updatedTable: null,
+              };
+            }
+
+            // 6. Creating NEW primary order: ensure table does not already have an active primary order
+            if (effectiveTableId) {
+              const existingActivePrimary = await tx.order.findFirst({
+                where: {
+                  tableId: effectiveTableId,
+                  splitParentOrderId: null,
+                  status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+                },
+                select: { id: true },
+              });
+              if (existingActivePrimary) {
+                throw new OrderApiError(
+                  409,
+                  "TABLE_ALREADY_HAS_ACTIVE_ORDER",
+                  "Bàn này hiện đã có đơn hàng đang phục vụ",
+                  { existingOrderId: existingActivePrimary.id },
+                );
+              }
+            }
+
+            // Enforce manual discount override if staff applied a manual order discount
+            if (
+              authRes.kind === "staff" &&
+              hasPositiveManualDiscount(effectiveDiscount) &&
+              !can(authRes.auth.role, "discount.override")
+            ) {
+              const overrideResourceId = effectiveTableId ?? effectiveBranchId;
+              if (body.overrideToken) {
+                await consumeOverrideApproval(tx, {
+                  overrideToken: body.overrideToken,
+                  branchId: effectiveBranchId,
+                  action: OverrideAction.DISCOUNT_OVERRIDE,
+                  resourceType: "Order",
+                  resourceId: overrideResourceId,
+                });
+              } else {
+                throw new OrderApiError(
+                  403,
+                  "OVERRIDE_REQUIRED",
+                  "Cần quyền giảm giá hoặc mã PIN quản lý để áp dụng giảm giá thủ công",
+                  {
+                    action: OverrideAction.DISCOUNT_OVERRIDE,
+                    resourceType: "Order",
+                    resourceId: overrideResourceId,
+                  },
+                );
+              }
+            }
+
+            const createdOrder = await tx.order.create({
+              data: {
+                branchId: effectiveBranchId,
+                tableId: effectiveTableId,
+                userId: actorUserId,
+                customerId: effectiveCustomerId,
+                shiftId: openShift?.id ?? null,
+                channel: effectiveChannel,
+                guestCount: body.guestCount ?? 1,
+                note: body.note ?? null,
+                status: OrderStatus.PENDING,
+                totalAmount: 0,
+                debtAmount: 0,
+                paymentStatus: PayStatus.UNPAID,
+                qrApprovedAt: pendingQrApproval ? null : now,
+                qrApprovedById: pendingQrApproval ? null : actorUserId,
+                items: {
+                  create: preparedOrderItems.map((item) => ({
+                    variantId: item.variantId,
+                    quantity: item.quantity,
+                    unitPrice: item.unitPrice,
+                    modifiers: item.modifiersJson,
+                    status: ItemStatus.PENDING,
+                    note: item.note,
+                    course: item.course,
+                    holdState: item.holdState,
+                    firedAt: item.firedAt,
+                    seatLabel: item.seatLabel,
+                    ...(item.itemModifiersCreate.length > 0
+                      ? {
+                          itemModifiers: {
+                            create: item.itemModifiersCreate,
+                          },
+                        }
+                      : {}),
+                  })),
+                },
+              },
+              include: {
+                items: {
+                  orderBy: { createdAt: "asc" },
+                  select: { id: true, variantId: true, quantity: true, modifiers: true },
+                },
+              },
+            });
+
+            let updatedTable: {
+              id: string;
+              name: string;
+              status: TableStatus;
+              qrVersion: number;
+            } | null = null;
+
+            if (effectiveTableId) {
+              updatedTable = await tx.table.update({
+                where: { id: effectiveTableId },
+                data: { status: TableStatus.OCCUPIED },
+                select: { id: true, name: true, status: true, qrVersion: true },
+              });
+            }
+
+            if (!pendingQrApproval) {
+              const itemsToDeduct = createdOrder.items.map((createdItem) => {
+                const rawSelected =
+                  createdItem.modifiers &&
+                  typeof createdItem.modifiers === "object" &&
+                  !Array.isArray(createdItem.modifiers) &&
+                  "selected" in createdItem.modifiers &&
+                  Array.isArray((createdItem.modifiers as { selected?: unknown }).selected)
+                    ? ((createdItem.modifiers as { selected: NormalizedModifierSelection[] })
+                        .selected)
+                    : [];
+                return {
+                  id: createdItem.id,
+                  variantId: createdItem.variantId,
+                  quantity: createdItem.quantity,
+                  modifierOptionIds: rawSelected,
+                };
+              });
+              await deductOrderItemsInventoryInTx(tx, {
+                branchId: effectiveBranchId,
+                orderId: createdOrder.id,
+                items: itemsToDeduct,
+                userId: actorUserId ?? undefined,
+                allowNegative,
+              });
+            }
+
+            const {
+              computed,
+              orderDiscount,
+              surcharge,
+              promoCode,
+              appliedPromotions,
+              finalGrandTotal,
+            } = await calculateOrderTotalsInTx(tx, createdOrder.id, {
+              orderDiscount: effectiveDiscount,
+              surcharge: effectiveSurcharge,
+              promoCode: effectivePromoCode,
+            });
+
+            const finalizedOrder = await tx.order.update({
+              where: { id: createdOrder.id },
+              data: {
+                totalAmount: finalGrandTotal,
+                pricing: buildMergedOrderPricing(null, computed, {
+                  orderDiscount,
+                  surcharge,
+                  promoCode,
+                  appliedPromotions,
+                  channel: effectiveChannel,
+                  customerId: effectiveCustomerId,
+                  guestCount: body.guestCount ?? 1,
+                  note: body.note ?? null,
+                }),
+              },
+              include: ORDER_FULL_INCLUDE,
+            });
+
+            await tx.auditLog.create({
+              data: {
+                branchId: effectiveBranchId,
+                userId: actorUserId,
+                action: "CREATE_ORDER",
+                entity: "Order",
+                entityId: finalizedOrder.id,
+                newValue: {
+                  tableId: effectiveTableId,
+                  channel: effectiveChannel,
+                  itemCount: preparedOrderItems.length,
+                  totalAmount: finalGrandTotal,
+                  pendingQrApproval,
+                  shiftId: openShift?.id ?? null,
+                },
+              },
+            });
+
+            return {
+              order: finalizedOrder,
+              appended: false,
+              pendingQrApproval,
+              updatedTable,
+            };
+          }),
+        );
+
+        const serialized = serializeOrder(txResult.order);
+        sideEffects.payload = {
+          serialized,
+          appended: txResult.appended,
+          pendingQrApproval: txResult.pendingQrApproval,
+          updatedTable: txResult.updatedTable,
+        };
+
+        return {
+          status: txResult.appended ? 200 : 201,
+          body: {
+            order: serialized,
+            appended: txResult.appended,
+            ...(txResult.pendingQrApproval ? { pendingQrApproval: true } : {}),
+          },
+        };
+      },
+    });
+
+    if (!idemResult.replayed && sideEffects.payload) {
+      const { serialized, appended, pendingQrApproval, updatedTable } = sideEffects.payload;
+
+      if (pendingQrApproval) {
+        const pendingPayload = {
+          order: serialized,
+          orderId: serialized.id,
+          branchId: serialized.branchId,
+          tableId: serialized.tableId,
+          tableName:
+            serialized.table &&
+            typeof serialized.table === "object" &&
+            "name" in serialized.table
+              ? (serialized.table as { name?: string }).name ?? null
+              : null,
+          appended,
+        };
+
+        const io = getIO();
+        if (io) {
+          io.to(`branch:${serialized.branchId}`)
+            .to(`branch:${serialized.branchId}:pos`)
+            .emit("qr:order_pending", pendingPayload);
+        } else {
+          emitBranchEvent(serialized.branchId, "qr:order_pending", pendingPayload);
+        }
+
+        // Notify the guest's own table & order rooms without firing to KDS
+        const guestEvent = appended ? "order:updated" : "order:created";
+        if (serialized.tableId) {
+          emitTableEvent(serialized.tableId, guestEvent, serialized);
+        }
+        emitOrderEvent(serialized.id, guestEvent, serialized);
+
+        if (updatedTable) {
+          emitTableUpdatedRealtime(serialized.branchId, updatedTable, false);
+        }
+      } else {
+        emitFullOrderRealtime(appended ? "order:updated" : "order:created", serialized);
+        if (updatedTable) {
+          emitTableUpdatedRealtime(serialized.branchId, updatedTable, true);
+        }
+      }
+    }
+
+    return Response.json(idemResult.body, {
+      status: idemResult.status,
+      headers: idemResult.replayed ? { "X-Idempotent-Replay": "true" } : undefined,
+    });
+  } catch (error) {
+    if (error instanceof InsufficientInventoryError) {
+      return Response.json(
+        {
+          error: `Không đủ tồn kho nguyên liệu (${error.materialId}): còn ${error.available}, cần ${error.required}`,
+          code: "INSUFFICIENT_INVENTORY",
+          details: {
+            materialId: error.materialId,
+            available: error.available,
+            required: error.required,
+          },
+        },
+        { status: 409 },
+      );
+    }
+    if (error instanceof ExpiredInventoryError) {
+      return Response.json(
+        {
+          error: `Nguyên liệu (${error.materialId}) đã hết hạn sử dụng: còn ${error.available} khả dụng, cần ${error.required}`,
+          code: "EXPIRED_INVENTORY",
+          details: {
+            materialId: error.materialId,
+            available: error.available,
+            required: error.required,
+            expiredQuantity: error.expiredQuantity,
+          },
+        },
+        { status: 409 },
+      );
+    }
+    if (error instanceof OverrideError) {
+      return Response.json(
+        { error: error.message, code: error.code },
+        { status: error.status },
+      );
+    }
+    if (error instanceof PromotionCodeError) {
+      return Response.json(
+        { error: error.message, code: error.code },
+        { status: error.status },
+      );
+    }
+    if (isActiveTableUniqueViolation(error)) {
+      return Response.json(
+        {
+          error: "Bàn này hiện đã có đơn hàng đang phục vụ",
+          code: "TABLE_ALREADY_HAS_ACTIVE_ORDER",
+        },
+        { status: 409 },
+      );
+    }
+    if (error instanceof OrderApiError) {
+      return Response.json(
+        {
+          error: error.message,
+          code: error.code,
+          ...(error.details ? { details: error.details } : {}),
+        },
+        { status: error.status },
+      );
+    }
+    return mapPrismaError(error, "POST /api/orders");
+  }
+}
