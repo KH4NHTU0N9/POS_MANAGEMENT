@@ -1,88 +1,112 @@
-import { prisma } from "@/lib/db";
-import { resolvePrice } from "@/lib/enterprise/pricing";
-import { requirePosPermission } from "@/lib/pos/auth";
-import { posError, posSuccess } from "@/lib/pos/http";
-import { calculateOrderTotals } from "@/lib/pos/order-pricing";
-import { ItemStatus, OrderStatus } from "@prisma/client";
+import crypto from "node:crypto";
+import {
+  CourseHoldState,
+  ItemStatus,
+  OrderStatus,
+  OverrideAction,
+  PayStatus,
+  Prisma,
+} from "@prisma/client";
 import { z } from "zod";
+import { prisma } from "@/lib/db";
+import { requirePermission } from "@/lib/auth/guard";
+import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
+import { isBranchScopeAllowed } from "@/lib/auth/policy";
+import { getClientIp } from "@/lib/auth/rate-limit";
+import { can } from "@/lib/auth/rbac";
+import { withSerializableRetry } from "@/lib/db-retry";
+import {
+  deductInventory,
+  ExpiredInventoryError,
+  InsufficientInventoryError,
+} from "@/lib/enterprise/inventory";
+import { toNumber } from "@/lib/format";
+import { mapPrismaError, parseJsonBody } from "@/lib/http";
+import { hashRequestPayload, withIdempotency } from "@/lib/idempotency";
+import { posError } from "@/lib/pos/http";
+import type { DiscountInput } from "@/lib/pos/pricing";
+import {
+  buildMergedOrderPricing,
+  calculateOrderTotalsInTx,
+  DiscountSchema,
+  emitOrderRealtime,
+  extractPricingRecord,
+  getAllowNegativeStock,
+  ModifierInputSchema,
+  normalizeModifierSelections,
+  ORDER_FULL_INCLUDE,
+  resolvePricesMapInTx,
+  serializeOrder,
+  serializeOrderItem,
+  type NormalizedModifierSelection,
+} from "@/app/api/orders/_serialize";
 
 export const runtime = "nodejs";
 
-const DiscountSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("NONE") }),
-  z.object({ type: z.literal("PERCENT"), value: z.number().min(0).max(100) }),
-  z.object({ type: z.literal("AMOUNT"), value: z.number().min(0) }),
-]);
+const OrderIdSchema = z.string().uuid();
 
-const BodySchema = z.object({
-  variantId: z.string().uuid(),
-  qty: z.number().int().min(1),
-  unitPrice: z.number().min(0).optional(),
-  discount: DiscountSchema.optional(),
-  note: z.string().trim().max(500).optional(),
-  modifiers: z.array(z.object({ modifierOptionId: z.string().uuid(), qty: z.number().int().min(1) })).optional(),
+const ItemLineSchema = z
+  .object({
+    variantId: z.string().uuid(),
+    qty: z.number().int().min(1).max(200).optional(),
+    quantity: z.number().int().min(1).max(200).optional(),
+    unitPrice: z.number().finite().min(0).optional(),
+    discount: DiscountSchema.optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+    modifiers: z.array(ModifierInputSchema).optional(),
+    course: z.number().int().min(1).max(5).optional(),
+    holdState: z.nativeEnum(CourseHoldState).optional(),
+    seatLabel: z.string().trim().max(50).nullable().optional(),
+  })
+  .refine((item) => (item.qty ?? item.quantity) !== undefined, {
+    message: "qty or quantity is required",
+  });
+
+const OverrideFieldsSchema = z.object({
+  expectedVersion: z.number().int().min(0).optional(),
+  overrideToken: z.string().trim().min(1).optional(),
+  priceOverrideToken: z.string().trim().min(1).optional(),
+  discountOverrideToken: z.string().trim().min(1).optional(),
 });
 
-export async function POST(request: Request, ctx: { params: Promise<{ orderId: string }> }) {
-  const authResult = await requirePosPermission("order.write");
-  if (!authResult.ok) return authResult.response;
-  const auth = authResult.auth;
+const BatchBodySchema = OverrideFieldsSchema.extend({
+  items: z.array(ItemLineSchema).min(1).max(100),
+});
 
-  const { orderId } = await ctx.params;
-  const payload = BodySchema.safeParse(await request.json());
-  if (!payload.success) return posError("VALIDATION_ERROR", "Invalid payload", 400, payload.error.flatten());
+const SingleBodySchema = ItemLineSchema.and(OverrideFieldsSchema);
 
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, branchId: auth.branchId },
-    select: { id: true, branchId: true, status: true },
-  });
-  if (!order) return posError("NOT_FOUND", "Order not found", 404);
-  if (order.status === OrderStatus.COMPLETED || order.status === OrderStatus.CANCELLED) {
-    return posError("CONFLICT", "Closed order cannot be modified", 409);
+const AppendItemsBodySchema = z.union([BatchBodySchema, SingleBodySchema]);
+
+class PosItemError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "PosItemError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
   }
-
-  const variant = await prisma.productVariant.findUnique({
-    where: { id: payload.data.variantId },
-    select: { id: true },
-  });
-  if (!variant) return posError("NOT_FOUND", "Variant not found", 404);
-
-  const resolvedUnitPrice =
-    payload.data.unitPrice ?? (await resolvePrice({ branchId: auth.branchId, variantId: payload.data.variantId }));
-
-  const createdItem = await prisma.orderItem.create({
-    data: {
-      orderId: order.id,
-      variantId: payload.data.variantId,
-      quantity: payload.data.qty,
-      status: ItemStatus.PENDING,
-      note: payload.data.note,
-      modifiers: {
-        selected: payload.data.modifiers ?? [],
-        pricing: {
-          unitPrice: resolvedUnitPrice,
-          discount: payload.data.discount ?? { type: "NONE" },
-        },
-      },
-    },
-  });
-
-  const { computed } = await calculateOrderTotals(order.id);
-  await prisma.order.update({
-    where: { id: order.id },
-    data: {
-      totalAmount: computed.grandTotal,
-      pricing: {
-        subtotal: computed.subtotal,
-        lineDiscountTotal: computed.lineDiscountTotal,
-        orderDiscountAmount: computed.orderDiscountAmount,
-        totalDiscount: computed.totalDiscount,
-        taxableAmount: computed.taxableAmount,
-        taxTotal: computed.taxTotal,
-        grandTotal: computed.grandTotal,
-      },
-    },
-  });
-
-  return posSuccess({ item: createdItem }, { status: 201 });
 }
+
+function makePosSuccessBody<T>(data: T) {
+  return {
+    success: true as const,
+    data,
+    meta: {
+      serverTime: new Date().toISOString(),
+    },
+  };
+}
+
+function isNonZeroDiscount(discount: DiscountInput | undefined): boolean {
+  return Boolean(discount && discount.type !== "NONE" && discount.value > 0);
+}
+
