@@ -437,3 +437,416 @@ async function consumeLockedFefoBatchesInTx(
   };
 }
 
+/**
+ * Synchronizes StockBatch records with an InventoryBalance delta inside an already-locked transaction
+ * so StockBatch totals never diverge from InventoryBalance.
+ */
+export async function syncInventoryBatchDeltaInTx(
+  tx: InventoryTx,
+  params: SyncInventoryBatchDeltaParams,
+): Promise<SyncInventoryBatchDeltaResult> {
+  const delta = roundQty(params.delta);
+  if (delta === 0) {
+    return { weightedUnitCost: null, consumedQty: 0, createdBatchId: null };
+  }
+
+  if (delta > 0) {
+    const unitCost = roundMoney(Math.max(0, toNumber(params.unitCost, 0)));
+    const batch = await tx.stockBatch.create({
+      data: {
+        branchId: params.branchId,
+        materialId: params.materialId,
+        initialQty: delta,
+        remainingQty: delta,
+        unitCost,
+        expiryDate: params.expiryDate ?? null,
+      },
+      select: { id: true },
+    });
+    return {
+      weightedUnitCost: unitCost > 0 ? unitCost : null,
+      consumedQty: 0,
+      createdBatchId: batch.id,
+    };
+  }
+
+  const absDelta = roundQty(Math.abs(delta));
+  const nonExpiredBatches = await lockNonExpiredFefoBatches(
+    tx,
+    params.branchId,
+    params.materialId,
+  );
+  const firstPass = await consumeLockedFefoBatchesInTx(tx, nonExpiredBatches, absDelta);
+
+  if (firstPass.remainingDeficit > 0 && params.allowExpiredDrain) {
+    const expiredBatches = await lockExpiredFefoBatches(
+      tx,
+      params.branchId,
+      params.materialId,
+    );
+    const secondPass = await consumeLockedFefoBatchesInTx(
+      tx,
+      expiredBatches,
+      firstPass.remainingDeficit,
+    );
+    const totalConsumed = roundQty(firstPass.consumedQty + secondPass.consumedQty);
+    const totalValue =
+      (firstPass.weightedUnitCost ?? 0) * firstPass.consumedQty +
+      (secondPass.weightedUnitCost ?? 0) * secondPass.consumedQty;
+    return {
+      weightedUnitCost: totalConsumed > 0 ? roundMoney(totalValue / totalConsumed) : null,
+      consumedQty: totalConsumed,
+      createdBatchId: null,
+    };
+  }
+
+  return {
+    weightedUnitCost: firstPass.weightedUnitCost,
+    consumedQty: firstPass.consumedQty,
+    createdBatchId: null,
+  };
+}
+
+/**
+ * Recursively flattens the BOM for a product variant with cycle detection and max depth guard.
+ * Handles both direct materialId and nested childVariantId independently.
+ */
+export async function getFlattenedBOM(
+  tx: InventoryTx,
+  variantId: string,
+  multiplier: number,
+  visited: Set<string> = new Set(),
+  depth = 0,
+): Promise<FlattenedBomItem[]> {
+  if (depth > MAX_BOM_DEPTH) {
+    throw new Error(`BOM recursion depth exceeded max (${MAX_BOM_DEPTH}) at variant ${variantId}`);
+  }
+  if (visited.has(variantId)) {
+    throw new Error(`Cyclic BOM detected at variant ${variantId}`);
+  }
+  if (!Number.isFinite(multiplier) || multiplier <= 0) {
+    return [];
+  }
+
+  const nextVisited = new Set(visited);
+  nextVisited.add(variantId);
+
+  const bomEntries = await tx.bOM.findMany({
+    where: { variantId },
+    select: {
+      materialId: true,
+      childVariantId: true,
+      quantity: true,
+    },
+  });
+
+  const flattened: FlattenedBomItem[] = [];
+
+  for (const entry of bomEntries) {
+    const qty = toNumber(entry.quantity, 0);
+    if (qty <= 0) continue;
+    const scaled = qty * multiplier;
+
+    if (entry.materialId) {
+      flattened.push({ materialId: entry.materialId, totalQuantity: scaled });
+    }
+
+    if (entry.childVariantId) {
+      const subItems = await getFlattenedBOM(
+        tx,
+        entry.childVariantId,
+        scaled,
+        nextVisited,
+        depth + 1,
+      );
+      flattened.push(...subItems);
+    }
+  }
+
+  return flattened;
+}
+
+/**
+ * Atomically deducts inventory for an order inside the caller's Prisma transaction.
+ * Features:
+ * - Idempotent by (branchId, SALE, documentId=orderId)
+ * - Aggregates recursive BOM + ModifierOption materials
+ * - Pre-inserts missing InventoryBalance rows (ON CONFLICT DO NOTHING) + deterministic sorted FOR UPDATE lock
+ * - Respects allowNegative flag (throws InsufficientInventoryError or ExpiredInventoryError when false)
+ * - Non-expired FEFO / FIFO StockBatch consumption scoped by branchId with weighted cost ledger recording
+ */
+export async function deductInventory(
+  tx: InventoryTx,
+  params: DeductInventoryParams,
+): Promise<DeductInventoryResult> {
+  const { branchId, orderId, items, userId, allowNegative = false } = params;
+
+  // 1. Idempotency check
+  const existing = await tx.inventoryTransaction.findFirst({
+    where: {
+      branchId,
+      type: TransactionType.SALE,
+      documentId: orderId,
+    },
+    select: { id: true },
+  });
+  if (existing) {
+    return { skipped: true, deductions: [] };
+  }
+
+  // 2. Aggregate required materials from BOM + Modifiers
+  const requiredByMaterial = new Map<string, number>();
+  const modifierMultiplierById = new Map<string, number>();
+
+  for (const item of items) {
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0) continue;
+
+    const bomItems = await getFlattenedBOM(tx, item.variantId, item.quantity);
+    for (const b of bomItems) {
+      requiredByMaterial.set(
+        b.materialId,
+        roundQty((requiredByMaterial.get(b.materialId) ?? 0) + b.totalQuantity),
+      );
+    }
+
+    const modSelections = extractModifierSelections(item);
+    for (const sel of modSelections) {
+      const totalModQty = sel.qty * item.quantity;
+      modifierMultiplierById.set(
+        sel.modifierOptionId,
+        (modifierMultiplierById.get(sel.modifierOptionId) ?? 0) + totalModQty,
+      );
+    }
+  }
+
+  const modifierIds = [...modifierMultiplierById.keys()];
+  if (modifierIds.length > 0) {
+    const modifierOptions = await tx.modifierOption.findMany({
+      where: { id: { in: modifierIds } },
+      select: { id: true, materialId: true, materialAmount: true },
+    });
+
+    for (const opt of modifierOptions) {
+      if (!opt.materialId) continue;
+      const amount = toNumber(opt.materialAmount, 0);
+      const mult = modifierMultiplierById.get(opt.id) ?? 0;
+      if (amount > 0 && mult > 0) {
+        requiredByMaterial.set(
+          opt.materialId,
+          roundQty((requiredByMaterial.get(opt.materialId) ?? 0) + amount * mult),
+        );
+      }
+    }
+  }
+
+  for (const [materialId, qty] of requiredByMaterial.entries()) {
+    if (!Number.isFinite(qty) || qty <= 0) {
+      requiredByMaterial.delete(materialId);
+    }
+  }
+
+  const sortedMaterialIds = [...requiredByMaterial.keys()].sort();
+  if (sortedMaterialIds.length === 0) {
+    return { skipped: false, deductions: [] };
+  }
+
+  // 3. Pre-insert missing InventoryBalance rows & lock in sorted materialId order
+  const balanceByMaterial = await ensureAndLockInventoryBalances(
+    tx,
+    branchId,
+    sortedMaterialIds,
+  );
+
+  // 4. Validate balance sufficiency and non-expired FEFO batches before any mutations
+  const batchesByMaterial = await loadAndValidateFefoBatchesInTx(tx, {
+    branchId,
+    sortedMaterialIds,
+    requiredByMaterial,
+    balanceByMaterial,
+    allowNegative,
+    enforceExpiry: true,
+  });
+
+  // 5. Consume StockBatches (FEFO then FIFO) scoped by branchId, update InventoryBalance & append ledger
+  const deductions: Array<{ materialId: string; quantity: number; cost: number | null }> = [];
+
+  for (const materialId of sortedMaterialIds) {
+    const required = requiredByMaterial.get(materialId)!;
+    const batches = batchesByMaterial.get(materialId) ?? [];
+    const { weightedUnitCost } = await consumeLockedFefoBatchesInTx(tx, batches, required);
+
+    await tx.inventoryBalance.upsert({
+      where: { branchId_materialId: { branchId, materialId } },
+      update: { quantity: { decrement: required } },
+      create: { branchId, materialId, quantity: -required },
+    });
+
+    await tx.inventoryTransaction.create({
+      data: {
+        branchId,
+        materialId,
+        type: TransactionType.SALE,
+        quantity: -required,
+        documentId: orderId,
+        cost: weightedUnitCost,
+        userId,
+      },
+    });
+
+    deductions.push({
+      materialId,
+      quantity: required,
+      cost: weightedUnitCost,
+    });
+  }
+
+  return { skipped: false, deductions };
+}
+
+/**
+ * Atomically and idempotently restores inventory previously deducted for an order (e.g. on order cancel).
+ */
+export async function restoreInventory(
+  tx: InventoryTx,
+  params: RestoreInventoryParams,
+): Promise<RestoreInventoryResult> {
+  const { branchId, orderId, userId } = params;
+  const restoreDocId = `RESTORE:${orderId}`;
+
+  // 1. Idempotency check
+  const alreadyRestored = await tx.inventoryTransaction.findFirst({
+    where: {
+      branchId,
+      type: TransactionType.ADJUSTMENT,
+      documentId: restoreDocId,
+    },
+    select: { id: true },
+  });
+  if (alreadyRestored) {
+    return { skipped: true, restored: [] };
+  }
+
+  // 2. Find original SALE transactions for this order
+  const saleTxns = await tx.inventoryTransaction.findMany({
+    where: {
+      branchId,
+      type: TransactionType.SALE,
+      documentId: orderId,
+    },
+    select: {
+      materialId: true,
+      quantity: true,
+      cost: true,
+    },
+  });
+
+  if (saleTxns.length === 0) {
+    return { skipped: true, restored: [] };
+  }
+
+  const restoreByMaterial = new Map<string, { qty: number; costSum: number; costQty: number }>();
+  for (const txn of saleTxns) {
+    const deductedQty = Math.abs(toNumber(txn.quantity, 0));
+    if (deductedQty <= 0) continue;
+    const entry = restoreByMaterial.get(txn.materialId) ?? { qty: 0, costSum: 0, costQty: 0 };
+    entry.qty += deductedQty;
+    if (txn.cost !== null && txn.cost !== undefined) {
+      entry.costSum += deductedQty * toNumber(txn.cost, 0);
+      entry.costQty += deductedQty;
+    }
+    restoreByMaterial.set(txn.materialId, entry);
+  }
+
+  const sortedMaterialIds = [...restoreByMaterial.keys()].sort();
+  if (sortedMaterialIds.length === 0) {
+    return { skipped: true, restored: [] };
+  }
+
+  // 3. Pre-insert missing InventoryBalance rows & lock in sorted materialId order
+  await ensureAndLockInventoryBalances(tx, branchId, sortedMaterialIds);
+
+  // 4. Restore balances, batches & append ledger
+  const restored: Array<{ materialId: string; quantity: number; cost: number | null }> = [];
+
+  for (const materialId of sortedMaterialIds) {
+    const entry = restoreByMaterial.get(materialId)!;
+    const restoreQty = roundQty(entry.qty);
+    const avgCost = entry.costQty > 0 ? roundMoney(entry.costSum / entry.costQty) : null;
+
+    await tx.inventoryBalance.upsert({
+      where: { branchId_materialId: { branchId, materialId } },
+      update: { quantity: { increment: restoreQty } },
+      create: { branchId, materialId, quantity: restoreQty },
+    });
+
+    // Restore StockBatch capacity (reverse of FEFO/FIFO consumption)
+    const batches = await tx.$queryRaw<
+      Array<{ id: string; initialQty: unknown; remainingQty: unknown }>
+    >(
+      Prisma.sql`
+        SELECT "id", "initialQty", "remainingQty"
+        FROM "StockBatch"
+        WHERE "branchId" = ${branchId}
+          AND "materialId" = ${materialId}
+          AND "remainingQty" < "initialQty"
+        ORDER BY "expiryDate" DESC NULLS FIRST, "receivedDate" DESC, "id" DESC
+        FOR UPDATE
+      `,
+    );
+
+    let remainingToRestore = restoreQty;
+    for (const batch of batches) {
+      if (remainingToRestore <= 0) break;
+      const initialQty = toNumber(batch.initialQty, 0);
+      const currentRemaining = toNumber(batch.remainingQty, 0);
+      const capacity = Math.max(0, roundQty(initialQty - currentRemaining));
+      if (capacity <= 0) continue;
+
+      const addBack = roundQty(Math.min(capacity, remainingToRestore));
+      await tx.stockBatch.update({
+        where: { id: batch.id },
+        data: { remainingQty: roundQty(currentRemaining + addBack) },
+      });
+      remainingToRestore = Math.max(0, roundQty(remainingToRestore - addBack));
+    }
+
+    await tx.inventoryTransaction.create({
+      data: {
+        branchId,
+        materialId,
+        type: TransactionType.ADJUSTMENT,
+        quantity: restoreQty,
+        documentId: restoreDocId,
+        cost: avgCost,
+        userId,
+      },
+    });
+
+    restored.push({
+      materialId,
+      quantity: restoreQty,
+      cost: avgCost,
+    });
+  }
+
+  return { skipped: false, restored };
+}
+
+async function resolveAllowNegativeInTx(tx: InventoryTx, branchId: string): Promise<boolean> {
+  const settings = await tx.branchSetting.findMany({
+    where: {
+      branchId,
+      key: { in: ["allow_negative_stock", "inventory.allow_negative"] },
+    },
+    select: { key: true, value: true, enabled: true },
+  });
+
+  const preferred =
+    settings.find((s) => s.key === "allow_negative_stock") ??
+    settings.find((s) => s.key === "inventory.allow_negative");
+
+  if (!preferred || !preferred.enabled) return false;
+  const normalized = preferred.value.trim().toLowerCase();
+  return normalized === "true" || normalized === "1" || normalized === "yes" || normalized === "bật";
+}
+
