@@ -235,7 +235,7 @@ export async function GET(
       items: payment.order.items.map((item) => ({
         name: item.variant.product.name,
         variantName: item.variant.name ?? null,
-        quantity: item.quantity,
+        quantity: toNumber(item.quantity, 0),
         unitPrice: toNumber(item.unitPrice, 0),
         modifiers: extractSafeItemModifiers(item),
       })),

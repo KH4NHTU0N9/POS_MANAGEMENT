@@ -450,13 +450,14 @@ export async function GET(request: Request) {
         })),
         items: order.items.map((item) => {
           const unitPrice = Math.round(toNumber(item.unitPrice, 0));
+          const qty = toNumber(item.quantity, 0);
           const variantLabel = item.variant.name ? ` (${item.variant.name})` : "";
           return {
             id: item.id,
             name: `${item.variant.product.name}${variantLabel}`,
-            quantity: item.quantity,
+            quantity: qty,
             unitPrice,
-            lineTotal: unitPrice * item.quantity,
+            lineTotal: Math.round(unitPrice * qty),
             status: item.status,
             note: item.note ?? null,
           };
@@ -473,7 +474,7 @@ export async function GET(request: Request) {
         if (item.status === ItemStatus.CANCELLED) continue;
         const taxCatId = item.variant.product.taxCategoryId;
         const entry = statsByTaxCategory.get(taxCatId) ?? { applied: 0, revenue: 0 };
-        entry.revenue += toNumber(item.unitPrice, 0) * item.quantity;
+        entry.revenue += Math.round(toNumber(item.unitPrice, 0) * toNumber(item.quantity, 0));
         if (!seenInOrder.has(taxCatId)) {
           entry.applied += 1;
           seenInOrder.add(taxCatId);

@@ -53,8 +53,8 @@ const QuerySchema = z.object({
 const PosOrderItemInputSchema = z
   .object({
     variantId: z.string().uuid(),
-    qty: z.number().int().min(1).max(200).optional(),
-    quantity: z.number().int().min(1).max(200).optional(),
+    qty: z.number().finite().min(0.01).max(500).optional(),
+    quantity: z.number().finite().min(0.01).max(500).optional(),
     unitPrice: z.number().finite().min(0).optional(),
     discount: DiscountSchema.optional(),
     note: z.string().trim().max(500).nullable().optional(),
@@ -69,6 +69,7 @@ const PosOrderItemInputSchema = z
 
 const CreateOrderSchema = z.object({
   tableId: z.string().uuid().nullable().optional(),
+  extraTableIds: z.array(z.string().uuid()).max(20).optional(),
   channel: z.nativeEnum(SaleChannel).default(SaleChannel.DINE_IN),
   customerId: z.string().uuid().nullable().optional(),
   guestCount: z.number().int().min(1).max(200).default(1),
@@ -79,6 +80,7 @@ const CreateOrderSchema = z.object({
   promoCode: z.string().trim().max(64).nullable().optional(),
   surcharge: z.number().finite().min(0).default(0),
   overrideToken: z.string().trim().min(1).optional(),
+  priceOverrideToken: z.string().trim().min(1).optional(),
   items: z.array(PosOrderItemInputSchema).max(100).optional(),
 });
 
@@ -135,6 +137,7 @@ function hasPositiveManualDiscount(discount: DiscountInput): boolean {
 function emitFullOrderRealtime(
   event: "order:created" | "order:updated",
   serializedOrder: { id: string; branchId: string; tableId: string | null },
+  extraTableIds: string[] = [],
 ) {
   const io = getIO();
   if (io) {
@@ -143,12 +146,19 @@ function emitFullOrderRealtime(
       .to(`branch:${serializedOrder.branchId}:pos`)
       .to(`branch:${serializedOrder.branchId}:kds`)
       .to(`order:${serializedOrder.id}`);
-    if (serializedOrder.tableId) {
-      broadcast = broadcast.to(`table:${serializedOrder.tableId}`);
+    const tableIds = new Set<string>(extraTableIds);
+    if (serializedOrder.tableId) tableIds.add(serializedOrder.tableId);
+    for (const tid of tableIds) {
+      broadcast = broadcast.to(`table:${tid}`);
     }
     broadcast.emit(event, serializedOrder);
   } else {
     emitOrderRealtime(event, serializedOrder);
+    for (const tid of extraTableIds) {
+      if (tid !== serializedOrder.tableId) {
+        emitTableEvent(tid, event, serializedOrder);
+      }
+    }
   }
 }
 
@@ -254,7 +264,11 @@ export async function GET(request: Request) {
       where: {
         branchId: auth.branchId,
         status: { in: [OrderStatus.PENDING, OrderStatus.PREPARING, OrderStatus.SERVED] },
-        ...(tableId ? { tableId } : {}),
+        ...(tableId
+          ? {
+              OR: [{ tableId }, { orderTables: { some: { tableId } } }],
+            }
+          : {}),
       },
       include: ORDER_FULL_INCLUDE,
       orderBy: { createdAt: "desc" },
@@ -280,17 +294,17 @@ export async function POST(request: Request) {
     const data = parsedBody.data;
 
     const tableId = data.tableId ?? null;
+    const extraTableIds = [
+      ...new Set((data.extraTableIds ?? []).filter((id) => id !== tableId)),
+    ];
     if (data.channel === SaleChannel.DINE_IN && !tableId) {
       return posError("VALIDATION_ERROR", "tableId is required for DINE_IN orders", 400);
     }
+    if (extraTableIds.length > 0 && !tableId) {
+      return posError("VALIDATION_ERROR", "extraTableIds requires a primary tableId", 400);
+    }
 
     const rawItems = data.items ?? [];
-    if (
-      rawItems.some((item) => item.unitPrice !== undefined) &&
-      !can(auth.role, "price.override")
-    ) {
-      return posError("FORBIDDEN", "Insufficient permission to override unit price", 403);
-    }
 
     const effectiveOrderDiscount: DiscountInput =
       data.orderDiscount ?? data.discount ?? { type: "NONE" };
@@ -313,7 +327,7 @@ export async function POST(request: Request) {
 
     type SideEffectPayload = {
       serialized: SerializedFullOrder;
-      updatedTable: { id: string; name: string; status: TableStatus; qrVersion: number } | null;
+      updatedTables: Array<{ id: string; name: string; status: TableStatus; qrVersion: number }>;
     };
 
     const sideEffects: { payload: SideEffectPayload | null } = { payload: null };
@@ -330,36 +344,43 @@ export async function POST(request: Request) {
       execute: async () => {
         const txResult = await withSerializableRetry(() =>
           prisma.$transaction(async (tx) => {
-            // 1. Deterministic Lock Order: lock Table FOR UPDATE FIRST when tableId is present
-            if (tableId) {
+            // 1. Deterministic Lock Order: lock all involved Tables FOR UPDATE FIRST in ascending ID order
+            const allTableIdsToLock = [
+              ...new Set([...(tableId ? [tableId] : []), ...extraTableIds]),
+            ].sort();
+
+            if (allTableIdsToLock.length > 0) {
               const lockedTables = await tx.$queryRaw<
                 Array<{ id: string; branchId: string; status: TableStatus; name: string }>
               >(
                 Prisma.sql`
                   SELECT "id", "branchId", "status", "name"
                   FROM "Table"
-                  WHERE "id" = ${tableId} AND "branchId" = ${auth.branchId}
+                  WHERE "id" IN (${Prisma.join(allTableIdsToLock)}) AND "branchId" = ${auth.branchId}
+                  ORDER BY "id" ASC
                   FOR UPDATE
                 `,
               );
-              if (lockedTables.length === 0) {
+              if (lockedTables.length !== allTableIdsToLock.length) {
                 throw new PosOrderError(404, "NOT_FOUND", "Table not found");
               }
 
-              const existingActivePrimary = await tx.order.findFirst({
+              const existingActiveOrder = await tx.order.findFirst({
                 where: {
-                  tableId,
-                  splitParentOrderId: null,
                   status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+                  OR: [
+                    { tableId: { in: allTableIdsToLock }, splitParentOrderId: null },
+                    { orderTables: { some: { tableId: { in: allTableIdsToLock } } } },
+                  ],
                 },
                 select: { id: true },
               });
-              if (existingActivePrimary) {
+              if (existingActiveOrder) {
                 throw new PosOrderError(
                   409,
                   "TABLE_ALREADY_HAS_ACTIVE_ORDER",
                   "Bàn này hiện đã có đơn hàng đang phục vụ",
-                  { existingOrderId: existingActivePrimary.id },
+                  { existingOrderId: existingActiveOrder.id },
                 );
               }
             }
@@ -426,8 +447,16 @@ export async function POST(request: Request) {
               select: { id: true },
             });
 
-            // 4. Validate items, availability, modifier options, and modifier group constraints
+            // 4. Validate items, availability, decimal qty, open price, modifier options & group constraints
             const now = new Date();
+            let needsPriceOverride = false;
+            const openPriceItems: Array<{
+              variantId: string;
+              productName: string;
+              priceBookPrice: number;
+              appliedUnitPrice: number;
+              quantity: number;
+            }> = [];
             const preparedItems: Array<{
               variantId: string;
               quantity: number;
@@ -554,11 +583,39 @@ export async function POST(request: Request) {
                   }
                 }
 
-                const qty = rawItem.qty ?? rawItem.quantity ?? 1;
-                const basePrice =
-                  rawItem.unitPrice !== undefined
-                    ? rawItem.unitPrice
-                    : toNumber(priceMap.get(variant.id), 0);
+                const rawQty = rawItem.qty ?? rawItem.quantity ?? 1;
+                if (!variant.product.allowDecimalQty && !Number.isInteger(rawQty)) {
+                  throw new PosOrderError(
+                    400,
+                    "INTEGER_QTY_REQUIRED",
+                    "Món này chỉ cho phép bán theo số nguyên",
+                    {
+                      variantId: variant.id,
+                      productId: variant.productId,
+                      quantity: rawQty,
+                    },
+                  );
+                }
+                const qty = variant.product.allowDecimalQty
+                  ? Number(rawQty.toFixed(3))
+                  : Math.round(rawQty);
+
+                const priceBookPrice = Math.max(0, toNumber(priceMap.get(variant.id), 0));
+                let basePrice = priceBookPrice;
+                if (rawItem.unitPrice !== undefined) {
+                  basePrice = rawItem.unitPrice;
+                  if (variant.product.isOpenPrice) {
+                    openPriceItems.push({
+                      variantId: variant.id,
+                      productName: variant.product.name,
+                      priceBookPrice,
+                      appliedUnitPrice: rawItem.unitPrice,
+                      quantity: qty,
+                    });
+                  } else if (Math.abs(rawItem.unitPrice - priceBookPrice) >= 0.01) {
+                    needsPriceOverride = true;
+                  }
+                }
 
                 const itemModifiersCreate = mods.map((sel) => {
                   const opt = modifierMap.get(sel.modifierOptionId)!;
@@ -596,6 +653,30 @@ export async function POST(request: Request) {
                     },
                   } as Prisma.InputJsonValue,
                 });
+              }
+            }
+
+            // Enforce price.override permission for non-open-price items with modified unitPrice
+            let priceApprovedByUserId: string | null = null;
+            if (needsPriceOverride) {
+              const overrideResourceId = tableId ?? auth.branchId;
+              if (data.priceOverrideToken) {
+                const consumed = await consumeOverrideApproval(tx, {
+                  overrideToken: data.priceOverrideToken,
+                  branchId: auth.branchId,
+                  action: OverrideAction.PRICE_OVERRIDE,
+                  resourceType: "Order",
+                  resourceId: overrideResourceId,
+                });
+                priceApprovedByUserId = consumed.approvedByUserId;
+              } else if (can(auth.role, "price.override")) {
+                priceApprovedByUserId = auth.userId;
+              } else {
+                throw new PosOrderError(
+                  403,
+                  "FORBIDDEN",
+                  "Insufficient permission to override unit price",
+                );
               }
             }
 
@@ -653,19 +734,34 @@ export async function POST(request: Request) {
               },
             });
 
-            let updatedTable: {
+            const updatedTables: Array<{
               id: string;
               name: string;
               status: TableStatus;
               qrVersion: number;
-            } | null = null;
+            }> = [];
 
             if (tableId) {
-              updatedTable = await tx.table.update({
-                where: { id: tableId },
-                data: { status: TableStatus.OCCUPIED },
-                select: { id: true, name: true, status: true, qrVersion: true },
+              await tx.orderTable.createMany({
+                data: [
+                  { orderId: initialOrder.id, tableId, isPrimary: true },
+                  ...extraTableIds.map((extraId) => ({
+                    orderId: initialOrder.id,
+                    tableId: extraId,
+                    isPrimary: false,
+                  })),
+                ],
+                skipDuplicates: true,
               });
+
+              for (const tid of allTableIdsToLock) {
+                const updatedTable = await tx.table.update({
+                  where: { id: tid },
+                  data: { status: TableStatus.OCCUPIED },
+                  select: { id: true, name: true, status: true, qrVersion: true },
+                });
+                updatedTables.push(updatedTable);
+              }
             }
 
             // 6. Deduct inventory atomically
@@ -684,7 +780,7 @@ export async function POST(request: Request) {
                 return {
                   id: createdItem.id,
                   variantId: createdItem.variantId,
-                  quantity: createdItem.quantity,
+                  quantity: toNumber(createdItem.quantity, 0),
                   modifierOptionIds: rawSelected,
                 };
               });
@@ -739,24 +835,27 @@ export async function POST(request: Request) {
                 entityId: finalizedOrder.id,
                 newValue: {
                   tableId,
+                  ...(extraTableIds.length > 0 ? { extraTableIds } : {}),
                   channel: data.channel,
                   itemCount: preparedItems.length,
                   totalAmount: finalGrandTotal,
                   shiftId: openShift?.id ?? null,
                   promoCode,
                   discountApprovedByUserId,
+                  priceApprovedByUserId,
+                  ...(openPriceItems.length > 0 ? { openPriceItems } : {}),
                 },
               },
             });
 
-            return { order: finalizedOrder, updatedTable };
+            return { order: finalizedOrder, updatedTables };
           }),
         );
 
         const serialized = serializeOrder(txResult.order);
         sideEffects.payload = {
           serialized,
-          updatedTable: txResult.updatedTable,
+          updatedTables: txResult.updatedTables,
         };
 
         return {
@@ -782,9 +881,13 @@ export async function POST(request: Request) {
     }
 
     if (!idemResult.replayed && sideEffects.payload) {
-      emitFullOrderRealtime("order:created", sideEffects.payload.serialized);
-      if (sideEffects.payload.updatedTable) {
-        emitTableUpdatedRealtime(auth.branchId, sideEffects.payload.updatedTable);
+      emitFullOrderRealtime(
+        "order:created",
+        sideEffects.payload.serialized,
+        sideEffects.payload.updatedTables.map((t) => t.id),
+      );
+      for (const updatedTable of sideEffects.payload.updatedTables) {
+        emitTableUpdatedRealtime(auth.branchId, updatedTable);
       }
     }
 

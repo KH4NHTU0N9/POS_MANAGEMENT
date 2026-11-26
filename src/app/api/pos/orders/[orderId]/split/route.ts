@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { withSerializableRetry } from "@/lib/db-retry";
+import { toNumber } from "@/lib/format";
 import { mapPrismaError, parseJsonBody } from "@/lib/http";
 import { emitBranchEvent, emitTableEvent, getIO } from "@/lib/realtime";
 import {
@@ -26,7 +27,7 @@ const SplitOrderBodySchema = z
       .array(
         z.object({
           orderItemId: z.string().uuid(),
-          quantity: z.number().int().min(1).max(200),
+          quantity: z.number().finite().min(0.01).max(500),
         }),
       )
       .min(1)
@@ -197,6 +198,15 @@ export async function POST(
             items: {
               orderBy: { createdAt: "asc" },
               include: {
+                variant: {
+                  select: {
+                    product: {
+                      select: {
+                        allowDecimalQty: true,
+                      },
+                    },
+                  },
+                },
                 itemModifiers: {
                   orderBy: { id: "asc" },
                 },
@@ -273,7 +283,7 @@ export async function POST(
             );
           }
 
-          for (const [reqItemId, reqQty] of splitQtyByItemId.entries()) {
+          for (const [reqItemId, rawReqQty] of splitQtyByItemId.entries()) {
             const existing = activeById.get(reqItemId);
             if (!existing) {
               throw new SplitOrderError(
@@ -282,11 +292,22 @@ export async function POST(
                 `Món (${reqItemId}) không thuộc đơn hàng này hoặc đã bị hủy`,
               );
             }
-            if (reqQty < 1 || reqQty > existing.quantity) {
+            const allowDecimal = Boolean(existing.variant?.product?.allowDecimalQty);
+            if (!allowDecimal && !Number.isInteger(rawReqQty)) {
+              throw new SplitOrderError(
+                400,
+                "INTEGER_QTY_REQUIRED",
+                "Món này chỉ cho phép tách theo số nguyên",
+              );
+            }
+            const reqQty = allowDecimal ? Number(rawReqQty.toFixed(3)) : Math.round(rawReqQty);
+            splitQtyByItemId.set(reqItemId, reqQty);
+            const existingQty = toNumber(existing.quantity, 0);
+            if (reqQty <= 0 || reqQty > existingQty + 1e-9) {
               throw new SplitOrderError(
                 400,
                 "INVALID_SPLIT_QUANTITY",
-                `Số lượng tách (${reqQty}) vượt quá số lượng hiện có (${existing.quantity})`,
+                `Số lượng tách (${reqQty}) vượt quá số lượng hiện có (${existingQty})`,
               );
             }
           }
@@ -294,9 +315,9 @@ export async function POST(
           // Parent order MUST retain at least 1 active item unit
           let remainingParentQty = 0;
           for (const item of activeItems) {
-            remainingParentQty += item.quantity - (splitQtyByItemId.get(item.id) ?? 0);
+            remainingParentQty += toNumber(item.quantity, 0) - (splitQtyByItemId.get(item.id) ?? 0);
           }
-          if (remainingParentQty <= 0) {
+          if (remainingParentQty <= 1e-9) {
             throw new SplitOrderError(
               400,
               "CANNOT_LEAVE_PARENT_EMPTY",
@@ -330,15 +351,17 @@ export async function POST(
 
           for (const [reqItemId, reqQty] of splitQtyByItemId.entries()) {
             const existing = activeById.get(reqItemId)!;
-            if (reqQty === existing.quantity) {
+            const existingQty = toNumber(existing.quantity, 0);
+            if (Math.abs(reqQty - existingQty) <= 1e-6) {
               await tx.orderItem.update({
                 where: { id: existing.id },
                 data: { orderId: childOrder.id },
               });
             } else {
+              const nextQty = Number((existingQty - reqQty).toFixed(3));
               await tx.orderItem.update({
                 where: { id: existing.id },
-                data: { quantity: existing.quantity - reqQty },
+                data: { quantity: nextQty },
               });
 
               await tx.orderItem.create({
@@ -498,7 +521,7 @@ export async function POST(
           const parentShare = allocated - childShare * (splitCount - 1);
           return {
             item,
-            originalQty: item.quantity,
+            originalQty: toNumber(item.quantity, 0),
             childShare,
             parentShare,
           };

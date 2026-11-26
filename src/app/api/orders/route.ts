@@ -1052,7 +1052,7 @@ export async function POST(request: Request) {
                 return {
                   id: createdItem.id,
                   variantId: createdItem.variantId,
-                  quantity: createdItem.quantity,
+                  quantity: toNumber(createdItem.quantity, 0),
                   modifierOptionIds: rawSelected,
                 };
               });

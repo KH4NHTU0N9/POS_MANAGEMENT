@@ -399,12 +399,13 @@ export async function GET(request: Request) {
         : allPrintAnomalies.slice(0, overviewLimit);
 
     const postSendVoidTotalAmount = voidAmountRows.reduce(
-      (sum, row) => sum + toNumber(row.unitPrice, 0) * row.quantity,
+      (sum, row) => sum + Math.round(toNumber(row.unitPrice, 0) * toNumber(row.quantity, 0)),
       0,
     );
 
     const postSendVoids = rawPostSendVoids.map((item) => {
       const unitPrice = toNumber(item.unitPrice, 0);
+      const qty = toNumber(item.quantity, 0);
       return {
         id: item.id,
         orderId: item.orderId,
@@ -415,9 +416,9 @@ export async function GET(request: Request) {
         productName: item.variant.product.name,
         variantName: item.variant.name,
         sku: item.variant.sku,
-        quantity: item.quantity,
+        quantity: qty,
         unitPrice,
-        voidedAmount: unitPrice * item.quantity,
+        voidedAmount: Math.round(unitPrice * qty),
         note: item.note,
         voidReason: item.voidReason
           ? {

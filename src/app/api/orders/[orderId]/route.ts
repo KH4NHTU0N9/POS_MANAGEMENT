@@ -4,7 +4,6 @@ import {
   OverrideAction,
   PayStatus,
   Prisma,
-  TableStatus,
   TransactionType,
 } from "@prisma/client";
 import { z } from "zod";
@@ -26,6 +25,7 @@ import {
   authenticateStaffOrQr,
   emitOrderRealtime,
   ORDER_FULL_INCLUDE,
+  releaseAllOrderTablesInTx,
   restoreOrderInventoryAll,
   serializeOrder,
 } from "@/app/api/orders/_serialize";
@@ -70,7 +70,7 @@ type OrderItemForRestore = {
   id: string;
   status: ItemStatus;
   variantId: string;
-  quantity: number;
+  quantity: number | Prisma.Decimal;
   modifiers: unknown;
   itemModifiers: Array<{ modifierOptionId: string | null }>;
 };
@@ -233,8 +233,9 @@ async function restoreNonCancelledOrderItemsInventory(
   const modifierMultById = new Map<string, number>();
 
   for (const item of activeItems) {
-    if (!Number.isFinite(item.quantity) || item.quantity <= 0) continue;
-    const bomItems = await getFlattenedBOM(tx, item.variantId, item.quantity);
+    const qtyNum = toNumber(item.quantity, 0);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) continue;
+    const bomItems = await getFlattenedBOM(tx, item.variantId, qtyNum);
     for (const b of bomItems) {
       activeNeededByMaterial.set(
         b.materialId,
@@ -246,7 +247,7 @@ async function restoreNonCancelledOrderItemsInventory(
     for (const sel of modSelections) {
       modifierMultById.set(
         sel.modifierOptionId,
-        (modifierMultById.get(sel.modifierOptionId) ?? 0) + sel.qty * item.quantity,
+        (modifierMultById.get(sel.modifierOptionId) ?? 0) + sel.qty * qtyNum,
       );
     }
   }
@@ -341,44 +342,6 @@ async function restoreNonCancelledOrderItemsInventory(
   }
 }
 
-async function releaseTableIfEmptyInTx(
-  tx: Prisma.TransactionClient,
-  tableId: string | null | undefined,
-  excludeOrderId: string,
-) {
-  if (!tableId) return null;
-
-  const remainingActive = await tx.order.count({
-    where: {
-      tableId,
-      id: { not: excludeOrderId },
-      status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
-      paymentStatus: { not: PayStatus.PAID },
-    },
-  });
-
-  if (remainingActive > 0) {
-    return null;
-  }
-
-  return tx.table.update({
-    where: { id: tableId },
-    data: {
-      status: TableStatus.AVAILABLE,
-      qrVersion: { increment: 1 },
-    },
-    select: {
-      id: true,
-      branchId: true,
-      name: true,
-      group: true,
-      capacity: true,
-      status: true,
-      qrVersion: true,
-    },
-  });
-}
-
 export async function GET(
   request: Request,
   ctx: { params: Promise<{ orderId: string }> },
@@ -401,7 +364,10 @@ export async function GET(
     }
 
     if (authRes.kind === "qr") {
-      if (order.branchId !== authRes.qr.branchId || order.tableId !== authRes.qr.tableId) {
+      const isLinkedTable =
+        order.tableId === authRes.qr.tableId ||
+        order.orderTables.some((ot) => ot.tableId === authRes.qr.tableId);
+      if (order.branchId !== authRes.qr.branchId || !isLinkedTable) {
         return Response.json({ error: "Forbidden" }, { status: 403 });
       }
     } else {
@@ -598,15 +564,7 @@ export async function PATCH(
         if (body.note !== undefined) updateData.note = body.note;
         if (isCancelling) updateData.debtAmount = 0;
 
-        let releasedTable: {
-          id: string;
-          branchId: string;
-          name: string;
-          group: string;
-          capacity: number;
-          status: TableStatus;
-          qrVersion: number;
-        } | null = null;
+        let releasedTables: Awaited<ReturnType<typeof releaseAllOrderTablesInTx>> = [];
 
         if (isCancelling) {
           const existingDebt = Math.max(0, Math.round(toNumber(existing.debtAmount, 0)));
@@ -663,7 +621,7 @@ export async function PATCH(
           isCancelling ||
           (nextStatus === OrderStatus.COMPLETED && existing.paymentStatus === PayStatus.PAID)
         ) {
-          releasedTable = await releaseTableIfEmptyInTx(tx, existing.tableId, existing.id);
+          releasedTables = await releaseAllOrderTablesInTx(tx, existing.id, existing.tableId);
         }
 
         const updated = await tx.order.findUniqueOrThrow({
@@ -694,21 +652,22 @@ export async function PATCH(
               reason: body.reason ?? null,
               approvedByUserId,
               overrideApprovalId,
-              releasedTableId: releasedTable?.id ?? null,
+              releasedTableId: releasedTables[0]?.id ?? null,
+              releasedTableIds: releasedTables.map((t) => t.id),
             },
             ipAddress,
           },
         });
 
-        return { order: updated, releasedTable };
+        return { order: updated, releasedTables };
       }),
     );
 
     const serialized = serializeOrder(txResult.order);
     emitOrderRealtime("order:updated", serialized);
-    if (txResult.releasedTable) {
-      emitBranchEvent(txResult.releasedTable.branchId, "table:updated", txResult.releasedTable);
-      emitTableEvent(txResult.releasedTable.id, "table:updated", txResult.releasedTable);
+    for (const table of txResult.releasedTables) {
+      emitBranchEvent(table.branchId, "table:updated", table);
+      emitTableEvent(table.id, "table:updated", table);
     }
 
     return Response.json({ order: serialized });

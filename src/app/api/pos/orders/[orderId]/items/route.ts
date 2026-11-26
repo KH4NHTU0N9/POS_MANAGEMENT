@@ -48,8 +48,8 @@ const OrderIdSchema = z.string().uuid();
 const ItemLineSchema = z
   .object({
     variantId: z.string().uuid(),
-    qty: z.number().int().min(1).max(200).optional(),
-    quantity: z.number().int().min(1).max(200).optional(),
+    qty: z.number().finite().min(0.01).max(500).optional(),
+    quantity: z.number().finite().min(0.01).max(500).optional(),
     unitPrice: z.number().finite().min(0).optional(),
     discount: DiscountSchema.optional(),
     note: z.string().trim().max(500).nullable().optional(),
@@ -211,6 +211,9 @@ export async function POST(
                   select: {
                     id: true,
                     name: true,
+                    unit: true,
+                    allowDecimalQty: true,
+                    isOpenPrice: true,
                     isActive: true,
                     modifierGroups: {
                       select: {
@@ -246,6 +249,13 @@ export async function POST(
 
             let needsPriceOverride = false;
             let needsDiscountOverride = false;
+            const openPriceItems: Array<{
+              variantId: string;
+              productName: string;
+              priceBookPrice: number;
+              appliedUnitPrice: number;
+              quantity: number;
+            }> = [];
 
             const preparedItems: Array<{
               variantId: string;
@@ -378,13 +388,37 @@ export async function POST(
                 }
               }
 
-              const qty = rawItem.qty ?? rawItem.quantity ?? 1;
+              const rawQty = rawItem.qty ?? rawItem.quantity ?? 1;
+              if (!variant.product.allowDecimalQty && !Number.isInteger(rawQty)) {
+                throw new PosItemError(
+                  400,
+                  "INTEGER_QTY_REQUIRED",
+                  "Món này chỉ cho phép bán theo số nguyên",
+                  {
+                    variantId: variant.id,
+                    productId: variant.product.id,
+                    quantity: rawQty,
+                  },
+                );
+              }
+              const qty = variant.product.allowDecimalQty
+                ? Number(rawQty.toFixed(3))
+                : Math.round(rawQty);
+
               const priceBookPrice = Math.max(0, toNumber(priceMap.get(variant.id), 0));
               let baseUnitPrice = priceBookPrice;
 
               if (rawItem.unitPrice !== undefined) {
                 baseUnitPrice = rawItem.unitPrice;
-                if (Math.abs(rawItem.unitPrice - priceBookPrice) >= 0.01) {
+                if (variant.product.isOpenPrice) {
+                  openPriceItems.push({
+                    variantId: variant.id,
+                    productName: variant.product.name,
+                    priceBookPrice,
+                    appliedUnitPrice: rawItem.unitPrice,
+                    quantity: qty,
+                  });
+                } else if (Math.abs(rawItem.unitPrice - priceBookPrice) >= 0.01) {
                   needsPriceOverride = true;
                 }
               }
@@ -592,6 +626,7 @@ export async function POST(
                   priceOverrideApprovalId,
                   discountApprovedByUserId,
                   discountOverrideApprovalId,
+                  ...(openPriceItems.length > 0 ? { openPriceItems } : {}),
                 },
                 ipAddress,
               },

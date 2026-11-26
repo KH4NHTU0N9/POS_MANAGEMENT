@@ -20,6 +20,7 @@ const MergeBodySchema = z
   .object({
     sourceOrderId: z.string().uuid(),
     targetOrderId: z.string().uuid(),
+    keepSourceTableLinked: z.boolean().optional().default(false),
   })
   .refine((data) => data.sourceOrderId !== data.targetOrderId, {
     message: "sourceOrderId must differ from targetOrderId",
@@ -95,14 +96,19 @@ export async function POST(request: Request) {
 
     const parsedBody = await parseJsonBody(request, MergeBodySchema);
     if (!parsedBody.ok) return parsedBody.response;
-    const { sourceOrderId, targetOrderId } = parsedBody.data;
+    const { sourceOrderId, targetOrderId, keepSourceTableLinked } = parsedBody.data;
 
     const result = await withSerializableRetry(() =>
       prisma.$transaction(async (tx) => {
-        // 1. Pre-read both orders (unlocked) to compute deterministic table lock order
+        // 1. Pre-read both orders & their linked OrderTables (unlocked) to compute deterministic table lock order
         const preOrders = await tx.order.findMany({
           where: { id: { in: [sourceOrderId, targetOrderId] } },
-          select: { id: true, branchId: true, tableId: true },
+          select: {
+            id: true,
+            branchId: true,
+            tableId: true,
+            orderTables: { select: { tableId: true } },
+          },
         });
         const preSource = preOrders.find((o) => o.id === sourceOrderId);
         const preTarget = preOrders.find((o) => o.id === targetOrderId);
@@ -130,10 +136,15 @@ export async function POST(request: Request) {
           );
         }
 
-        // 2. Lock involved tables FOR UPDATE (sorted ascending), then orders (sorted ascending)
+        // 2. Lock ALL involved tables FOR UPDATE (sorted ascending), then orders (sorted ascending)
         const sortedTableIds = [
           ...new Set(
-            [preSource.tableId, preTarget.tableId].filter((id): id is string => Boolean(id)),
+            [
+              preSource.tableId,
+              preTarget.tableId,
+              ...preSource.orderTables.map((ot) => ot.tableId),
+              ...preTarget.orderTables.map((ot) => ot.tableId),
+            ].filter((id): id is string => Boolean(id)),
           ),
         ].sort();
         const lockedTables =
@@ -176,6 +187,7 @@ export async function POST(request: Request) {
               totalAmount: true,
               pricing: true,
               qrApprovedAt: true,
+              orderTables: { select: { tableId: true, isPrimary: true } },
             },
           }),
           tx.order.findUnique({
@@ -191,6 +203,7 @@ export async function POST(request: Request) {
               totalAmount: true,
               pricing: true,
               qrApprovedAt: true,
+              orderTables: { select: { tableId: true, isPrimary: true } },
             },
           }),
         ]);
@@ -201,12 +214,14 @@ export async function POST(request: Request) {
 
         if (
           sourceOrder.tableId !== preSource.tableId ||
-          targetOrder.tableId !== preTarget.tableId
+          targetOrder.tableId !== preTarget.tableId ||
+          sourceOrder.orderTables.some((ot) => !lockedTableById.has(ot.tableId)) ||
+          targetOrder.orderTables.some((ot) => !lockedTableById.has(ot.tableId))
         ) {
           throw new MergeError(
             409,
             "ORDER_VERSION_CONFLICT",
-            "Đơn hàng vừa được chuyển bàn bởi thao tác khác, vui lòng tải lại",
+            "Đơn hàng vừa được chuyển bàn hoặc thay đổi ghép bàn bởi thao tác khác, vui lòng tải lại",
           );
         }
 
@@ -259,7 +274,44 @@ export async function POST(request: Request) {
           data: { splitParentOrderId: targetOrder.id },
         });
 
-        // 5. Mark source order cancelled & merged
+        // 5. Clean up source OrderTable bindings and optionally attach them onto targetOrder (G9)
+        const sourceTableIds = [
+          ...new Set([
+            ...(sourceOrder.tableId ? [sourceOrder.tableId] : []),
+            ...sourceOrder.orderTables.map((ot) => ot.tableId),
+          ]),
+        ].filter((tid) => tid !== targetOrder.tableId);
+
+        await tx.orderTable.deleteMany({
+          where: { orderId: sourceOrder.id },
+        });
+
+        if (targetOrder.tableId) {
+          await tx.orderTable.upsert({
+            where: {
+              orderId_tableId: { orderId: targetOrder.id, tableId: targetOrder.tableId },
+            },
+            update: { isPrimary: true },
+            create: {
+              orderId: targetOrder.id,
+              tableId: targetOrder.tableId,
+              isPrimary: true,
+            },
+          });
+        }
+
+        if (keepSourceTableLinked && sourceTableIds.length > 0) {
+          await tx.orderTable.createMany({
+            data: sourceTableIds.map((tid) => ({
+              orderId: targetOrder.id,
+              tableId: tid,
+              isPrimary: false,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        // 6. Mark source order cancelled & merged
         const updatedSource = await tx.order.update({
           where: { id: sourceOrder.id },
           data: {
@@ -271,7 +323,7 @@ export async function POST(request: Request) {
           include: ORDER_FULL_INCLUDE,
         });
 
-        // 6. Recalculate target order totals
+        // 7. Recalculate target order totals
         const {
           computed,
           orderDiscount,
@@ -316,27 +368,48 @@ export async function POST(request: Request) {
           include: ORDER_FULL_INCLUDE,
         });
 
-        // 7. Release source table if no active orders remain; ensure target table is OCCUPIED
+        // 8. Update source tables (either keep OCCUPIED when linked, or release if no active orders remain)
         let sourceTable: TableSnapshot | null = null;
-        if (sourceOrder.tableId && sourceOrder.tableId !== targetOrder.tableId) {
-          const remainingActive = await tx.order.count({
-            where: {
-              tableId: sourceOrder.tableId,
-              status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
-              paymentStatus: { not: PayStatus.PAID },
-            },
-          });
-          if (remainingActive === 0) {
-            sourceTable = await tx.table.update({
-              where: { id: sourceOrder.tableId },
-              data: { status: TableStatus.AVAILABLE, qrVersion: { increment: 1 } },
+        const affectedTables: TableSnapshot[] = [];
+
+        if (keepSourceTableLinked) {
+          for (const tid of sourceTableIds) {
+            const kept = await tx.table.update({
+              where: { id: tid },
+              data: { status: TableStatus.OCCUPIED },
               select: { id: true, name: true, status: true, qrVersion: true },
             });
-          } else {
-            const src = lockedTableById.get(sourceOrder.tableId);
-            sourceTable = src
-              ? { id: src.id, name: src.name, status: src.status, qrVersion: src.qrVersion }
-              : null;
+            affectedTables.push(kept);
+            if (tid === sourceOrder.tableId) {
+              sourceTable = kept;
+            }
+          }
+        } else {
+          for (const tid of sourceTableIds) {
+            const remainingActive = await tx.order.count({
+              where: {
+                id: { not: sourceOrder.id },
+                status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+                paymentStatus: { not: PayStatus.PAID },
+                OR: [{ tableId: tid }, { orderTables: { some: { tableId: tid } } }],
+              },
+            });
+            if (remainingActive === 0) {
+              const released = await tx.table.update({
+                where: { id: tid },
+                data: { status: TableStatus.AVAILABLE, qrVersion: { increment: 1 } },
+                select: { id: true, name: true, status: true, qrVersion: true },
+              });
+              affectedTables.push(released);
+              if (tid === sourceOrder.tableId) {
+                sourceTable = released;
+              }
+            } else if (tid === sourceOrder.tableId) {
+              const src = lockedTableById.get(tid);
+              sourceTable = src
+                ? { id: src.id, name: src.name, status: src.status, qrVersion: src.qrVersion }
+                : null;
+            }
           }
         }
 
@@ -359,6 +432,7 @@ export async function POST(request: Request) {
             oldValue: {
               sourceOrderId: sourceOrder.id,
               sourceTableId: sourceOrder.tableId,
+              sourceTableIds,
               sourceTotalAmount: Number(sourceOrder.totalAmount),
               targetTotalAmount: Number(targetOrder.totalAmount),
               sourceVersion: sourceOrder.version,
@@ -369,6 +443,7 @@ export async function POST(request: Request) {
               targetTableId: targetOrder.tableId,
               movedItemCount: moved.count,
               targetTotalAmount: finalGrandTotal,
+              keepSourceTableLinked,
               sourceTableReleased: sourceTable?.status === TableStatus.AVAILABLE,
             },
           },
@@ -380,6 +455,8 @@ export async function POST(request: Request) {
           movedItemCount: moved.count,
           sourceTable,
           targetTable,
+          affectedTables,
+          sourceTableIds,
         };
       }),
     );
@@ -387,12 +464,19 @@ export async function POST(request: Request) {
     const serializedSource = serializeOrder(result.source);
     const serializedTarget = serializeOrder(result.target);
 
-    emitOrderToAllRooms(serializedTarget, serializedSource.tableId ? [serializedSource.tableId] : []);
+    emitOrderToAllRooms(serializedTarget, result.sourceTableIds);
     emitOrderToAllRooms(serializedSource, serializedTarget.tableId ? [serializedTarget.tableId] : []);
-    if (result.sourceTable) {
+
+    const emittedTableIds = new Set<string>();
+    for (const table of result.affectedTables) {
+      emittedTableIds.add(table.id);
+      emitTableUpdated(serializedTarget.branchId, table);
+    }
+    if (result.sourceTable && !emittedTableIds.has(result.sourceTable.id)) {
+      emittedTableIds.add(result.sourceTable.id);
       emitTableUpdated(serializedTarget.branchId, result.sourceTable);
     }
-    if (result.targetTable) {
+    if (result.targetTable && !emittedTableIds.has(result.targetTable.id)) {
       emitTableUpdated(serializedTarget.branchId, result.targetTable);
     }
 

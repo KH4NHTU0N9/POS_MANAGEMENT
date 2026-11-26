@@ -199,24 +199,54 @@ export async function POST(request: Request) {
           );
         }
 
-        const targetActivePrimary = await tx.order.findFirst({
+        const targetActiveOrder = await tx.order.findFirst({
           where: {
-            tableId: targetTableId,
-            splitParentOrderId: null,
+            id: { not: order.id },
             status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+            OR: [
+              { tableId: targetTableId, splitParentOrderId: null },
+              { orderTables: { some: { tableId: targetTableId } } },
+            ],
           },
           select: { id: true },
         });
-        if (targetActivePrimary) {
+        if (targetActiveOrder) {
           throw new TransferError(
             409,
             "TARGET_TABLE_OCCUPIED",
             "Bàn đích đang có đơn hàng phục vụ. Hãy dùng chức năng Gộp bàn.",
-            { targetOrderId: targetActivePrimary.id },
+            { targetOrderId: targetActiveOrder.id },
           );
         }
 
-        // 4. Move order (and its unpaid split children on the same table) to target table
+        // 4. Synchronize OrderTable primary link & move order (and its unpaid split children) to target table
+        if (sourceTableId) {
+          await tx.orderTable.deleteMany({
+            where: {
+              orderId: order.id,
+              tableId: sourceTableId,
+            },
+          });
+        }
+        await tx.orderTable.deleteMany({
+          where: {
+            orderId: order.id,
+            isPrimary: true,
+            tableId: { not: targetTableId },
+          },
+        });
+        await tx.orderTable.upsert({
+          where: {
+            orderId_tableId: { orderId: order.id, tableId: targetTableId },
+          },
+          update: { isPrimary: true },
+          create: {
+            orderId: order.id,
+            tableId: targetTableId,
+            isPrimary: true,
+          },
+        });
+
         const updatedOrder = await tx.order.update({
           where: { id: order.id },
           data: {
@@ -243,6 +273,12 @@ export async function POST(request: Request) {
             await tx.$queryRaw(
               Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${child.id} FOR UPDATE`,
             );
+            await tx.orderTable.deleteMany({
+              where: {
+                orderId: child.id,
+                tableId: sourceTableId,
+              },
+            });
             const movedChild = await tx.order.update({
               where: { id: child.id },
               data: { tableId: targetTableId, version: { increment: 1 } },
@@ -262,9 +298,12 @@ export async function POST(request: Request) {
         if (sourceTableId && lockedTableById.has(sourceTableId)) {
           const remainingActive = await tx.order.count({
             where: {
-              tableId: sourceTableId,
               status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
               paymentStatus: { not: PayStatus.PAID },
+              OR: [
+                { tableId: sourceTableId },
+                { orderTables: { some: { tableId: sourceTableId } } },
+              ],
             },
           });
           if (remainingActive === 0) {

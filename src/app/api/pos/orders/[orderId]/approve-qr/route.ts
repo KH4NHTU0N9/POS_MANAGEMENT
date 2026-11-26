@@ -306,7 +306,7 @@ export async function POST(
           const preparedDeductions = activeItems.map((item) => ({
             id: item.id,
             variantId: item.variantId,
-            quantity: item.quantity,
+            quantity: toNumber(item.quantity, 0),
             modifierOptionIds: extractSelectedModifiers(item.modifiers),
           }));
 

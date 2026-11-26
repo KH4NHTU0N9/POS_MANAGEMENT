@@ -8,6 +8,7 @@ import { getClientIp } from "@/lib/auth/rate-limit";
 import { resolvePricesMap } from "@/lib/enterprise/pricing";
 import { toNumber } from "@/lib/format";
 import { parseJsonBody } from "@/lib/http";
+import { normalizeSafeMenuImageUrl } from "@/lib/uploads/menu-image";
 import {
   ApiHttpError,
   handleAdminApiError,
@@ -43,6 +44,10 @@ const VariantInputSchema = z.object({
 const CreateProductSchema = z.object({
   name: z.string().trim().min(2, "Tên sản phẩm tối thiểu 2 ký tự").max(120),
   description: z.string().trim().max(500).nullable().optional(),
+  imageUrl: z.string().trim().max(300).nullable().optional(),
+  unit: z.string().trim().min(1, "Đơn vị tính không được trống").max(30).optional(),
+  allowDecimalQty: z.boolean().optional(),
+  isOpenPrice: z.boolean().optional(),
   categoryId: z.string().trim().min(1).optional(),
   categoryName: z.string().trim().min(1).max(80).optional(),
   taxCategoryId: z.string().trim().min(1).optional(),
@@ -116,6 +121,10 @@ const PatchSingleSchema = z.object({
   station: z.nativeEnum(KitchenStation).optional(),
   kitchenStation: z.nativeEnum(KitchenStation).optional(),
   description: z.string().trim().max(500).nullable().optional(),
+  imageUrl: z.string().trim().max(300).nullable().optional(),
+  unit: z.string().trim().min(1, "Đơn vị tính không được trống").max(30).optional(),
+  allowDecimalQty: z.boolean().optional(),
+  isOpenPrice: z.boolean().optional(),
   branchId: z.string().uuid().nullable().optional(),
   variants: z.array(VariantInputSchema).max(50).optional(),
 });
@@ -380,6 +389,10 @@ export async function GET(request: Request) {
         id: p.id,
         name: p.name,
         description: p.description,
+        imageUrl: p.imageUrl ?? null,
+        unit: p.unit ?? "Phần",
+        allowDecimalQty: Boolean(p.allowDecimalQty),
+        isOpenPrice: Boolean(p.isOpenPrice),
         categoryId: p.categoryId,
         category: p.category,
         taxCategoryId: p.taxCategoryId,
@@ -497,6 +510,14 @@ export async function POST(request: Request) {
     seenSkus.add(normalizedSku);
   }
 
+  const safeCreateImageUrl = normalizeSafeMenuImageUrl(data.imageUrl);
+  if (safeCreateImageUrl === "INVALID") {
+    return Response.json(
+      { error: "Đường dẫn ảnh không hợp lệ. Vui lòng tải ảnh qua chức năng Upload." },
+      { status: 400 },
+    );
+  }
+
   try {
     const created = await prisma.$transaction(async (tx) => {
       const categoryId = await resolveCategoryId(tx, data.categoryId, data.categoryName);
@@ -506,6 +527,10 @@ export async function POST(request: Request) {
         data: {
           name: data.name,
           description: data.description ?? null,
+          imageUrl: safeCreateImageUrl,
+          unit: data.unit ?? "Phần",
+          allowDecimalQty: data.allowDecimalQty ?? false,
+          isOpenPrice: data.isOpenPrice ?? false,
           categoryId,
           taxCategoryId,
           kitchenStation,
@@ -559,6 +584,9 @@ export async function POST(request: Request) {
           newValue: toAuditJson({
             productId: product.id,
             name: product.name,
+            unit: product.unit,
+            allowDecimalQty: product.allowDecimalQty,
+            isOpenPrice: product.isOpenPrice,
             isActive: product.isActive,
             variants: createdVariants.map((v) => ({
               id: v.id,
@@ -577,6 +605,10 @@ export async function POST(request: Request) {
         id: product.id,
         name: product.name,
         description: product.description,
+        imageUrl: product.imageUrl ?? null,
+        unit: product.unit ?? "Phần",
+        allowDecimalQty: Boolean(product.allowDecimalQty),
+        isOpenPrice: Boolean(product.isOpenPrice),
         categoryId: product.categoryId,
         category: product.category,
         taxCategoryId: product.taxCategoryId,
@@ -945,6 +977,10 @@ export async function PATCH(request: Request) {
             data: {
               name: copyName,
               description: src.product.description,
+              imageUrl: src.product.imageUrl ?? null,
+              unit: src.product.unit ?? "Phần",
+              allowDecimalQty: Boolean(src.product.allowDecimalQty),
+              isOpenPrice: Boolean(src.product.isOpenPrice),
               categoryId: src.product.categoryId,
               taxCategoryId: src.product.taxCategoryId,
               kitchenStation: src.product.kitchenStation,
@@ -1095,9 +1131,27 @@ export async function PATCH(request: Request) {
           }
         }
 
+        let safePatchImageUrl: string | null | undefined;
+        if (single.imageUrl !== undefined) {
+          const normalizedImg = normalizeSafeMenuImageUrl(single.imageUrl);
+          if (normalizedImg === "INVALID") {
+            throw new ApiHttpError(
+              400,
+              "Đường dẫn ảnh không hợp lệ. Vui lòng tải ảnh qua chức năng Upload.",
+            );
+          }
+          safePatchImageUrl = normalizedImg;
+        }
+
         const productUpdateData: Prisma.ProductUpdateInput = {
           ...(nextProductName !== undefined ? { name: nextProductName } : {}),
           ...(single.description !== undefined ? { description: single.description } : {}),
+          ...(safePatchImageUrl !== undefined ? { imageUrl: safePatchImageUrl } : {}),
+          ...(single.unit !== undefined ? { unit: single.unit } : {}),
+          ...(single.allowDecimalQty !== undefined
+            ? { allowDecimalQty: single.allowDecimalQty }
+            : {}),
+          ...(single.isOpenPrice !== undefined ? { isOpenPrice: single.isOpenPrice } : {}),
           ...(nextCategoryId !== undefined ? { category: { connect: { id: nextCategoryId } } } : {}),
           ...(nextTaxCategoryId !== undefined
             ? { taxCategory: { connect: { id: nextTaxCategoryId } } }
@@ -1152,6 +1206,9 @@ export async function PATCH(request: Request) {
               productName: variant.product.name,
               variantName: variant.name,
               sku: variant.sku,
+              unit: variant.product.unit,
+              allowDecimalQty: variant.product.allowDecimalQty,
+              isOpenPrice: variant.product.isOpenPrice,
               isActive: variant.isActive,
               isAvailable: variant.isAvailable,
             }),
@@ -1159,6 +1216,9 @@ export async function PATCH(request: Request) {
               productName: updatedProduct.name,
               variantName: updatedVariant.name,
               sku: updatedVariant.sku,
+              unit: updatedProduct.unit,
+              allowDecimalQty: updatedProduct.allowDecimalQty,
+              isOpenPrice: updatedProduct.isOpenPrice,
               isActive: updatedVariant.isActive,
               isAvailable: updatedVariant.isAvailable,
               ...(updatedPrice !== undefined ? { price: updatedPrice } : {}),
@@ -1173,6 +1233,9 @@ export async function PATCH(request: Request) {
           name: updatedProduct.name,
           variantName: updatedVariant.name,
           sku: updatedVariant.sku,
+          unit: updatedProduct.unit ?? "Phần",
+          allowDecimalQty: Boolean(updatedProduct.allowDecimalQty),
+          isOpenPrice: Boolean(updatedProduct.isOpenPrice),
           isActive: updatedVariant.isActive,
           isAvailable: updatedVariant.isAvailable,
           ...(updatedPrice !== undefined ? { price: updatedPrice } : {}),
@@ -1188,6 +1251,18 @@ export async function PATCH(request: Request) {
         throw new ApiHttpError(404, "Không tìm thấy hàng hóa");
       }
 
+      let safeDirectImageUrl: string | null | undefined;
+      if (single.imageUrl !== undefined) {
+        const normalizedImg = normalizeSafeMenuImageUrl(single.imageUrl);
+        if (normalizedImg === "INVALID") {
+          throw new ApiHttpError(
+            400,
+            "Đường dẫn ảnh không hợp lệ. Vui lòng tải ảnh qua chức năng Upload.",
+          );
+        }
+        safeDirectImageUrl = normalizedImg;
+      }
+
       const updatedProduct = await tx.product.update({
         where: { id: existingProduct.id },
         data: {
@@ -1195,6 +1270,12 @@ export async function PATCH(request: Request) {
             ? { name: single.productName ?? single.name }
             : {}),
           ...(single.description !== undefined ? { description: single.description } : {}),
+          ...(safeDirectImageUrl !== undefined ? { imageUrl: safeDirectImageUrl } : {}),
+          ...(single.unit !== undefined ? { unit: single.unit } : {}),
+          ...(single.allowDecimalQty !== undefined
+            ? { allowDecimalQty: single.allowDecimalQty }
+            : {}),
+          ...(single.isOpenPrice !== undefined ? { isOpenPrice: single.isOpenPrice } : {}),
           ...(nextCategoryId !== undefined ? { categoryId: nextCategoryId } : {}),
           ...(nextTaxCategoryId !== undefined ? { taxCategoryId: nextTaxCategoryId } : {}),
           ...(kitchenStation !== undefined ? { kitchenStation } : {}),
@@ -1302,10 +1383,16 @@ export async function PATCH(request: Request) {
           entityId: updatedProduct.id,
           oldValue: toAuditJson({
             name: existingProduct.name,
+            unit: existingProduct.unit,
+            allowDecimalQty: existingProduct.allowDecimalQty,
+            isOpenPrice: existingProduct.isOpenPrice,
             isActive: existingProduct.isActive,
           }),
           newValue: toAuditJson({
             name: updatedProduct.name,
+            unit: updatedProduct.unit,
+            allowDecimalQty: updatedProduct.allowDecimalQty,
+            isOpenPrice: updatedProduct.isOpenPrice,
             isActive: updatedProduct.isActive,
             variantsUpdated: single.variants?.length ?? 0,
           }),
@@ -1317,6 +1404,9 @@ export async function PATCH(request: Request) {
         productId: updatedProduct.id,
         variantId: existingProduct.variants[0]?.id ?? null,
         name: updatedProduct.name,
+        unit: updatedProduct.unit ?? "Phần",
+        allowDecimalQty: Boolean(updatedProduct.allowDecimalQty),
+        isOpenPrice: Boolean(updatedProduct.isOpenPrice),
         isActive: updatedProduct.isActive,
       };
     });

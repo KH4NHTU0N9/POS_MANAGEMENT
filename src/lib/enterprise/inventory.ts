@@ -146,6 +146,58 @@ export type ApplyInventoryDocumentStockResult = {
   totalVariance: number;
 };
 
+export type DispatchTransferDocumentParams = {
+  document: {
+    id: string;
+    branchId: string;
+    fromBranchId?: string | null;
+    toBranchId?: string | null;
+  };
+  lines: InventoryDocumentStockLineInput[];
+  userId?: string | null;
+  allowNegative?: boolean;
+};
+
+export type DispatchedTransferLine = {
+  lineId?: string;
+  materialId: string;
+  quantity: number;
+  unitCost: number;
+  expiryDate: Date | null;
+};
+
+export type DispatchTransferDocumentResult = {
+  applied: boolean;
+  dispatchedLines: DispatchedTransferLine[];
+};
+
+export type ReceiveTransferDocumentParams = {
+  document: {
+    id: string;
+    branchId: string;
+    fromBranchId?: string | null;
+    toBranchId?: string | null;
+  };
+  lines: InventoryDocumentStockLineInput[];
+  userId?: string | null;
+};
+
+export type ReceivedTransferLine = {
+  lineId?: string;
+  materialId: string;
+  dispatchedQty: number;
+  receivedQty: number;
+  varianceQty: number;
+  unitCost: number;
+  expiryDate: Date | null;
+};
+
+export type ReceiveTransferDocumentResult = {
+  applied: boolean;
+  receivedLines: ReceivedTransferLine[];
+  totalVariance: number;
+};
+
 export type SyncInventoryBatchDeltaParams = {
   branchId: string;
   materialId: string;
@@ -1293,6 +1345,334 @@ export async function applyInventoryDocumentStockInTx(
   return {
     applied: true,
     lineVariances,
+    totalVariance,
+  };
+}
+
+/**
+ * Step 1 of 2-step Inter-Branch Transfer (DRAFT/PENDING -> IN_TRANSIT):
+ * Locks `fromBranchId` balances and non-expired FEFO batches, validates stock & expiry,
+ * decrements `fromBranchId`, creates `TRANSFER_OUT` ledger entries, and returns the exact
+ * dispatched `unitCost` & `expiryDate` per line so the document can preserve batch cost/FEFO
+ * metadata while goods are in transit.
+ */
+export async function dispatchTransferDocumentInTx(
+  tx: InventoryTx,
+  params: DispatchTransferDocumentParams,
+): Promise<DispatchTransferDocumentResult> {
+  const { document, lines, userId } = params;
+  if (!lines || lines.length === 0) {
+    return { applied: false, dispatchedLines: [] };
+  }
+
+  const fromBranchId = document.fromBranchId?.trim();
+  const toBranchId = document.toBranchId?.trim();
+  if (!fromBranchId || !toBranchId) {
+    throw new InventoryDocumentError(
+      400,
+      "Phiếu chuyển kho yêu cầu chi nhánh xuất (fromBranchId) và chi nhánh nhận (toBranchId)",
+      "TRANSFER_BRANCH_REQUIRED",
+    );
+  }
+  if (fromBranchId === toBranchId) {
+    throw new InventoryDocumentError(
+      400,
+      "Chi nhánh xuất và chi nhánh nhận phải khác nhau",
+      "TRANSFER_SAME_BRANCH",
+    );
+  }
+
+  const existingBranches = await tx.branch.findMany({
+    where: { id: { in: [fromBranchId, toBranchId] } },
+    select: { id: true },
+  });
+  if (existingBranches.length !== 2) {
+    throw new InventoryDocumentError(
+      404,
+      "Không tìm thấy chi nhánh xuất hoặc chi nhánh nhận",
+      "TRANSFER_BRANCH_NOT_FOUND",
+    );
+  }
+
+  const existingDispatch = await tx.inventoryTransaction.findFirst({
+    where: {
+      branchId: fromBranchId,
+      type: TransactionType.TRANSFER_OUT,
+      documentId: document.id,
+    },
+    select: { id: true },
+  });
+  if (existingDispatch) {
+    throw new InventoryDocumentError(
+      409,
+      "Phiếu chuyển kho này đã được xuất kho trước đó",
+      "TRANSFER_ALREADY_DISPATCHED",
+    );
+  }
+
+  const orderedLines = [...lines].sort((a, b) => {
+    if (a.materialId !== b.materialId) {
+      return a.materialId < b.materialId ? -1 : 1;
+    }
+    const aId = a.id ?? "";
+    const bId = b.id ?? "";
+    return aId < bId ? -1 : aId > bId ? 1 : 0;
+  });
+  const sortedMaterialIds = [...new Set(orderedLines.map((l) => l.materialId))].sort();
+
+  const requiredByMaterial = new Map<string, number>();
+  for (const line of orderedLines) {
+    const qty = roundQty(toNumber(line.quantity, 0));
+    if (qty <= 0) {
+      throw new InventoryDocumentError(
+        400,
+        `Số lượng chuyển cho nguyên liệu ${line.materialId} phải lớn hơn 0`,
+      );
+    }
+    requiredByMaterial.set(
+      line.materialId,
+      roundQty((requiredByMaterial.get(line.materialId) ?? 0) + qty),
+    );
+  }
+
+  const allowNegative =
+    params.allowNegative !== undefined
+      ? params.allowNegative
+      : await resolveAllowNegativeInTx(tx, fromBranchId);
+
+  const fromBalanceByMaterial = await ensureAndLockInventoryBalances(
+    tx,
+    fromBranchId,
+    sortedMaterialIds,
+  );
+  const batchesByMaterial = await loadAndValidateFefoBatchesInTx(tx, {
+    branchId: fromBranchId,
+    sortedMaterialIds,
+    requiredByMaterial,
+    balanceByMaterial: fromBalanceByMaterial,
+    allowNegative,
+    enforceExpiry: true,
+  });
+
+  const dispatchedLines: DispatchedTransferLine[] = [];
+
+  for (const line of orderedLines) {
+    const qty = roundQty(toNumber(line.quantity, 0));
+    const fallbackCost = roundMoney(Math.max(0, toNumber(line.unitCost, 0)));
+    const batches = batchesByMaterial.get(line.materialId) ?? [];
+    const consumed = await consumeLockedFefoBatchesInTx(tx, batches, qty);
+
+    const transferUnitCost = consumed.weightedUnitCost ?? fallbackCost;
+    const preservedExpiry = parseOptionalDate(line.expiryDate) ?? consumed.earliestExpiryDate;
+
+    await tx.inventoryBalance.upsert({
+      where: {
+        branchId_materialId: {
+          branchId: fromBranchId,
+          materialId: line.materialId,
+        },
+      },
+      update: { quantity: { decrement: qty } },
+      create: {
+        branchId: fromBranchId,
+        materialId: line.materialId,
+        quantity: -qty,
+      },
+    });
+
+    await tx.inventoryTransaction.create({
+      data: {
+        branchId: fromBranchId,
+        materialId: line.materialId,
+        type: TransactionType.TRANSFER_OUT,
+        quantity: -qty,
+        documentId: document.id,
+        cost: transferUnitCost > 0 ? transferUnitCost : null,
+        userId: userId ?? null,
+      },
+    });
+
+    dispatchedLines.push({
+      lineId: line.id,
+      materialId: line.materialId,
+      quantity: qty,
+      unitCost: transferUnitCost,
+      expiryDate: preservedExpiry,
+    });
+  }
+
+  return { applied: true, dispatchedLines };
+}
+
+/**
+ * Step 2 of 2-step Inter-Branch Transfer (IN_TRANSIT -> COMPLETED):
+ * Locks `toBranchId` balances, credits `countedQty ?? quantity` to `toBranchId`,
+ * creates destination `StockBatch` rows preserving dispatched `unitCost` & `expiryDate`,
+ * appends `TRANSFER_IN` ledger entries, and computes transit variance (`receivedQty - dispatchedQty`).
+ */
+export async function receiveTransferDocumentInTx(
+  tx: InventoryTx,
+  params: ReceiveTransferDocumentParams,
+): Promise<ReceiveTransferDocumentResult> {
+  const { document, lines, userId } = params;
+  if (!lines || lines.length === 0) {
+    return { applied: false, receivedLines: [], totalVariance: 0 };
+  }
+
+  const fromBranchId = document.fromBranchId?.trim();
+  const toBranchId = document.toBranchId?.trim();
+  if (!fromBranchId || !toBranchId) {
+    throw new InventoryDocumentError(
+      400,
+      "Phiếu chuyển kho yêu cầu chi nhánh xuất (fromBranchId) và chi nhánh nhận (toBranchId)",
+      "TRANSFER_BRANCH_REQUIRED",
+    );
+  }
+  if (fromBranchId === toBranchId) {
+    throw new InventoryDocumentError(
+      400,
+      "Chi nhánh xuất và chi nhánh nhận phải khác nhau",
+      "TRANSFER_SAME_BRANCH",
+    );
+  }
+
+  const toBranch = await tx.branch.findUnique({
+    where: { id: toBranchId },
+    select: { id: true },
+  });
+  if (!toBranch) {
+    throw new InventoryDocumentError(
+      404,
+      "Không tìm thấy chi nhánh nhận hàng",
+      "TRANSFER_BRANCH_NOT_FOUND",
+    );
+  }
+
+  const existingReceive = await tx.inventoryTransaction.findFirst({
+    where: {
+      branchId: toBranchId,
+      type: TransactionType.TRANSFER_IN,
+      documentId: document.id,
+    },
+    select: { id: true },
+  });
+  if (existingReceive) {
+    throw new InventoryDocumentError(
+      409,
+      "Phiếu chuyển kho này đã được nhận hàng trước đó",
+      "TRANSFER_ALREADY_RECEIVED",
+    );
+  }
+
+  const orderedLines = [...lines].sort((a, b) => {
+    if (a.materialId !== b.materialId) {
+      return a.materialId < b.materialId ? -1 : 1;
+    }
+    const aId = a.id ?? "";
+    const bId = b.id ?? "";
+    return aId < bId ? -1 : aId > bId ? 1 : 0;
+  });
+  const sortedMaterialIds = [...new Set(orderedLines.map((l) => l.materialId))].sort();
+
+  for (const line of orderedLines) {
+    const dispatchedQty = roundQty(toNumber(line.quantity, 0));
+    const hasCounted = line.countedQty !== null && line.countedQty !== undefined;
+    const receivedQty = hasCounted ? roundQty(toNumber(line.countedQty, 0)) : dispatchedQty;
+    if (receivedQty < 0) {
+      throw new InventoryDocumentError(
+        400,
+        `Số lượng thực nhận cho nguyên liệu ${line.materialId} không được âm`,
+      );
+    }
+  }
+
+  await ensureAndLockInventoryBalances(tx, toBranchId, sortedMaterialIds);
+
+  const receivedLines: ReceivedTransferLine[] = [];
+  let hasAnyCost = false;
+  let monetaryVarianceSum = 0;
+  let qtyVarianceSum = 0;
+
+  for (const line of orderedLines) {
+    const dispatchedQty = roundQty(toNumber(line.quantity, 0));
+    const hasCounted = line.countedQty !== null && line.countedQty !== undefined;
+    const receivedQty = hasCounted ? roundQty(toNumber(line.countedQty, 0)) : dispatchedQty;
+    const varianceQty = roundQty(receivedQty - dispatchedQty);
+    const unitCost = roundMoney(Math.max(0, toNumber(line.unitCost, 0)));
+    const preservedExpiry = parseOptionalDate(line.expiryDate);
+
+    if (line.id) {
+      await tx.inventoryDocumentLine.update({
+        where: { id: line.id },
+        data: {
+          countedQty: receivedQty,
+          varianceQty,
+        },
+      });
+    }
+
+    if (receivedQty > 0) {
+      await tx.inventoryBalance.upsert({
+        where: {
+          branchId_materialId: {
+            branchId: toBranchId,
+            materialId: line.materialId,
+          },
+        },
+        update: { quantity: { increment: receivedQty } },
+        create: {
+          branchId: toBranchId,
+          materialId: line.materialId,
+          quantity: receivedQty,
+        },
+      });
+
+      await tx.stockBatch.create({
+        data: {
+          branchId: toBranchId,
+          materialId: line.materialId,
+          initialQty: receivedQty,
+          remainingQty: receivedQty,
+          unitCost,
+          expiryDate: preservedExpiry,
+        },
+      });
+
+      await tx.inventoryTransaction.create({
+        data: {
+          branchId: toBranchId,
+          materialId: line.materialId,
+          type: TransactionType.TRANSFER_IN,
+          quantity: receivedQty,
+          documentId: document.id,
+          cost: unitCost > 0 ? unitCost : null,
+          userId: userId ?? null,
+        },
+      });
+    }
+
+    if (unitCost > 0) {
+      hasAnyCost = true;
+    }
+    monetaryVarianceSum += varianceQty * unitCost;
+    qtyVarianceSum += varianceQty;
+
+    receivedLines.push({
+      lineId: line.id,
+      materialId: line.materialId,
+      dispatchedQty,
+      receivedQty,
+      varianceQty,
+      unitCost,
+      expiryDate: preservedExpiry,
+    });
+  }
+
+  const totalVariance = roundMoney(hasAnyCost ? monetaryVarianceSum : qtyVarianceSum);
+
+  return {
+    applied: true,
+    receivedLines,
     totalVariance,
   };
 }

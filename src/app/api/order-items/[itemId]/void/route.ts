@@ -455,6 +455,7 @@ export async function POST(
           },
         });
 
+        const itemQtyNum = toNumber(item.quantity, 0);
         let inventoryRestored = false;
         if (voidReason.restoresInventory && previousStatus !== ItemStatus.SERVED) {
           inventoryRestored = await restoreSingleItemInventoryInTx(tx, {
@@ -462,7 +463,7 @@ export async function POST(
             orderId: order.id,
             itemId: item.id,
             variantId: item.variantId,
-            quantity: item.quantity,
+            quantity: itemQtyNum,
             modifiers: item.modifiers,
             userId: auth.userId,
           });
@@ -571,7 +572,7 @@ export async function POST(
             itemId: item.id,
             tableName: order.table?.name ?? null,
             itemName,
-            quantity: item.quantity,
+            quantity: itemQtyNum,
             reasonLabel: voidReason.label,
             voidedAt: voidedAt.toISOString(),
           },
