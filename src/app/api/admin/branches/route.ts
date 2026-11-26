@@ -183,3 +183,175 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("admin.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, UpdateBranchSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id, regionId, name, address, timezone, currency, taxRate, serviceChargeRate, isActive } =
+    parsed.data;
+  const normalizedRegionId = regionId && regionId.length > 0 ? regionId : undefined;
+  const normalizedAddress =
+    address === undefined ? undefined : address && address.length > 0 ? address : null;
+  const normalizedCurrency = currency !== undefined ? currency.toUpperCase() : undefined;
+
+  try {
+    const branch = await prisma.$transaction(async (tx) => {
+      const existing = await tx.branch.findUnique({
+        where: { id },
+        include: { region: { select: { id: true, name: true } } },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy chi nhánh");
+      }
+
+      if (normalizedRegionId) {
+        const region = await tx.region.findUnique({
+          where: { id: normalizedRegionId },
+          select: { id: true },
+        });
+        if (!region) {
+          throw new ApiHttpError(404, "Không tìm thấy khu vực (Region)");
+        }
+      }
+
+      const updated = await tx.branch.update({
+        where: { id },
+        data: {
+          ...(name !== undefined ? { name } : {}),
+          ...(normalizedAddress !== undefined ? { address: normalizedAddress } : {}),
+          ...(timezone !== undefined ? { timezone } : {}),
+          ...(normalizedCurrency !== undefined ? { currency: normalizedCurrency } : {}),
+          ...(taxRate !== undefined ? { taxRate } : {}),
+          ...(serviceChargeRate !== undefined ? { serviceChargeRate } : {}),
+          ...(normalizedRegionId !== undefined ? { regionId: normalizedRegionId } : {}),
+          ...(isActive !== undefined
+            ? {
+                isActive,
+                archivedAt: isActive ? null : (existing.archivedAt ?? new Date()),
+              }
+            : {}),
+        },
+        include: { region: { select: { id: true, name: true } } },
+      });
+
+      const oldSerialized = serializeBranch(existing);
+      const newSerialized = serializeBranch(updated);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: updated.id,
+          userId: auth.userId,
+          action: "branch.update",
+          entity: "Branch",
+          entityId: updated.id,
+          oldValue: toAuditJson(oldSerialized),
+          newValue: toAuditJson(newSerialized),
+          ipAddress,
+        },
+      });
+
+      return newSerialized;
+    });
+
+    return Response.json({ branch });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.branches.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("admin.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteBranchSchema, (url) => {
+    const id = url.searchParams.get("id");
+    return id ? { id } : undefined;
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    const archivedBranch = await prisma.$transaction(async (tx) => {
+      const existing = await tx.branch.findUnique({
+        where: { id },
+        include: { region: { select: { id: true, name: true } } },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy chi nhánh");
+      }
+
+      if (auth.branchId && existing.id === auth.branchId) {
+        throw new ApiHttpError(
+          409,
+          "Không thể lưu trữ chi nhánh đang hoạt động trong phiên hiện tại",
+        );
+      }
+
+      if (!existing.isActive) {
+        throw new ApiHttpError(409, "Chi nhánh đã được lưu trữ trước đó");
+      }
+
+      const [openOrderCount, openShiftCount] = await Promise.all([
+        tx.order.count({
+          where: {
+            branchId: id,
+            status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+          },
+        }),
+        tx.shift.count({
+          where: {
+            branchId: id,
+            status: ShiftStatus.OPEN,
+          },
+        }),
+      ]);
+
+      if (openOrderCount > 0 || openShiftCount > 0) {
+        throw new ApiHttpError(
+          409,
+          "Chi nhánh đang có đơn hàng hoặc ca làm việc chưa đóng, không thể lưu trữ",
+        );
+      }
+
+      // Soft-archive to preserve append-only AuditLog, CashEntry, AccountingEntry & BillPrintLog integrity.
+      const updated = await tx.branch.update({
+        where: { id },
+        data: {
+          isActive: false,
+          archivedAt: new Date(),
+        },
+        include: { region: { select: { id: true, name: true } } },
+      });
+
+      const oldSerialized = serializeBranch(existing);
+      const newSerialized = serializeBranch(updated);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: updated.id,
+          userId: auth.userId,
+          action: "branch.archive",
+          entity: "Branch",
+          entityId: id,
+          oldValue: toAuditJson(oldSerialized),
+          newValue: toAuditJson(newSerialized),
+          ipAddress,
+        },
+      });
+
+      return newSerialized;
+    });
+
+    return Response.json({ ok: true, id, archived: true, branch: archivedBranch });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.branches.DELETE");
+  }
+}
