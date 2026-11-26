@@ -893,3 +893,451 @@ export default function AdminStaffPage() {
                     <th className="whitespace-nowrap px-4 py-3 font-black">Nhân viên</th>
                     <th className="whitespace-nowrap px-4 py-3 font-black">Chi nhánh</th>
                     <th className="whitespace-nowrap px-4 py-3 font-black">Vai trò</th>
+                    <th className="whitespace-nowrap px-4 py-3 font-black">Trạng thái &amp; Xác thực</th>
+                    <th className="whitespace-nowrap px-4 py-3 text-right font-black">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-12 text-center text-slate-600">
+                        <span className="inline-flex items-center gap-2 font-semibold">
+                          <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                          Đang tải danh sách nhân viên...
+                        </span>
+                      </td>
+                    </tr>
+                  ) : filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-12 text-center text-sm font-semibold text-slate-600">
+                        Chưa có nhân viên nào phù hợp.
+                      </td>
+                    </tr>
+                  ) : (
+                    filtered.map((target) => {
+                      const locked = isUserCurrentlyLocked(target.lockedUntil);
+                      const isSelf = currentUser?.id === target.id;
+                      const manageable = canManageTarget(target);
+                      const rowBusy = busyActionId === target.id;
+                      const branchLabel = target.branchId
+                        ? branchNameById.get(target.branchId) ?? target.branchId.slice(0, 8)
+                        : "Toàn hệ thống (HQ)";
+
+                      return (
+                        <tr
+                          key={target.id}
+                          className={!target.isActive ? "bg-slate-50/70 opacity-75" : "hover:bg-blue-50/40"}
+                        >
+                          <td className="px-4 py-3.5">
+                            <div className="font-bold text-slate-900">
+                              {target.name || "Chưa đặt tên"}
+                              {isSelf && (
+                                <span className="ml-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-black text-[#0066cc]">
+                                  Bạn
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-semibold text-slate-600">
+                              {target.phone}
+                              {target.email ? ` · ${target.email}` : ""}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-slate-700">
+                            {branchLabel}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5">
+                            <span className={`rounded-md px-2.5 py-1 text-xs font-bold ${roleBadgeClass(target.role)}`}>
+                              {target.role}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold ${
+                                  target.isActive
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-slate-200 text-slate-700"
+                                }`}
+                              >
+                                {target.isActive ? "Hoạt động" : "Tạm khóa"}
+                              </span>
+                              {target.hasPassword && (
+                                <span
+                                  title="Đã thiết lập mật khẩu đăng nhập Quản trị"
+                                  className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-xs font-bold text-[#0066cc]"
+                                >
+                                  <ShieldCheck size={12} />
+                                  Mật khẩu
+                                </span>
+                              )}
+                              {target.hasPin && (
+                                <span
+                                  title="Đã thiết lập mã PIN POS"
+                                  className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800"
+                                >
+                                  <KeyRound size={12} />
+                                  PIN
+                                </span>
+                              )}
+                              {locked && target.lockedUntil && (
+                                <span
+                                  title={`Bị khóa tạm thời do nhập sai nhiều lần đến ${formatLockTime(target.lockedUntil)}`}
+                                  className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-800"
+                                >
+                                  <Lock size={12} />
+                                  Bị khóa ({formatLockTime(target.lockedUntil)})
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5">
+                            <div className="flex justify-end gap-1.5">
+                              {locked && manageable && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() =>
+                                    void handleQuickPatch(
+                                      target,
+                                      { unlock: true },
+                                      `Đã mở khóa đăng nhập cho ${target.name || target.phone}.`,
+                                    )
+                                  }
+                                  className="inline-flex h-8 items-center gap-1 rounded-md bg-amber-100 px-2.5 text-xs font-bold text-amber-900 hover:bg-amber-200 disabled:opacity-50"
+                                >
+                                  <LockOpen size={13} />
+                                  Mở khóa
+                                </button>
+                              )}
+                              {manageable && !isSelf && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() =>
+                                    void handleQuickPatch(
+                                      target,
+                                      { isActive: !target.isActive },
+                                      target.isActive
+                                        ? `Đã tạm khóa và thu hồi phiên đăng nhập của ${target.name || target.phone}.`
+                                        : `Đã kích hoạt lại tài khoản ${target.name || target.phone}.`,
+                                    )
+                                  }
+                                  className={`inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-bold disabled:opacity-50 ${
+                                    target.isActive
+                                      ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                      : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                  }`}
+                                >
+                                  <Power size={13} />
+                                  {target.isActive ? "Tạm khóa" : "Kích hoạt"}
+                                </button>
+                              )}
+                              {manageable && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(target)}
+                                  title="Chỉnh sửa thông tin / Cấp lại mật khẩu & PIN"
+                                  aria-label={`Chỉnh sửa nhân viên ${target.phone}`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                >
+                                  <Pencil size={14} />
+                                </button>
+                              )}
+                              {manageable && !isSelf && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setDeletingUser(target);
+                                  }}
+                                  title="Xóa nhân viên"
+                                  aria-label={`Xóa nhân viên ${target.phone}`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {editing && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="staff-edit-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !savingEdit) {
+              setEditing(null);
+              setEditError(null);
+            }
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="text-xs font-bold uppercase text-[#0066cc]">Cập nhật nhân viên</div>
+                <h2 id="staff-edit-title" className="text-lg font-black text-slate-900">
+                  {editing.name || editing.phone} ({editing.phone})
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditing(null);
+                  setEditError(null);
+                }}
+                aria-label="Đóng hộp thoại chỉnh sửa"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={(event) => void handleUpdate(event)} noValidate className="flex flex-col overflow-y-auto">
+              <div className="space-y-4 p-5">
+                {editError && (
+                  <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                    {editError}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="staff-edit-name" className="block text-xs font-bold uppercase text-slate-700">
+                    Họ và tên <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="staff-edit-name"
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(event) => setEditName(event.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="staff-edit-email" className="block text-xs font-bold uppercase text-slate-700">
+                    Email
+                  </label>
+                  <input
+                    id="staff-edit-email"
+                    type="email"
+                    value={editEmail}
+                    onChange={(event) => setEditEmail(event.target.value)}
+                    placeholder="nhanvien@congty.vn"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="staff-edit-role" className="block text-xs font-bold uppercase text-slate-700">
+                      Vai trò <span className="text-rose-600">*</span>
+                    </label>
+                    <select
+                      id="staff-edit-role"
+                      value={editRole}
+                      disabled={currentUser?.id === editing.id}
+                      onChange={(event) => setEditRole(event.target.value as StaffRole)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc] disabled:bg-slate-100"
+                    >
+                      {assignableRoles.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {isAdmin && (
+                    <div>
+                      <label htmlFor="staff-edit-branch" className="block text-xs font-bold uppercase text-slate-700">
+                        Chi nhánh
+                      </label>
+                      <select
+                        id="staff-edit-branch"
+                        value={editBranchId}
+                        onChange={(event) => setEditBranchId(event.target.value)}
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                      >
+                        {editRole === "ADMIN" && isHqAdmin && (
+                          <option value="">Toàn hệ thống (HQ Admin)</option>
+                        )}
+                        {branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="staff-edit-password" className="block text-xs font-bold uppercase text-slate-700">
+                    Đổi mật khẩu Quản trị (để trống nếu giữ nguyên)
+                  </label>
+                  <div className="relative mt-1">
+                    <input
+                      id="staff-edit-password"
+                      type={showEditPassword ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={editPassword}
+                      onChange={(event) => setEditPassword(event.target.value)}
+                      placeholder={
+                        PRIVILEGED_ROLES.has(editRole)
+                          ? "Mật khẩu mới (>= 12 ký tự)"
+                          : "Mật khẩu mới (>= 8 ký tự)"
+                      }
+                      className="h-10 w-full rounded-lg border border-slate-300 pl-3 pr-10 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPassword((prev) => !prev)}
+                      aria-label={showEditPassword ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-600 hover:bg-slate-100"
+                    >
+                      {showEditPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="staff-edit-pin" className="block text-xs font-bold uppercase text-slate-700">
+                    Cấp lại mã PIN POS (để trống nếu giữ nguyên)
+                  </label>
+                  <div className="relative mt-1">
+                    <input
+                      id="staff-edit-pin"
+                      type={showEditPin ? "text" : "password"}
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      value={editPin}
+                      onChange={(event) => setEditPin(event.target.value)}
+                      placeholder="Nhập mã PIN mới (6–16 chữ số không dễ đoán)"
+                      className="h-10 w-full rounded-lg border border-slate-300 pl-3 pr-10 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPin((prev) => !prev)}
+                      aria-label={showEditPin ? "Ẩn mã PIN mới" : "Hiện mã PIN mới"}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-600 hover:bg-slate-100"
+                    >
+                      {showEditPin ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => {
+                    setEditing(null);
+                    setEditError(null);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {savingEdit ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                  {savingEdit ? "Đang lưu..." : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deletingUser && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="staff-delete-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deleting) {
+              setDeletingUser(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="staff-delete-title" className="text-lg font-black text-slate-900">
+                Xác nhận xóa nhân viên
+              </h2>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingUser(null);
+                  setDeleteError(null);
+                }}
+                aria-label="Đóng hộp thoại xác nhận xóa"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-sm text-slate-700">
+              <p>
+                Bạn có chắc chắn muốn xóa tài khoản nhân viên{" "}
+                <strong className="font-black text-slate-900">
+                  {deletingUser.name || deletingUser.phone}
+                </strong>{" "}
+                ({deletingUser.phone} · {deletingUser.role})? Nếu nhân viên đã có lịch sử đơn hàng, hãy dùng nút{" "}
+                <strong>Tạm khóa</strong> thay vì xóa.
+              </p>
+              {deleteError && (
+                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingUser(null);
+                  setDeleteError(null);
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleting && <Loader2 size={16} className="animate-spin" />}
+                {deleting ? "Đang xóa..." : "Xác nhận xóa"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
