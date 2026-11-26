@@ -1,34 +1,60 @@
+import { ShiftStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { listPermissions } from "@/lib/auth/rbac";
+import { isPromotionAutoApply } from "@/lib/enterprise/promotions";
+import { toNumber } from "@/lib/format";
+import { mapPrismaError } from "@/lib/http";
 import { requirePosPermission } from "@/lib/pos/auth";
 import { posError, posSuccess } from "@/lib/pos/http";
-import { listPermissions } from "@/lib/auth/rbac";
+import {
+  loadActiveBranchPromotionsInTx,
+  resolveBranchPricingSettings,
+} from "@/lib/pos/order-pricing";
 
 export const runtime = "nodejs";
 
-export async function GET() {
-  const authResult = await requirePosPermission("order.read");
-  if (!authResult.ok) return authResult.response;
-  const auth = authResult.auth;
-
-  const branch = await prisma.branch.findUnique({
-    where: { id: auth.branchId },
-    select: { id: true, name: true, timezone: true, currency: true },
-  });
-  if (!branch) return posError("NOT_FOUND", "Branch not found", 404);
-
-  return posSuccess({
-    branch,
-    user: {
-      id: auth.userId,
-      role: auth.role,
-      permissions: listPermissions(auth.role),
-    },
-    settings: {
-      vatMode: "EXCLUSIVE",
-      roundingMode: "HALF_UP",
-      roundingUnit: 1,
-      allowMixedPayment: true,
-      autoCloseOnQrPaid: false,
-    },
-  });
+function parseBoolSetting(
+  map: Map<string, { value: string; enabled: boolean }>,
+  keys: string[],
+  fallback: boolean,
+): boolean {
+  for (const key of keys) {
+    const entry = map.get(key);
+    if (!entry) continue;
+    if (!entry.enabled) return false;
+    const val = entry.value.trim().toLowerCase();
+    if (val === "true" || val === "1" || val === "yes" || val === "bật") return true;
+    if (val === "false" || val === "0" || val === "no" || val === "tắt") return false;
+  }
+  return fallback;
 }
+
+function parseStringSetting(
+  map: Map<string, { value: string; enabled: boolean }>,
+  keys: string[],
+  fallback: string,
+): string {
+  for (const key of keys) {
+    const entry = map.get(key);
+    if (entry && entry.enabled && entry.value.trim().length > 0) {
+      return entry.value.trim();
+    }
+  }
+  return fallback;
+}
+
+function parseNumberSetting(
+  map: Map<string, { value: string; enabled: boolean }>,
+  keys: string[],
+  fallback: number,
+): number {
+  for (const key of keys) {
+    const entry = map.get(key);
+    if (entry && entry.enabled) {
+      const n = toNumber(entry.value, Number.NaN);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  return fallback;
+}
+
