@@ -1695,3 +1695,851 @@ export default function KdsPage() {
                 key={alert.id}
                 role="alert"
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-rose-700 bg-rose-600 px-4 py-3 text-white shadow-md"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <AlertTriangle size={22} className="shrink-0 text-amber-200" />
+                  <div className="text-sm font-black break-words">
+                    Phiếu hủy món: {alert.tableName ?? "Mang đi"} - {alert.quantity} x{" "}
+                    {alert.itemName} ({alert.reasonLabel})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVoidAlerts((prev) => prev.filter((entry) => entry.id !== alert.id))
+                  }
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-black text-rose-700 hover:bg-rose-50 transition"
+                >
+                  <X size={14} />
+                  Đã xem
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {actionError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"
+          >
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="text-xs font-bold underline hover:text-rose-900"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+
+        {actionSuccess && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"
+          >
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 size={16} className="text-emerald-600" />
+              {actionSuccess}
+            </span>
+            <button
+              type="button"
+              onClick={() => setActionSuccess(null)}
+              className="text-xs font-bold underline hover:text-emerald-950"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+
+        {unauthorized ? (
+          <div className="mx-auto max-w-lg mt-10 rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+            <ChefHat size={36} className="mx-auto text-[#0066cc]" />
+            <h2 className="mt-3 text-lg font-black text-slate-900">
+              Yêu cầu đăng nhập nhân viên
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-600">
+              Vui lòng đăng nhập tài khoản Bếp / Thu ngân (POS) hoặc Quản trị để xem và xử lý đơn
+              hàng KDS.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <Link
+                href="/pos"
+                className="rounded-xl bg-[#0066cc] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0052a3]"
+              >
+                Đăng nhập qua POS
+              </Link>
+              <Link
+                href="/auth/admin?next=/kds"
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
+              >
+                Đăng nhập Quản trị
+              </Link>
+            </div>
+          </div>
+        ) : error ? (
+          <div
+            role="alert"
+            className="mx-auto max-w-lg mt-10 rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm"
+          >
+            <div className="text-base font-bold text-rose-700">Không tải được dữ liệu KDS</div>
+            <p className="mt-1 text-sm text-slate-600">{error}</p>
+            <button
+              type="button"
+              onClick={() => void loadOrders()}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#0066cc] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0052a3]"
+            >
+              <RefreshCw size={15} />
+              Thử lại
+            </button>
+          </div>
+        ) : loading && orders.length === 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 animate-pulse">
+            {[1, 2, 3].map((idx) => (
+              <div key={idx} className="h-80 rounded-2xl border border-slate-200 bg-white p-5" />
+            ))}
+          </div>
+        ) : viewMode === "EXPO" ? (
+          /* ===================== MODE 1: THEO BÀN / EXPO ===================== */
+          expoOrders.length === 0 ? (
+            <div className="mx-auto max-w-md mt-12 rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+              <CheckCircle2 size={40} className="mx-auto text-emerald-500" />
+              <h2 className="mt-3 text-base font-black text-slate-900">Bếp đang trống</h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Chưa có ticket nào khớp bộ lọc hiện tại. Đơn mới sẽ tự động hiển thị kèm chuông báo.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
+              {expoOrders.map((card) => {
+                const isOrderFlashing = Boolean(flashingOrderIds[card.order.id]);
+                const anyCardUpdating = card.items.some((e) => Boolean(updatingIds[e.item.id]));
+
+                return (
+                  <section
+                    key={card.order.id}
+                    className={`flex flex-col rounded-2xl border-2 shadow-sm overflow-hidden transition ${getSlaCardBorderClasses(
+                      card.slaTier,
+                    )} ${isOrderFlashing ? "animate-pulse ring-4 ring-[#0066cc]/60" : ""}`}
+                  >
+                    {/* Order / Table Ticket Header */}
+                    <div className="flex items-start justify-between gap-2 border-b border-slate-200 bg-slate-900 px-4 py-3 text-white">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-lg bg-[#0066cc] px-2.5 py-0.5 text-sm font-black text-white">
+                            {card.location}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-slate-300">
+                            #{card.order.id.slice(0, 8).toUpperCase()}
+                          </span>
+                          {card.order.guestCount && card.order.guestCount > 1 ? (
+                            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200">
+                              {card.order.guestCount} khách
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="mt-1 text-[11px] font-semibold text-slate-300">
+                          Đơn tạo {card.orderWaitMinutes}p trước · {card.items.length} món cần xử lý
+                        </div>
+                      </div>
+
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-black ${getSlaBadgeClasses(
+                          card.slaTier,
+                        )}`}
+                        title="Thời gian chờ của món lâu nhất trong bàn"
+                      >
+                        <Clock3 size={13} />
+                        {card.oldestItemWaitMinutes}p
+                      </span>
+                    </div>
+
+                    {/* Order-level Note */}
+                    {card.order.note && (
+                      <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
+                        Ghi chú bàn: {card.order.note}
+                      </div>
+                    )}
+
+                    {/* Order Items List */}
+                    <div className="p-3.5 space-y-3 flex-1">
+                      {card.items.map((entry) => {
+                        const { item } = entry;
+                        const isUpdating = Boolean(updatingIds[item.id]);
+                        const isItemFlashing = Boolean(flashingItemIds[item.id]);
+
+                        const canStart =
+                          !entry.isHeld && !isUpdating && item.status === "PENDING";
+                        const canReady =
+                          !entry.isHeld &&
+                          !isUpdating &&
+                          (item.status === "PENDING" || item.status === "PREPARING");
+                        const canServe = !entry.isHeld && !isUpdating;
+
+                        return (
+                          <article
+                            key={item.id}
+                            className={`rounded-xl border p-3 transition ${
+                              entry.isHeld
+                                ? "border-dashed border-rose-300 bg-rose-50/70 opacity-80"
+                                : isItemFlashing
+                                  ? "border-[#0066cc] bg-blue-50/60 ring-2 ring-[#0066cc]/40"
+                                  : "border-slate-200 bg-white"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center rounded-md bg-slate-900 px-1.5 py-0.5 text-xs font-black text-white">
+                                    x{item.quantity}
+                                  </span>
+                                  <span className="text-sm font-black text-slate-900 break-words">
+                                    {entry.productName}
+                                  </span>
+                                  {entry.variantName && (
+                                    <span className="text-xs font-bold text-slate-600">
+                                      ({entry.variantName})
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  {stationFilter === "ALL" && (
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-black ${getStationBadgeClass(
+                                        entry.station,
+                                      )}`}
+                                    >
+                                      {entry.station}
+                                    </span>
+                                  )}
+                                  {item.course && item.course > 1 && (
+                                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-black text-indigo-800">
+                                      Món {item.course}
+                                    </span>
+                                  )}
+                                  {item.seatLabel && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                      Ghế {item.seatLabel}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                      item.status === "READY"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : item.status === "PREPARING"
+                                          ? "bg-amber-100 text-amber-900"
+                                          : "bg-slate-100 text-slate-700"
+                                    }`}
+                                  >
+                                    {ITEM_STATUS_LABELS[item.status]}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Per-Item SLA Clock (strictly from item.createdAt) */}
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-black ${getSlaBadgeClasses(
+                                  entry.slaTier,
+                                )}`}
+                                title="Thời gian chờ riêng của món này"
+                              >
+                                <Clock3 size={11} />
+                                {entry.waitMinutes}p
+                              </span>
+                            </div>
+
+                            {/* Held Course Indicator */}
+                            {entry.isHeld && (
+                              <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-100 px-2.5 py-1.5 text-xs font-black text-rose-800">
+                                <PauseCircle size={14} className="shrink-0" />
+                                <span>Đang giữ món — Chờ phục vụ bấm Ra món (Fire)</span>
+                              </div>
+                            )}
+
+                            {/* Prominent Modifiers Tags */}
+                            {entry.modifierTags.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {entry.modifierTags.map((tag, idx) => (
+                                  <span
+                                    key={`${item.id}-mod-${idx}`}
+                                    className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-bold text-[#0052a3]"
+                                  >
+                                    + {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Item Note */}
+                            {item.note && (
+                              <div className="mt-2 rounded-lg border border-amber-300 bg-amber-100/90 px-2.5 py-1.5 text-xs font-bold text-amber-950 break-words">
+                                Ghi chú: {item.note}
+                              </div>
+                            )}
+
+                            {/* Forward-only explicit click buttons (NO swipe-to-bump) */}
+                            <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                              <button
+                                type="button"
+                                disabled={!canStart}
+                                onClick={() =>
+                                  handleSetItemStatus(card.order.id, item.id, "PREPARING")
+                                }
+                                className={`rounded-xl px-2 py-2 text-xs font-bold transition ${
+                                  item.status === "PREPARING"
+                                    ? "bg-amber-500 text-white ring-2 ring-amber-300 cursor-default"
+                                    : "bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
+                                }`}
+                              >
+                                Bắt đầu
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canReady}
+                                onClick={() =>
+                                  handleSetItemStatus(card.order.id, item.id, "READY")
+                                }
+                                className={`rounded-xl px-2 py-2 text-xs font-bold transition ${
+                                  item.status === "READY"
+                                    ? "bg-[#0066cc] text-white ring-2 ring-blue-300 cursor-default"
+                                    : "border border-slate-300 bg-white text-slate-900 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                                }`}
+                              >
+                                Xong món
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canServe}
+                                onClick={() =>
+                                  handleSetItemStatus(card.order.id, item.id, "SERVED")
+                                }
+                                className="rounded-xl bg-emerald-600 px-2 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                              >
+                                Đã ra món
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+
+                    {/* Bump All Ready Footer */}
+                    {card.readyItems.length > 0 && (
+                      <div className="border-t border-slate-200 bg-emerald-50/70 px-3.5 py-2.5">
+                        <button
+                          type="button"
+                          disabled={anyCardUpdating}
+                          onClick={() =>
+                            handleBumpMultiple(
+                              card.readyItems.map((e) => ({
+                                orderId: card.order.id,
+                                itemId: e.item.id,
+                              })),
+                              "SERVED",
+                              `Đã ra ${card.readyItems.length} món sẵn sàng cho ${card.location}.`,
+                            )
+                          }
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-black text-white hover:bg-emerald-700 disabled:opacity-50 transition shadow-xs"
+                        >
+                          <CheckCircle2 size={15} />
+                          Ra tất cả món sẵn sàng ({card.readyItems.length})
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )
+        ) : (
+          /* ===================== MODE 2: THEO MÓN (BATCH PRODUCTION VIEW) ===================== */
+          <div className="space-y-4">
+            {heldHiddenInBatchCount > 0 && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900">
+                <span className="inline-flex items-center gap-2">
+                  <PauseCircle size={15} className="text-amber-700" />
+                  Đang ẩn {heldHiddenInBatchCount} món ở trạng thái Giữ món (Hold) khỏi danh sách
+                  nấu gộp.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("EXPO")}
+                  className="underline hover:text-amber-950 shrink-0"
+                >
+                  Xem theo bàn
+                </button>
+              </div>
+            )}
+
+            {batchGroups.length === 0 ? (
+              <div className="mx-auto max-w-md mt-12 rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+                <CheckCircle2 size={40} className="mx-auto text-emerald-500" />
+                <h2 className="mt-3 text-base font-black text-slate-900">
+                  Không có lô món cần chế biến
+                </h2>
+                <p className="mt-1 text-xs text-slate-600">
+                  Các món giống nhau về biến thể, topping và ghi chú sẽ tự động gom lô tại đây.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
+                {batchGroups.map((batch) => {
+                  const hasCookable = batch.cookableEntries.length > 0;
+                  const targetEntries = hasCookable ? batch.cookableEntries : batch.readyEntries;
+                  const nextStatus: "READY" | "SERVED" = hasCookable ? "READY" : "SERVED";
+                  const oldestEntry = targetEntries[0];
+                  const isBatchBusy = batch.entries.some((e) => Boolean(updatingIds[e.item.id]));
+                  const isBatchFlashing = batch.entries.some(
+                    (e) =>
+                      Boolean(flashingItemIds[e.item.id]) || Boolean(flashingOrderIds[e.order.id]),
+                  );
+
+                  return (
+                    <article
+                      key={batch.batchKey}
+                      className={`flex flex-col rounded-2xl border-2 p-4 shadow-sm transition ${getSlaCardBorderClasses(
+                        batch.slaTier,
+                      )} ${isBatchFlashing ? "animate-pulse ring-4 ring-[#0066cc]/50" : ""}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-black ${getStationBadgeClass(
+                                batch.station,
+                              )}`}
+                            >
+                              {batch.station}
+                            </span>
+                            <span className="inline-flex items-center rounded-lg bg-slate-900 px-2.5 py-0.5 text-sm font-black text-white">
+                              Tổng x{batch.totalQuantity}
+                            </span>
+                            {batch.readyEntries.length > 0 && hasCookable && (
+                              <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                {batch.readyEntries.length} sẵn sàng
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="mt-2 text-base font-black text-slate-900 break-words">
+                            {batch.productName}
+                            {batch.variantName ? (
+                              <span className="ml-1.5 text-sm font-semibold text-slate-600">
+                                ({batch.variantName})
+                              </span>
+                            ) : null}
+                          </h3>
+                        </div>
+
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-black ${getSlaBadgeClasses(
+                            batch.slaTier,
+                          )}`}
+                          title="Món chờ lâu nhất trong lô"
+                        >
+                          <Clock3 size={12} />
+                          {batch.oldestWaitMinutes}p
+                        </span>
+                      </div>
+
+                      {/* Exact Modifier Tags shared by this batch */}
+                      {batch.modifierTags.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1">
+                          {batch.modifierTags.map((tag, idx) => (
+                            <span
+                              key={`${batch.batchKey}-mod-${idx}`}
+                              className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-bold text-[#0052a3]"
+                            >
+                              + {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Exact Note shared by this batch */}
+                      {batch.displayNote && (
+                        <div className="mt-2.5 rounded-lg border border-amber-300 bg-amber-100 px-2.5 py-1.5 text-xs font-bold text-amber-950 break-words">
+                          Ghi chú: {batch.displayNote}
+                        </div>
+                      )}
+
+                      {/* Table Badges Breakdown */}
+                      <div className="mt-3 border-t border-slate-200/80 pt-3">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                          Danh sách bàn ({batch.entries.length} dòng)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {batch.entries.map((entry) => (
+                            <span
+                              key={entry.item.id}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-bold ${
+                                entry.item.status === "READY"
+                                  ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                  : entry.item.status === "PREPARING"
+                                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                                    : "border-slate-200 bg-slate-50 text-slate-800"
+                              }`}
+                            >
+                              <span>{getOrderLocation(entry.order)}</span>
+                              <span className="font-black">x{entry.item.quantity}</span>
+                              <span className="text-[10px] opacity-75">· {entry.waitMinutes}p</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Batch Action Buttons */}
+                      <div className="mt-4 grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={isBatchBusy || !oldestEntry}
+                          onClick={() => {
+                            if (!oldestEntry) return;
+                            handleSetItemStatus(
+                              oldestEntry.order.id,
+                              oldestEntry.item.id,
+                              nextStatus,
+                            );
+                          }}
+                          title={
+                            oldestEntry
+                              ? `Cập nhật món cũ nhất (${getOrderLocation(oldestEntry.order)})`
+                              : undefined
+                          }
+                          className={`rounded-xl px-3 py-2.5 text-xs font-black transition disabled:opacity-45 ${
+                            hasCookable
+                              ? "border border-[#0066cc] bg-blue-50 text-[#0052a3] hover:bg-blue-100"
+                              : "border border-emerald-600 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                          }`}
+                        >
+                          {hasCookable ? "Xong 1 món" : "Ra 1 món"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBatchBusy || targetEntries.length === 0}
+                          onClick={() =>
+                            handleBumpMultiple(
+                              targetEntries.map((e) => ({
+                                orderId: e.order.id,
+                                itemId: e.item.id,
+                              })),
+                              nextStatus,
+                              hasCookable
+                                ? `Đã báo xong ${targetEntries.length} dòng ${batch.productName}.`
+                                : `Đã ra hết ${targetEntries.length} dòng ${batch.productName}.`,
+                            )
+                          }
+                          className={`rounded-xl px-3 py-2.5 text-xs font-black text-white transition disabled:opacity-45 ${
+                            hasCookable
+                              ? "bg-[#0066cc] hover:bg-[#0052a3]"
+                              : "bg-emerald-600 hover:bg-emerald-700"
+                          }`}
+                        >
+                          {hasCookable
+                            ? `Xong hết (${targetEntries.length})`
+                            : `Ra hết (${targetEntries.length})`}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* ===================== RECALL / UNDO DRAWER ===================== */}
+      {recallOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Danh sách món đã ra và khôi phục"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRecallOpen(false);
+          }}
+        >
+          <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <History size={18} className="text-[#0066cc]" />
+                  Đã ra món / Recall ({servedItemsForRecall.length})
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Khôi phục các món bấm nhầm từ các bàn đang hoạt động
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng ngăn Recall"
+                onClick={() => setRecallOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {servedItemsForRecall.length === 0 ? (
+                <div className="py-12 text-center text-sm text-slate-500">
+                  Chưa có món nào đã ra từ các đơn đang phục vụ.
+                </div>
+              ) : (
+                servedItemsForRecall.map((entry) => {
+                  const isBusy = Boolean(updatingIds[entry.item.id]);
+                  return (
+                    <div
+                      key={entry.item.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-black text-slate-900 break-words">
+                            <span className="mr-1.5 inline-flex rounded bg-slate-800 px-1.5 py-0.5 text-xs text-white">
+                              x{entry.item.quantity}
+                            </span>
+                            {entry.productName}
+                            {entry.variantName ? (
+                              <span className="ml-1 text-xs font-semibold text-slate-600">
+                                ({entry.variantName})
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                            <span className="rounded bg-blue-50 px-1.5 py-0.5 font-bold text-[#0066cc]">
+                              {entry.location}
+                            </span>
+                            <span className="font-mono">
+                              #{entry.order.id.slice(0, 8).toUpperCase()}
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-black ${getStationBadgeClass(
+                            entry.station,
+                          )}`}
+                        >
+                          {entry.station}
+                        </span>
+                      </div>
+
+                      {entry.modifierTags.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {entry.modifierTags.map((tag, idx) => (
+                            <span
+                              key={`${entry.item.id}-rmod-${idx}`}
+                              className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                            >
+                              + {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {entry.item.note && (
+                        <div className="mt-1.5 text-xs font-semibold text-amber-800">
+                          Ghi chú: {entry.item.note}
+                        </div>
+                      )}
+
+                      {canRecall ? (
+                        <div className="mt-3 flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleRecallItem(entry.order.id, entry.item.id, "READY")
+                            }
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0066cc] px-3 py-2 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50 transition"
+                          >
+                            <RotateCcw size={13} />
+                            Khôi phục (Recall)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleRecallItem(entry.order.id, entry.item.id, "PREPARING")
+                            }
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 transition"
+                          >
+                            Về Đang làm
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-2 text-[11px] font-semibold text-slate-500">
+                          Tài khoản không có quyền Recall (kds.write).
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== 1-TAP 86'ING DRAWER ===================== */}
+      {drawer86Open && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Báo hết món (86)"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDrawer86Open(false);
+          }}
+        >
+          <div className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <Ban size={18} className="text-rose-600" />
+                  Báo hết món (86) — Đồng bộ tức thì POS &amp; QR
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Chạm 1 lần để khóa / mở bán biến thể món hoặc topping
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng ngăn Báo hết món"
+                onClick={() => setDrawer86Open(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="border-b border-slate-200 p-4 bg-slate-50">
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="search"
+                  value={search86}
+                  onChange={(e) => setSearch86(e.target.value)}
+                  placeholder="Tìm tên món, biến thể, topping..."
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0066cc] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {loadingMenu86 ? (
+                <div className="py-10 text-center text-sm font-semibold text-slate-500">
+                  Đang tải danh sách thực đơn...
+                </div>
+              ) : filteredMenu86.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-500">
+                  Không tìm thấy món phù hợp.
+                </div>
+              ) : (
+                filteredMenu86.map((product) => {
+                  const station = product.kitchenStation ?? product.station ?? "HOT";
+                  return (
+                    <div
+                      key={product.id}
+                      className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-black text-sm text-slate-900">{product.name}</div>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-black ${getStationBadgeClass(
+                            station,
+                          )}`}
+                        >
+                          {station}
+                        </span>
+                      </div>
+
+                      {/* Variants */}
+                      <div className="space-y-1.5">
+                        {product.variants.map((variant) => {
+                          const available = variant.isAvailable !== false;
+                          const busy = Boolean(toggling86Ids[variant.id]);
+                          return (
+                            <div
+                              key={variant.id}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-800 truncate">
+                                  {variant.name || "Mặc định"}{" "}
+                                  <span className="font-mono text-[11px] text-slate-500">
+                                    ({variant.sku})
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleToggle86("VARIANT", variant.id, !available)
+                                }
+                                className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-black transition disabled:opacity-50 ${
+                                  available
+                                    ? "bg-emerald-100 text-emerald-800 hover:bg-rose-600 hover:text-white"
+                                    : "bg-rose-600 text-white hover:bg-emerald-600"
+                                }`}
+                              >
+                                {busy ? "..." : available ? "Còn hàng" : "Tạm hết (86)"}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Modifier Options (if product has modifier groups) */}
+                      {product.modifierGroups && product.modifierGroups.length > 0 && (
+                        <div className="border-t border-slate-100 pt-2 space-y-2">
+                          {product.modifierGroups.map((group) => (
+                            <div key={group.id} className="space-y-1">
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                Tùy chọn: {group.name}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {group.options.map((opt) => {
+                                  const available = opt.isAvailable !== false;
+                                  const busy = Boolean(toggling86Ids[opt.id]);
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleToggle86("MODIFIER_OPTION", opt.id, !available)
+                                      }
+                                      className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition disabled:opacity-50 ${
+                                        available
+                                          ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700"
+                                          : "border-rose-300 bg-rose-600 text-white hover:bg-emerald-600"
+                                      }`}
+                                    >
+                                      {opt.name}: {available ? "Còn" : "Hết (86)"}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
