@@ -108,3 +108,137 @@ export type IdempotencyResult<T> = {
   replayed: boolean;
 };
 
+/**
+ * Executes a mutating operation with database-backed idempotency protection.
+ * - Claims `(scope, idempotencyKey)` as `IN_PROGRESS` before executing.
+ * - Replays stored responses for matching completed keys (`replayed: true`).
+ * - Returns `422` when a key is reused with a different payload hash, and `409` while in-flight.
+ * - Cleans up the `IN_PROGRESS` lock if `execute()` throws so retries can recover cleanly.
+ */
+export async function withIdempotency<T>(
+  opts: WithIdempotencyOptions<T>,
+): Promise<IdempotencyResult<T>> {
+  const normalizedKey = opts.key?.trim();
+  if (!normalizedKey) {
+    const result = await opts.execute();
+    return { ...result, replayed: false };
+  }
+
+  const ttlMs = Math.max(1000, Math.floor(opts.ttlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS));
+  let claimedRecordId: string | null = null;
+
+  for (let claimAttempt = 0; claimAttempt < 2; claimAttempt += 1) {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMs);
+
+    try {
+      const created = await prisma.idempotencyRecord.create({
+        data: {
+          scope: opts.scope,
+          idempotencyKey: normalizedKey,
+          userId: opts.userId ?? null,
+          requestHash: opts.requestHash,
+          state: IdempotencyState.IN_PROGRESS,
+          expiresAt,
+        },
+        select: { id: true },
+      });
+      claimedRecordId = created.id;
+      break;
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) {
+        throw error;
+      }
+
+      const existing = await prisma.idempotencyRecord.findUnique({
+        where: {
+          scope_idempotencyKey: {
+            scope: opts.scope,
+            idempotencyKey: normalizedKey,
+          },
+        },
+      });
+
+      if (!existing) {
+        // Record was deleted concurrently between our P2002 and lookup; retry claim once.
+        continue;
+      }
+
+      if (existing.expiresAt.getTime() <= Date.now()) {
+        // Atomically purge expired record and retry claim once.
+        await prisma.idempotencyRecord.deleteMany({
+          where: {
+            id: existing.id,
+            expiresAt: { lte: new Date() },
+          },
+        });
+        continue;
+      }
+
+      if (existing.requestHash !== opts.requestHash) {
+        return {
+          status: 422,
+          body: {
+            error: "Idempotency-Key reused with different request payload",
+          } as T,
+          replayed: false,
+        };
+      }
+
+      if (existing.state === IdempotencyState.IN_PROGRESS) {
+        return {
+          status: 409,
+          body: {
+            error: "Request with this Idempotency-Key is already in progress",
+          } as T,
+          replayed: false,
+        };
+      }
+
+      return {
+        status: existing.statusCode ?? 200,
+        body: existing.responseBody as T,
+        replayed: true,
+      };
+    }
+  }
+
+  if (!claimedRecordId) {
+    return {
+      status: 409,
+      body: {
+        error: "Request with this Idempotency-Key is already in progress",
+      } as T,
+      replayed: false,
+    };
+  }
+
+  try {
+    const result = await opts.execute();
+
+    await prisma.idempotencyRecord.update({
+      where: { id: claimedRecordId },
+      data: {
+        state: IdempotencyState.COMPLETED,
+        statusCode: result.status,
+        responseBody: toPrismaJsonValue(result.body),
+      },
+    });
+
+    return {
+      status: result.status,
+      body: result.body,
+      replayed: false,
+    };
+  } catch (error) {
+    await prisma.idempotencyRecord
+      .deleteMany({
+        where: {
+          id: claimedRecordId,
+          state: IdempotencyState.IN_PROGRESS,
+        },
+      })
+      .catch(() => undefined);
+    throw error;
+  }
+}
