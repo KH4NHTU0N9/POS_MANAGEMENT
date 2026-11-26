@@ -348,3 +348,255 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseJsonBody(request, UpdateModifierSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const body = parsed.data;
+
+  try {
+    if (body.entity === "group") {
+      const updatedGroup = await prisma.$transaction(async (tx) => {
+        const existing = await tx.modifierGroup.findUnique({
+          where: { id: body.id },
+          include: {
+            product: { select: { id: true, name: true } },
+            options: {
+              orderBy: { name: "asc" },
+              include: { material: { select: { id: true, name: true, unit: true } } },
+            },
+          },
+        });
+        if (!existing) {
+          throw new ApiHttpError(404, "Không tìm thấy nhóm topping (ModifierGroup)");
+        }
+
+        const nextMin = body.minSelect !== undefined ? body.minSelect : existing.minSelect;
+        const nextMax = body.maxSelect !== undefined ? body.maxSelect : existing.maxSelect;
+        if (nextMin > nextMax) {
+          throw new ApiHttpError(
+            400,
+            "Số lượng chọn tối thiểu (minSelect) không được lớn hơn chọn tối đa (maxSelect).",
+          );
+        }
+
+        const updated = await tx.modifierGroup.update({
+          where: { id: existing.id },
+          data: {
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            minSelect: nextMin,
+            maxSelect: nextMax,
+          },
+          include: {
+            product: { select: { id: true, name: true } },
+            options: {
+              orderBy: { name: "asc" },
+              include: { material: { select: { id: true, name: true, unit: true } } },
+            },
+          },
+        });
+
+        const serialized = {
+          id: updated.id,
+          productId: updated.productId,
+          name: updated.name,
+          minSelect: updated.minSelect,
+          maxSelect: updated.maxSelect,
+          product: updated.product,
+          options: updated.options.map(serializeOption),
+        };
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "modifier_group.update",
+            entity: "ModifierGroup",
+            entityId: updated.id,
+            oldValue: toAuditJson({
+              name: existing.name,
+              minSelect: existing.minSelect,
+              maxSelect: existing.maxSelect,
+            }),
+            newValue: toAuditJson({
+              name: updated.name,
+              minSelect: updated.minSelect,
+              maxSelect: updated.maxSelect,
+            }),
+            ipAddress,
+          },
+        });
+
+        return serialized;
+      });
+
+      return Response.json({ group: updatedGroup });
+    }
+
+    // Update ModifierOption
+    const updatedOption = await prisma.$transaction(async (tx) => {
+      const existing = await tx.modifierOption.findUnique({
+        where: { id: body.id },
+        include: {
+          material: { select: { id: true, name: true, unit: true } },
+        },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy tùy chọn topping (ModifierOption)");
+      }
+
+      const nextMaterialId =
+        body.materialId !== undefined ? body.materialId : existing.materialId;
+      let nextMaterialAmount =
+        body.materialAmount !== undefined
+          ? body.materialAmount
+          : existing.materialAmount !== null
+            ? toNumber(existing.materialAmount, 0)
+            : null;
+
+      if (!nextMaterialId) {
+        nextMaterialAmount = null;
+      } else {
+        if (!nextMaterialAmount || nextMaterialAmount <= 0) {
+          throw new ApiHttpError(
+            400,
+            "Khi liên kết nguyên liệu, định lượng trừ kho (materialAmount) phải lớn hơn 0.",
+          );
+        }
+        const mat = await tx.material.findUnique({
+          where: { id: nextMaterialId },
+          select: { id: true },
+        });
+        if (!mat) {
+          throw new ApiHttpError(404, "Không tìm thấy nguyên liệu liên kết");
+        }
+      }
+
+      const updated = await tx.modifierOption.update({
+        where: { id: existing.id },
+        data: {
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.extraPrice !== undefined ? { extraPrice: body.extraPrice } : {}),
+          ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
+          ...(body.isAvailable !== undefined ? { isAvailable: body.isAvailable } : {}),
+          materialId: nextMaterialId,
+          materialAmount: nextMaterialAmount,
+        },
+        include: {
+          material: { select: { id: true, name: true, unit: true } },
+        },
+      });
+
+      const oldSerialized = serializeOption(existing);
+      const newSerialized = serializeOption(updated);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: auth.branchId,
+          userId: auth.userId,
+          action: "modifier_option.update",
+          entity: "ModifierOption",
+          entityId: updated.id,
+          oldValue: toAuditJson(oldSerialized),
+          newValue: toAuditJson(newSerialized),
+          ipAddress,
+        },
+      });
+
+      return newSerialized;
+    });
+
+    return Response.json({ option: updatedOption });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.modifiers.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteModifierSchema, (url) => {
+    const id = url.searchParams.get("id");
+    const entity = url.searchParams.get("entity");
+    if (!id || !entity) return undefined;
+    return { entity, id };
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { entity, id } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (entity === "group") {
+        const existing = await tx.modifierGroup.findUnique({
+          where: { id },
+          include: { options: { select: { id: true, name: true } } },
+        });
+        if (!existing) {
+          throw new ApiHttpError(404, "Không tìm thấy nhóm topping cần xóa");
+        }
+
+        await tx.modifierOption.deleteMany({ where: { modifierGroupId: existing.id } });
+        await tx.modifierGroup.delete({ where: { id: existing.id } });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "modifier_group.delete",
+            entity: "ModifierGroup",
+            entityId: existing.id,
+            oldValue: toAuditJson({
+              id: existing.id,
+              productId: existing.productId,
+              name: existing.name,
+              optionsCount: existing.options.length,
+            }),
+            ipAddress,
+          },
+        });
+        return;
+      }
+
+      const existing = await tx.modifierOption.findUnique({
+        where: { id },
+        include: { material: { select: { id: true, name: true, unit: true } } },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy tùy chọn topping cần xóa");
+      }
+
+      await tx.modifierOption.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: auth.branchId,
+          userId: auth.userId,
+          action: "modifier_option.delete",
+          entity: "ModifierOption",
+          entityId: existing.id,
+          oldValue: toAuditJson(serializeOption(existing)),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, entity, id });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.modifiers.DELETE");
+  }
+}
