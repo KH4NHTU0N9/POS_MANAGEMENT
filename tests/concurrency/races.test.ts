@@ -135,8 +135,9 @@ describe("PostgreSQL 16 Concurrency & Race Condition Suite (Real Locks & Constra
       prisma.branch.findUniqueOrThrow({ where: { name: "Main Branch" }, select: { id: true } }),
       prisma.category.findFirstOrThrow({ select: { id: true } }),
       prisma.taxCategory.findFirstOrThrow({ select: { id: true } }),
-      prisma.productVariant.findUniqueOrThrow({
-        where: { sku: "SKU-TRADAO-STD" },
+      prisma.productVariant.findFirstOrThrow({
+        where: { isActive: true, isAvailable: true, bomItems: { none: {} } },
+        orderBy: { sku: "asc" },
         select: { id: true },
       }),
       prisma.user.findUniqueOrThrow({
@@ -245,6 +246,7 @@ describe("PostgreSQL 16 Concurrency & Race Condition Suite (Real Locks & Constra
     }
 
     if (createdTableIds.length > 0) {
+      await prisma.orderTable.deleteMany({ where: { tableId: { in: createdTableIds } } });
       await prisma.table.deleteMany({ where: { id: { in: createdTableIds } } });
     }
 

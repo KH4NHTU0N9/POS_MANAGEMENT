@@ -276,4 +276,90 @@ describe("pos pricing (canonical browser-safe engine)", () => {
     expect(totalsPromo.taxTotal).toBe(0);
     expect(totalsPromo.grandTotal).toBe(0);
   });
+
+  it("computes decimal weight quantities accurately with strict integer VND rounding", () => {
+    const seafoodLine = computeLine({
+      qty: 1.25,
+      unitPrice: 200000,
+      taxRate: 0.08,
+    });
+    expect(seafoodLine.qty).toBe(1.25);
+    expect(seafoodLine.baseAmount).toBe(250000);
+    expect(seafoodLine.netAmount).toBe(250000);
+    expect(seafoodLine.taxAmount).toBe(20000);
+    expect(seafoodLine.totalAmount).toBe(270000);
+
+    const lightWeightLine = computeLine({
+      qty: 0.35,
+      unitPrice: 180000,
+      taxRate: 0.1,
+    });
+    expect(lightWeightLine.qty).toBe(0.35);
+    expect(lightWeightLine.baseAmount).toBe(63000);
+    expect(lightWeightLine.netAmount).toBe(63000);
+    expect(lightWeightLine.taxAmount).toBe(6300);
+    expect(lightWeightLine.totalAmount).toBe(69300);
+
+    // 3-decimal quantization & integer VND rounding: 0.3333 -> 0.333, round(0.333 * 199000) = 66267
+    const subGramLine = computeLine({
+      qty: 0.3333,
+      unitPrice: 199000,
+      taxRate: 0.08,
+    });
+    expect(subGramLine.qty).toBe(0.333);
+    expect(subGramLine.baseAmount).toBe(66267);
+    expect(Number.isInteger(subGramLine.taxAmount)).toBe(true);
+    expect(Number.isInteger(subGramLine.totalAmount)).toBe(true);
+  });
+
+  it("allocates proportional discount across decimal-weight mixed-VAT lines with zero VND rounding drift", () => {
+    // Line 0: 1.25 kg * 200,000 = 250,000 @ 8% VAT
+    // Line 1: 0.35 kg * 180,000 =  63,000 @ 10% VAT
+    // Subtotal = 313,000; orderDiscount = 33,000 -> netGoods = 280,000
+    // Largest-remainder proportional allocation:
+    //   250,000 * 280,000 / 313,000 = 223,642.1725... -> 223,642
+    //    63,000 * 280,000 / 313,000 =  56,357.8274... ->  56,358 (+1 remainder)
+    // Sum = 223,642 + 56,358 = 280,000 exact!
+    // VAT: round(223,642 * 0.08) = 17,891; round(56,358 * 0.10) = 5,636; total tax = 23,527
+    const exclusive = computeOrderPricing({
+      lines: [
+        { qty: 1.25, unitPrice: 200000, taxRate: 0.08 },
+        { qty: 0.35, unitPrice: 180000, taxRate: 0.1 },
+      ],
+      orderDiscount: { type: "AMOUNT", value: 33000 },
+    });
+
+    expect(exclusive.subtotal).toBe(313000);
+    expect(exclusive.orderDiscountAmount).toBe(33000);
+    expect(exclusive.lines[0]?.baseAmount).toBe(250000);
+    expect(exclusive.lines[1]?.baseAmount).toBe(63000);
+    expect(exclusive.lines.map((l) => l.netAmount)).toEqual([223642, 56358]);
+    expect(exclusive.taxableAmount).toBe(280000);
+    expect(exclusive.lines[0]?.taxAmount).toBe(17891);
+    expect(exclusive.lines[1]?.taxAmount).toBe(5636);
+    expect(exclusive.taxTotal).toBe(23527);
+    expect(exclusive.grandTotal).toBe(303527);
+    expect(exclusive.taxBreakdown).toEqual([
+      { rate: 0.08, taxableAmount: 223642, taxAmount: 17891 },
+      { rate: 0.1, taxableAmount: 56358, taxAmount: 5636 },
+    ]);
+    expect(Number.isInteger(exclusive.grandTotal)).toBe(true);
+
+    // Inclusive VAT with decimal weights & proportional discount: taxableAmount + taxTotal === grandTotal === 280,000
+    const inclusive = computeOrderPricing({
+      lines: [
+        { qty: 1.25, unitPrice: 200000, taxRate: 0.08 },
+        { qty: 0.35, unitPrice: 180000, taxRate: 0.1 },
+      ],
+      orderDiscount: { type: "AMOUNT", value: 33000 },
+      taxInclusive: true,
+    });
+
+    expect(inclusive.subtotal).toBe(313000);
+    expect(inclusive.grandTotal).toBe(280000);
+    expect(inclusive.taxableAmount + inclusive.taxTotal).toBe(280000);
+    expect(Number.isInteger(inclusive.taxableAmount)).toBe(true);
+    expect(Number.isInteger(inclusive.taxTotal)).toBe(true);
+    expect(Number.isInteger(inclusive.grandTotal)).toBe(true);
+  });
 });

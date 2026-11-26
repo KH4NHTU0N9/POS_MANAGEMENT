@@ -31,10 +31,14 @@ const requiredPages = [
   "src/app/admin/purchase-returns/page.tsx",
   "src/app/admin/purchases/page.tsx",
   "src/app/admin/reports/page.tsx",
+  "src/app/admin/reservations/page.tsx",
   "src/app/admin/settings/page.tsx",
   "src/app/admin/staff/page.tsx",
   "src/app/admin/stocktakes/page.tsx",
+  "src/app/admin/suppliers/page.tsx",
   "src/app/admin/tables/page.tsx",
+  "src/app/admin/transfers/page.tsx",
+  "src/app/display/page.tsx",
   "src/app/pos/page.tsx",
   "src/app/kds/page.tsx",
   "src/app/order/[qrToken]/page.tsx",
@@ -62,6 +66,15 @@ const requiredApis = [
   "src/app/api/admin/modifiers/route.ts",
   "src/app/api/admin/bom/route.ts",
   "src/app/api/admin/pricing-config/route.ts",
+  "src/app/api/admin/suppliers/route.ts",
+  "src/app/api/admin/quick-notes/route.ts",
+  "src/app/api/pos/reservations/route.ts",
+  "src/app/api/pos/reservations/[id]/seat/route.ts",
+  "src/app/api/pos/display/token/route.ts",
+  "src/app/api/pos/display/state/route.ts",
+  "src/app/api/pos/orders/[orderId]/transfer-items/route.ts",
+  "src/app/api/pos/orders/[orderId]/tables/route.ts",
+  "src/app/api/pos/reports/end-of-day/route.ts",
 ];
 
 const adminSsrRoutes = [
@@ -77,10 +90,14 @@ const adminSsrRoutes = [
   "/admin/purchase-returns",
   "/admin/purchases",
   "/admin/reports",
+  "/admin/reservations",
   "/admin/settings",
   "/admin/staff",
   "/admin/stocktakes",
+  "/admin/suppliers",
   "/admin/tables",
+  "/admin/transfers",
+  "/display",
 ];
 
 const adminApiChecks = [
@@ -95,13 +112,43 @@ const adminApiChecks = [
   { path: "/api/admin/cashflow", validate: (d) => Array.isArray(d?.entries) && Boolean(d?.summary) },
   { path: "/api/admin/documents", validate: (d) => Array.isArray(d?.rows) },
   { path: "/api/admin/settings", validate: (d) => Array.isArray(d?.rows) },
-  { path: "/api/admin/reports/summary", validate: (d) => Boolean(d && typeof d.summary === "object") },
+  {
+    path: "/api/admin/reports/summary",
+    validate: (d) =>
+      Boolean(
+        d &&
+          typeof d.summary === "object" &&
+          typeof d.summary.pnl === "object" &&
+          Array.isArray(d.summary.dishProfitability) &&
+          typeof d.summary.endOfDay === "object",
+      ),
+  },
   { path: "/api/admin/audit", validate: (d) => Boolean(d && typeof d.summary === "object") },
   { path: "/api/admin/modifiers", validate: (d) => Array.isArray(d?.groups) },
   { path: "/api/admin/bom", validate: (d) => Array.isArray(d?.items) },
   {
     path: "/api/admin/pricing-config",
     validate: (d) => Array.isArray(d?.priceBooks) && Array.isArray(d?.taxRules),
+  },
+  {
+    path: "/api/admin/suppliers",
+    validate: (d) => Array.isArray(d?.suppliers ?? d?.rows),
+  },
+  {
+    path: "/api/admin/quick-notes",
+    validate: (d) => Array.isArray(d?.notes ?? d?.quickNotes ?? d?.rows),
+  },
+  {
+    path: "/api/pos/reservations",
+    validate: (d) => Array.isArray(d?.reservations) && Boolean(d?.summary),
+  },
+  {
+    path: "/api/pos/reports/end-of-day",
+    validate: (d) => Boolean(d?.sales && d?.cashflow && d?.products && d?.channelsAndTables),
+  },
+  {
+    path: "/api/pos/display/token",
+    validate: (d) => typeof d?.token === "string" && typeof d?.displayUrl === "string",
   },
 ];
 

@@ -219,9 +219,10 @@ describe("Security & Anti-Fraud Integration Suite (Real Route Handlers + Postgre
     });
     mainBranchId = branch.id;
 
-    // Use zero-BOM seeded variant (Trà đào cam sả Standard) so seeded inventory stays untouched
-    const variant = await prisma.productVariant.findUniqueOrThrow({
-      where: { sku: "SKU-TRADAO-STD" },
+    // Use zero-BOM seeded variant (Ếch chiên giòn Tiêu chuẩn) so seeded inventory stays untouched
+    const variant = await prisma.productVariant.findFirstOrThrow({
+      where: { isActive: true, isAvailable: true, bomItems: { none: {} } },
+      orderBy: { sku: "asc" },
       select: {
         id: true,
         priceEntries: {
@@ -232,7 +233,7 @@ describe("Security & Anti-Fraud Integration Suite (Real Route Handlers + Postgre
       },
     });
     zeroBomVariantId = variant.id;
-    zeroBomUnitPrice = toNumber(variant.priceEntries[0]?.price, 42000);
+    zeroBomUnitPrice = toNumber(variant.priceEntries[0]?.price, 100000);
 
     const seededUsers = await prisma.user.findMany({
       where: { phone: { in: ["0900000000", "0900000001", "0900000002", "0900000004"] } },
@@ -416,6 +417,7 @@ describe("Security & Anti-Fraud Integration Suite (Real Route Handlers + Postgre
 
     // 4. Delete temporary Tables & Customers
     if (createdTableIds.length > 0) {
+      await prisma.orderTable.deleteMany({ where: { tableId: { in: createdTableIds } } });
       await prisma.table.deleteMany({ where: { id: { in: createdTableIds } } });
     }
     if (createdCustomerIds.length > 0) {
