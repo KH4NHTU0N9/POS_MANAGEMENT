@@ -75,3 +75,157 @@ async function recordFailedLoginAttempt(user: {
   }
 }
 
+export async function POST(request: Request) {
+  const ip = getClientIp(request);
+
+  const parsed = await parseJsonBody(request, BodySchema);
+  if (!parsed.ok) {
+    const ipRate = await checkDualKeyRateLimit({
+      route: "auth:admin",
+      ip,
+      maxIp: LOGIN_RATE_LIMIT_MAX_IP,
+      maxIdentifier: LOGIN_RATE_LIMIT_MAX_IDENTIFIER,
+      windowMs: LOGIN_RATE_LIMIT_WINDOW_MS,
+    });
+    if (!ipRate.allowed) {
+      return Response.json(
+        { error: "Too many login attempts. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(ipRate.retryAfterSeconds) } },
+      );
+    }
+    return parsed.response;
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const { password, branchId } = parsed.data;
+
+  const rate = await checkDualKeyRateLimit({
+    route: "auth:admin",
+    ip,
+    identifier: email,
+    maxIp: LOGIN_RATE_LIMIT_MAX_IP,
+    maxIdentifier: LOGIN_RATE_LIMIT_MAX_IDENTIFIER,
+    windowMs: LOGIN_RATE_LIMIT_WINDOW_MS,
+  });
+  if (!rate.allowed) {
+    return Response.json(
+      { error: "Too many login attempts. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+    );
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { email },
+    include: { role: true },
+  });
+
+  if (!user) {
+    await verifyPassword(password, DUMMY_BCRYPT_HASH);
+    return Response.json({ error: "Invalid credentials" }, { status: 401 });
+  }
+
+  if (!user.isActive) {
+    return Response.json(
+      { error: "Tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ Quản trị viên." },
+      { status: 403 },
+    );
+  }
+
+  if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((user.lockedUntil.getTime() - Date.now()) / 1000),
+    );
+    return Response.json(
+      {
+        error: "Tài khoản tạm thời bị khóa do nhập sai mật khẩu nhiều lần. Vui lòng thử lại sau.",
+        lockedUntil: user.lockedUntil.toISOString(),
+      },
+      { status: 423, headers: { "Retry-After": String(retryAfterSeconds) } },
+    );
+  }
+
+  if (!user.passwordHash || !user.role) {
+    await verifyPassword(password, DUMMY_BCRYPT_HASH);
+    return Response.json({ error: "Invalid credentials" }, { status: 401 });
+  }
+
+  const ok = await verifyPassword(password, user.passwordHash);
+  if (!ok) {
+    await recordFailedLoginAttempt(user, ip);
+    return Response.json({ error: "Invalid credentials" }, { status: 401 });
+  }
+
+  if (user.failedAttempts > 0 || user.lockedUntil !== null) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { failedAttempts: 0, lockedUntil: null },
+    });
+  }
+
+  const role = parseRole(user.role.name);
+  if (!role) return Response.json({ error: "Invalid role" }, { status: 403 });
+  if (!canLoginAdminChannel(role)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  if (
+    !isBranchScopeAllowed({
+      role,
+      userBranchId: user.branchId ?? null,
+      requestedBranchId: branchId ?? null,
+    })
+  ) {
+    return Response.json({ error: "Branch access denied" }, { status: 403 });
+  }
+
+  const resolvedBranchId = branchId ?? user.branchId ?? null;
+  if (resolvedBranchId) {
+    const branch = await prisma.branch.findUnique({
+      where: { id: resolvedBranchId },
+      select: { id: true, isActive: true },
+    });
+    if (!branch) {
+      return Response.json({ error: "Branch not found" }, { status: 404 });
+    }
+    if (!branch.isActive) {
+      return Response.json({ error: "Chi nhánh đã ngừng hoạt động" }, { status: 403 });
+    }
+  }
+
+  await revokeExistingSessionCookie();
+
+  const jti = crypto.randomUUID();
+  const expiresInSeconds = 60 * 60 * 12; // 12h
+  const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+
+  await prisma.session.create({
+    data: {
+      userId: user.id,
+      jti,
+      channel: AuthChannel.ADMIN,
+      expiresAt,
+    },
+  });
+
+  const token = await signSessionToken(
+    {
+      sub: user.id,
+      jti,
+      branchId: resolvedBranchId,
+      role,
+      channel: "ADMIN",
+    },
+    expiresInSeconds,
+  );
+
+  await setSessionCookie(token, expiresInSeconds);
+
+  await logAudit(
+    "AUTH_LOGIN",
+    "Session",
+    jti,
+    { branchId: resolvedBranchId ?? undefined, userId: user.id, ipAddress: ip },
+    null,
+    { channel: "ADMIN", role },
+  );
+
+  return Response.json({ ok: true });
+}
