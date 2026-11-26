@@ -442,3 +442,888 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseJsonBody(request, CreateProductSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const data = parsed.data;
+  const kitchenStation = data.station ?? data.kitchenStation ?? KitchenStation.HOT;
+  const initialPrice = data.price ?? 0;
+  const initialActive = data.isActive ?? true;
+  const initialAvailable = data.isAvailable ?? true;
+  const targetPriceBookBranchId = data.branchId ?? auth.branchId ?? null;
+
+  const variantSpecs =
+    data.variants && data.variants.length > 0
+      ? data.variants.map((v) => ({
+          sku: v.sku?.trim() || generateSku(data.name, v.name),
+          name: v.name !== undefined ? (v.name && v.name.length > 0 ? v.name : null) : null,
+          price: v.price ?? initialPrice,
+          isActive: v.isActive ?? initialActive,
+          isAvailable: v.isAvailable ?? initialAvailable,
+        }))
+      : [
+          {
+            sku: data.sku ?? generateSku(data.name),
+            name:
+              data.variantName === undefined
+                ? "Standard"
+                : data.variantName && data.variantName.length > 0
+                  ? data.variantName
+                  : null,
+            price: initialPrice,
+            isActive: initialActive,
+            isAvailable: initialAvailable,
+          },
+        ];
+
+  const seenSkus = new Set<string>();
+  for (const spec of variantSpecs) {
+    const normalizedSku = spec.sku.toUpperCase();
+    if (seenSkus.has(normalizedSku)) {
+      return Response.json(
+        { error: `Mã SKU bị trùng trong danh sách biến thể: ${spec.sku}` },
+        { status: 400 },
+      );
+    }
+    seenSkus.add(normalizedSku);
+  }
+
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const categoryId = await resolveCategoryId(tx, data.categoryId, data.categoryName);
+      const taxCategoryId = await resolveTaxCategoryId(tx, data.taxCategoryId);
+
+      const product = await tx.product.create({
+        data: {
+          name: data.name,
+          description: data.description ?? null,
+          categoryId,
+          taxCategoryId,
+          kitchenStation,
+          isActive: initialActive,
+        },
+        include: {
+          category: { select: { id: true, name: true } },
+          taxCategory: { select: { id: true, name: true } },
+        },
+      });
+
+      const priceBook = await getOrCreateActivePriceBook(tx, targetPriceBookBranchId);
+      const createdVariants = [];
+
+      for (const spec of variantSpecs) {
+        const variant = await tx.productVariant.create({
+          data: {
+            productId: product.id,
+            sku: spec.sku,
+            name: spec.name,
+            isActive: spec.isActive,
+            isAvailable: spec.isAvailable,
+          },
+        });
+
+        const priceEntry = await tx.priceBookEntry.upsert({
+          where: { priceBookId_variantId: { priceBookId: priceBook.id, variantId: variant.id } },
+          update: { price: spec.price },
+          create: { priceBookId: priceBook.id, variantId: variant.id, price: spec.price },
+        });
+
+        createdVariants.push({
+          id: variant.id,
+          productId: variant.productId,
+          sku: variant.sku,
+          name: variant.name,
+          isActive: variant.isActive,
+          isAvailable: variant.isAvailable,
+          price: toNumber(priceEntry.price, 0),
+          bomItems: [],
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          branchId: targetPriceBookBranchId,
+          userId: auth.userId,
+          action: "product.create",
+          entity: "Product",
+          entityId: product.id,
+          newValue: toAuditJson({
+            productId: product.id,
+            name: product.name,
+            isActive: product.isActive,
+            variants: createdVariants.map((v) => ({
+              id: v.id,
+              sku: v.sku,
+              name: v.name,
+              price: v.price,
+              isActive: v.isActive,
+              isAvailable: v.isAvailable,
+            })),
+          }),
+          ipAddress,
+        },
+      });
+
+      return {
+        id: product.id,
+        name: product.name,
+        description: product.description,
+        categoryId: product.categoryId,
+        category: product.category,
+        taxCategoryId: product.taxCategoryId,
+        taxCategory: product.taxCategory,
+        kitchenStation: product.kitchenStation,
+        isActive: product.isActive,
+        variants: createdVariants,
+        modifierGroups: [],
+      };
+    });
+
+    return Response.json({ product: created }, { status: 201 });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.products.POST");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseJsonBody(request, PatchProductSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const body = parsed.data;
+
+  try {
+    // Mode 1: Add a new ProductVariant under an existing Product
+    if ("action" in body && body.action === "add_variant") {
+      const targetPriceBookBranchId = body.branchId ?? auth.branchId ?? null;
+      const createdVariant = await prisma.$transaction(async (tx) => {
+        const product = await tx.product.findUnique({
+          where: { id: body.productId },
+          select: { id: true, name: true, isActive: true },
+        });
+        if (!product) {
+          throw new ApiHttpError(404, "Không tìm thấy sản phẩm");
+        }
+
+        const rawName = body.name !== undefined ? body.name : body.variantName;
+        const normalizedName = rawName && rawName.trim().length > 0 ? rawName.trim() : null;
+        const sku = body.sku?.trim() || generateSku(product.name, normalizedName);
+        const isActive = body.isActive ?? true;
+        const isAvailable = body.isAvailable ?? true;
+        const price = body.price ?? 0;
+
+        const variant = await tx.productVariant.create({
+          data: {
+            productId: product.id,
+            sku,
+            name: normalizedName,
+            isActive,
+            isAvailable,
+          },
+        });
+
+        if (isActive && !product.isActive) {
+          await tx.product.update({
+            where: { id: product.id },
+            data: { isActive: true },
+          });
+        }
+
+        const priceBook = await getOrCreateActivePriceBook(tx, targetPriceBookBranchId);
+        const priceEntry = await tx.priceBookEntry.upsert({
+          where: { priceBookId_variantId: { priceBookId: priceBook.id, variantId: variant.id } },
+          update: { price },
+          create: { priceBookId: priceBook.id, variantId: variant.id, price },
+        });
+        const resolvedPrice = toNumber(priceEntry.price, 0);
+
+        await tx.auditLog.create({
+          data: {
+            branchId: targetPriceBookBranchId,
+            userId: auth.userId,
+            action: "product.add_variant",
+            entity: "ProductVariant",
+            entityId: variant.id,
+            newValue: toAuditJson({
+              productId: product.id,
+              productName: product.name,
+              variantId: variant.id,
+              sku: variant.sku,
+              name: variant.name,
+              price: resolvedPrice,
+              isActive: variant.isActive,
+              isAvailable: variant.isAvailable,
+            }),
+            ipAddress,
+          },
+        });
+
+        return {
+          id: variant.id,
+          productId: variant.productId,
+          sku: variant.sku,
+          name: variant.name,
+          isActive: variant.isActive,
+          isAvailable: variant.isAvailable,
+          price: resolvedPrice,
+          bomItems: [],
+        };
+      });
+
+      return Response.json({ ok: true, variant: createdVariant }, { status: 201 });
+    }
+
+    // Mode 2: Update a specific ProductVariant
+    if ("action" in body && body.action === "update_variant") {
+      const targetVariantId = body.variantId ?? body.id;
+      if (!targetVariantId) {
+        return Response.json({ error: "Thiếu mã biến thể (variantId)" }, { status: 400 });
+      }
+      const targetPriceBookBranchId = body.branchId ?? auth.branchId ?? null;
+
+      const updatedVariant = await prisma.$transaction(async (tx) => {
+        const existing = await tx.productVariant.findUnique({
+          where: { id: targetVariantId },
+          include: { product: { select: { id: true, name: true, isActive: true } } },
+        });
+        if (!existing) {
+          throw new ApiHttpError(404, "Không tìm thấy biến thể sản phẩm");
+        }
+
+        const rawName = body.name !== undefined ? body.name : body.variantName;
+        const normalizedName =
+          rawName === undefined ? undefined : rawName && rawName.trim().length > 0 ? rawName.trim() : null;
+
+        const nextVariant = await tx.productVariant.update({
+          where: { id: existing.id },
+          data: {
+            ...(body.sku !== undefined ? { sku: body.sku } : {}),
+            ...(normalizedName !== undefined ? { name: normalizedName } : {}),
+            ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+            ...(body.isAvailable !== undefined ? { isAvailable: body.isAvailable } : {}),
+          },
+        });
+
+        if (body.isActive === true && !existing.product.isActive) {
+          await tx.product.update({
+            where: { id: existing.productId },
+            data: { isActive: true },
+          });
+        } else if (body.isActive === false) {
+          await syncParentProductsActiveState(tx, [existing.productId]);
+        }
+
+        let resolvedPrice: number | undefined;
+        if (body.price !== undefined) {
+          const priceBook = await getOrCreateActivePriceBook(tx, targetPriceBookBranchId);
+          const entry = await tx.priceBookEntry.upsert({
+            where: {
+              priceBookId_variantId: { priceBookId: priceBook.id, variantId: existing.id },
+            },
+            update: { price: body.price },
+            create: { priceBookId: priceBook.id, variantId: existing.id, price: body.price },
+          });
+          resolvedPrice = toNumber(entry.price, 0);
+        }
+
+        await tx.auditLog.create({
+          data: {
+            branchId: targetPriceBookBranchId,
+            userId: auth.userId,
+            action: "product.update_variant",
+            entity: "ProductVariant",
+            entityId: existing.id,
+            oldValue: toAuditJson({
+              sku: existing.sku,
+              name: existing.name,
+              isActive: existing.isActive,
+              isAvailable: existing.isAvailable,
+            }),
+            newValue: toAuditJson({
+              sku: nextVariant.sku,
+              name: nextVariant.name,
+              isActive: nextVariant.isActive,
+              isAvailable: nextVariant.isAvailable,
+              ...(resolvedPrice !== undefined ? { price: resolvedPrice } : {}),
+            }),
+            ipAddress,
+          },
+        });
+
+        return {
+          id: nextVariant.id,
+          productId: nextVariant.productId,
+          sku: nextVariant.sku,
+          name: nextVariant.name,
+          isActive: nextVariant.isActive,
+          isAvailable: nextVariant.isAvailable,
+          ...(resolvedPrice !== undefined ? { price: resolvedPrice } : {}),
+        };
+      });
+
+      return Response.json({ ok: true, variant: updatedVariant });
+    }
+
+    // Mode 3: Delete (or soft-deactivate) a specific ProductVariant
+    if ("action" in body && body.action === "delete_variant") {
+      const targetVariantId = body.variantId ?? body.id;
+      if (!targetVariantId) {
+        return Response.json({ error: "Thiếu mã biến thể (variantId)" }, { status: 400 });
+      }
+
+      const outcome = await prisma.$transaction(async (tx) => {
+        const existing = await tx.productVariant.findUnique({
+          where: { id: targetVariantId },
+          select: { id: true, productId: true, sku: true, name: true, isActive: true },
+        });
+        if (!existing) {
+          throw new ApiHttpError(404, "Không tìm thấy biến thể sản phẩm");
+        }
+
+        const siblingCount = await tx.productVariant.count({
+          where: { productId: existing.productId },
+        });
+        if (siblingCount <= 1) {
+          throw new ApiHttpError(
+            400,
+            "Sản phẩm phải có ít nhất 1 biến thể. Hãy xóa toàn bộ sản phẩm nếu muốn gỡ bỏ.",
+          );
+        }
+
+        const [orderRef, bomChildRef] = await Promise.all([
+          tx.orderItem.findFirst({ where: { variantId: existing.id }, select: { id: true } }),
+          tx.bOM.findFirst({ where: { childVariantId: existing.id }, select: { id: true } }),
+        ]);
+
+        const isProtected = Boolean(orderRef || bomChildRef);
+        if (isProtected) {
+          await tx.productVariant.update({
+            where: { id: existing.id },
+            data: { isActive: false },
+          });
+        } else {
+          await tx.priceBookEntry.deleteMany({ where: { variantId: existing.id } });
+          await tx.bOM.deleteMany({ where: { variantId: existing.id } });
+          await tx.productVariant.delete({ where: { id: existing.id } });
+        }
+
+        await syncParentProductsActiveState(tx, [existing.productId]);
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "product.delete_variant",
+            entity: "ProductVariant",
+            entityId: existing.id,
+            oldValue: toAuditJson(existing),
+            newValue: toAuditJson({
+              deleted: !isProtected,
+              deactivated: isProtected,
+            }),
+            ipAddress,
+          },
+        });
+
+        return {
+          variantId: existing.id,
+          deleted: !isProtected,
+          deactivated: isProtected,
+          message: isProtected
+            ? `Biến thể "${existing.sku}" đã có lịch sử đơn hàng/combo nên được tự động tạm dừng.`
+            : `Đã xóa biến thể "${existing.sku}" khỏi sản phẩm.`,
+        };
+      });
+
+      return Response.json({ ok: true, ...outcome });
+    }
+
+    // Mode 4: Clone product/variant(s)
+    if ("action" in body && body.action === "clone") {
+      const targetIds = body.ids?.length ? body.ids : body.id ? [body.id] : [];
+      if (targetIds.length === 0) {
+        return Response.json({ error: "Thiếu danh sách sản phẩm cần sao chép" }, { status: 400 });
+      }
+
+      const cloned = await prisma.$transaction(async (tx) => {
+        const directVariants = await tx.productVariant.findMany({
+          where: { id: { in: targetIds } },
+          include: {
+            product: {
+              include: {
+                category: { select: { id: true, name: true } },
+                taxCategory: { select: { id: true, name: true } },
+              },
+            },
+          },
+        });
+
+        const foundIds = new Set(directVariants.map((v) => v.id));
+        const remainingIds = targetIds.filter((tid) => !foundIds.has(tid));
+
+        const fallbackProducts =
+          remainingIds.length > 0
+            ? await tx.product.findMany({
+                where: { id: { in: remainingIds } },
+                include: {
+                  category: { select: { id: true, name: true } },
+                  taxCategory: { select: { id: true, name: true } },
+                  variants: { orderBy: { sku: "asc" }, take: 1 },
+                },
+              })
+            : [];
+
+        const sourceVariants = [
+          ...directVariants,
+          ...fallbackProducts
+            .filter((p) => p.variants.length > 0)
+            .map((p) => ({
+              ...p.variants[0]!,
+              product: p,
+            })),
+        ];
+
+        if (sourceVariants.length === 0) {
+          throw new ApiHttpError(404, "Không tìm thấy hàng hóa cần sao chép");
+        }
+
+        const sourceVariantIds = sourceVariants.map((v) => v.id);
+        const [branchEntries, globalEntries] = await Promise.all([
+          auth.branchId
+            ? tx.priceBookEntry.findMany({
+                where: {
+                  variantId: { in: sourceVariantIds },
+                  priceBook: { branchId: auth.branchId, isActive: true },
+                },
+                orderBy: { priceBook: { id: "asc" } },
+                select: { variantId: true, price: true },
+              })
+            : Promise.resolve([]),
+          tx.priceBookEntry.findMany({
+            where: {
+              variantId: { in: sourceVariantIds },
+              priceBook: { branchId: null, isActive: true },
+            },
+            orderBy: { priceBook: { id: "asc" } },
+            select: { variantId: true, price: true },
+          }),
+        ]);
+
+        const priceLookup = new Map<string, number>();
+        for (const e of globalEntries) {
+          if (!priceLookup.has(e.variantId)) priceLookup.set(e.variantId, toNumber(e.price, 0));
+        }
+        for (const e of branchEntries) {
+          priceLookup.set(e.variantId, toNumber(e.price, 0));
+        }
+
+        const priceBook = await getOrCreateActivePriceBook(tx, auth.branchId);
+        const results = [];
+
+        for (const src of sourceVariants) {
+          const copyName = await resolveUniqueCopyName(tx, src.product.name);
+          const copySku = await resolveUniqueCopySku(tx, src.sku);
+          const copyPrice = priceLookup.get(src.id) ?? 0;
+
+          const newProduct = await tx.product.create({
+            data: {
+              name: copyName,
+              description: src.product.description,
+              categoryId: src.product.categoryId,
+              taxCategoryId: src.product.taxCategoryId,
+              kitchenStation: src.product.kitchenStation,
+              isActive: false,
+            },
+          });
+
+          const newVariant = await tx.productVariant.create({
+            data: {
+              productId: newProduct.id,
+              sku: copySku,
+              name: src.name,
+              isActive: false,
+              isAvailable: true,
+            },
+          });
+
+          await tx.priceBookEntry.upsert({
+            where: { priceBookId_variantId: { priceBookId: priceBook.id, variantId: newVariant.id } },
+            update: { price: copyPrice },
+            create: { priceBookId: priceBook.id, variantId: newVariant.id, price: copyPrice },
+          });
+
+          results.push({
+            id: newVariant.id,
+            productId: newProduct.id,
+            name: newProduct.name,
+            variantName: newVariant.name,
+            sku: newVariant.sku,
+            price: copyPrice,
+            isActive: false,
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "product.clone",
+            entity: "Product",
+            entityId: results[0]?.productId ?? null,
+            newValue: toAuditJson({ clonedCount: results.length, items: results }),
+            ipAddress,
+          },
+        });
+
+        return results;
+      });
+
+      return Response.json({ ok: true, cloned, count: cloned.length }, { status: 201 });
+    }
+
+    // Mode 5: Bulk status update
+    if ("ids" in body) {
+      const bulkIds = body.ids;
+      const bulkActive = body.isActive;
+      const result = await prisma.$transaction(async (tx) => {
+        const variantsById = await tx.productVariant.findMany({
+          where: { id: { in: bulkIds } },
+          select: { id: true, productId: true },
+        });
+        const variantsByProduct = await tx.productVariant.findMany({
+          where: { productId: { in: bulkIds } },
+          select: { id: true, productId: true },
+        });
+
+        const variantIds = [...new Set([...variantsById, ...variantsByProduct].map((v) => v.id))];
+        const productIds = [
+          ...new Set([...variantsById, ...variantsByProduct].map((v) => v.productId)),
+        ];
+
+        if (variantIds.length === 0) {
+          throw new ApiHttpError(404, "Không tìm thấy hàng hóa cần cập nhật trạng thái");
+        }
+
+        await tx.productVariant.updateMany({
+          where: { id: { in: variantIds } },
+          data: { isActive: bulkActive },
+        });
+
+        if (bulkActive) {
+          await tx.product.updateMany({
+            where: { id: { in: productIds } },
+            data: { isActive: true },
+          });
+        } else {
+          await syncParentProductsActiveState(tx, productIds);
+        }
+
+        await tx.auditLog.create({
+          data: {
+            branchId: auth.branchId,
+            userId: auth.userId,
+            action: "product.bulk_status",
+            entity: "ProductVariant",
+            entityId: variantIds[0] ?? null,
+            newValue: toAuditJson({ variantIds, isActive: bulkActive }),
+            ipAddress,
+          },
+        });
+
+        return { updatedCount: variantIds.length, isActive: bulkActive };
+      });
+
+      return Response.json({ ok: true, ...result });
+    }
+
+    // Mode 6: Single item update (by variantId or productId, with optional multi-variant upsert)
+    const single = body;
+    const targetPriceBookBranchId = single.branchId ?? auth.branchId ?? null;
+    const updatedResult = await prisma.$transaction(async (tx) => {
+      const variant = await tx.productVariant.findUnique({
+        where: { id: single.id },
+        include: { product: true },
+      });
+
+      const kitchenStation = single.station ?? single.kitchenStation;
+      const nextCategoryId =
+        single.categoryId || single.categoryName
+          ? await resolveCategoryId(tx, single.categoryId, single.categoryName)
+          : undefined;
+      const nextTaxCategoryId = single.taxCategoryId
+        ? await resolveTaxCategoryId(tx, single.taxCategoryId)
+        : undefined;
+
+      if (variant) {
+        let nextProductName = single.productName;
+        let nextVariantName = single.variantName;
+
+        if (single.name !== undefined && nextProductName === undefined && nextVariantName === undefined) {
+          const siblingCount = await tx.productVariant.count({
+            where: { productId: variant.productId },
+          });
+          if (siblingCount <= 1) {
+            nextProductName = single.name;
+          } else {
+            const match = single.name.match(/^(.+?)\s*\(([^()]+)\)$/);
+            if (match) {
+              const parsedProd = match[1]!.trim();
+              const parsedVar = match[2]!.trim();
+              if (parsedProd && parsedProd !== variant.product.name) {
+                nextProductName = parsedProd;
+              }
+              nextVariantName = parsedVar;
+            } else {
+              nextProductName = single.name;
+            }
+          }
+        }
+
+        const productUpdateData: Prisma.ProductUpdateInput = {
+          ...(nextProductName !== undefined ? { name: nextProductName } : {}),
+          ...(single.description !== undefined ? { description: single.description } : {}),
+          ...(nextCategoryId !== undefined ? { category: { connect: { id: nextCategoryId } } } : {}),
+          ...(nextTaxCategoryId !== undefined
+            ? { taxCategory: { connect: { id: nextTaxCategoryId } } }
+            : {}),
+          ...(kitchenStation !== undefined ? { kitchenStation } : {}),
+          ...(single.isActive === true ? { isActive: true } : {}),
+        };
+
+        const updatedProduct =
+          Object.keys(productUpdateData).length > 0
+            ? await tx.product.update({
+                where: { id: variant.productId },
+                data: productUpdateData,
+              })
+            : variant.product;
+
+        const updatedVariant = await tx.productVariant.update({
+          where: { id: variant.id },
+          data: {
+            ...(single.sku !== undefined ? { sku: single.sku } : {}),
+            ...(nextVariantName !== undefined ? { name: nextVariantName } : {}),
+            ...(single.isActive !== undefined ? { isActive: single.isActive } : {}),
+            ...(single.isAvailable !== undefined ? { isAvailable: single.isAvailable } : {}),
+          },
+        });
+
+        if (single.isActive === false) {
+          await syncParentProductsActiveState(tx, [variant.productId]);
+        }
+
+        let updatedPrice: number | undefined;
+        if (single.price !== undefined) {
+          const priceBook = await getOrCreateActivePriceBook(tx, targetPriceBookBranchId);
+          const entry = await tx.priceBookEntry.upsert({
+            where: {
+              priceBookId_variantId: { priceBookId: priceBook.id, variantId: variant.id },
+            },
+            update: { price: single.price },
+            create: { priceBookId: priceBook.id, variantId: variant.id, price: single.price },
+          });
+          updatedPrice = toNumber(entry.price, 0);
+        }
+
+        await tx.auditLog.create({
+          data: {
+            branchId: targetPriceBookBranchId,
+            userId: auth.userId,
+            action: "product.update",
+            entity: "ProductVariant",
+            entityId: variant.id,
+            oldValue: toAuditJson({
+              productName: variant.product.name,
+              variantName: variant.name,
+              sku: variant.sku,
+              isActive: variant.isActive,
+              isAvailable: variant.isAvailable,
+            }),
+            newValue: toAuditJson({
+              productName: updatedProduct.name,
+              variantName: updatedVariant.name,
+              sku: updatedVariant.sku,
+              isActive: updatedVariant.isActive,
+              isAvailable: updatedVariant.isAvailable,
+              ...(updatedPrice !== undefined ? { price: updatedPrice } : {}),
+            }),
+            ipAddress,
+          },
+        });
+
+        return {
+          productId: updatedProduct.id,
+          variantId: updatedVariant.id,
+          name: updatedProduct.name,
+          variantName: updatedVariant.name,
+          sku: updatedVariant.sku,
+          isActive: updatedVariant.isActive,
+          isAvailable: updatedVariant.isAvailable,
+          ...(updatedPrice !== undefined ? { price: updatedPrice } : {}),
+        };
+      }
+
+      // Fallback: single.id is a productId
+      const existingProduct = await tx.product.findUnique({
+        where: { id: single.id },
+        include: { variants: { orderBy: { sku: "asc" } } },
+      });
+      if (!existingProduct) {
+        throw new ApiHttpError(404, "Không tìm thấy hàng hóa");
+      }
+
+      const updatedProduct = await tx.product.update({
+        where: { id: existingProduct.id },
+        data: {
+          ...(single.productName ?? single.name
+            ? { name: single.productName ?? single.name }
+            : {}),
+          ...(single.description !== undefined ? { description: single.description } : {}),
+          ...(nextCategoryId !== undefined ? { categoryId: nextCategoryId } : {}),
+          ...(nextTaxCategoryId !== undefined ? { taxCategoryId: nextTaxCategoryId } : {}),
+          ...(kitchenStation !== undefined ? { kitchenStation } : {}),
+          ...(single.isActive !== undefined ? { isActive: single.isActive } : {}),
+        },
+      });
+
+      if (single.variants && single.variants.length > 0) {
+        const priceBook = await getOrCreateActivePriceBook(tx, targetPriceBookBranchId);
+        const existingVariantIdSet = new Set(existingProduct.variants.map((v) => v.id));
+
+        for (const vInput of single.variants) {
+          if (vInput.id && existingVariantIdSet.has(vInput.id)) {
+            await tx.productVariant.update({
+              where: { id: vInput.id },
+              data: {
+                ...(vInput.sku !== undefined ? { sku: vInput.sku } : {}),
+                ...(vInput.name !== undefined
+                  ? { name: vInput.name && vInput.name.length > 0 ? vInput.name : null }
+                  : {}),
+                ...(vInput.isActive !== undefined ? { isActive: vInput.isActive } : {}),
+                ...(vInput.isAvailable !== undefined ? { isAvailable: vInput.isAvailable } : {}),
+              },
+            });
+            if (vInput.price !== undefined) {
+              await tx.priceBookEntry.upsert({
+                where: {
+                  priceBookId_variantId: { priceBookId: priceBook.id, variantId: vInput.id },
+                },
+                update: { price: vInput.price },
+                create: { priceBookId: priceBook.id, variantId: vInput.id, price: vInput.price },
+              });
+            }
+          } else {
+            const newVariant = await tx.productVariant.create({
+              data: {
+                productId: existingProduct.id,
+                sku: vInput.sku?.trim() || generateSku(updatedProduct.name, vInput.name),
+                name: vInput.name && vInput.name.length > 0 ? vInput.name : null,
+                isActive: vInput.isActive ?? updatedProduct.isActive,
+                isAvailable: vInput.isAvailable ?? true,
+              },
+            });
+            await tx.priceBookEntry.upsert({
+              where: {
+                priceBookId_variantId: { priceBookId: priceBook.id, variantId: newVariant.id },
+              },
+              update: { price: vInput.price ?? 0 },
+              create: {
+                priceBookId: priceBook.id,
+                variantId: newVariant.id,
+                price: vInput.price ?? 0,
+              },
+            });
+          }
+        }
+        await syncParentProductsActiveState(tx, [existingProduct.id]);
+      } else {
+        if (single.isActive !== undefined) {
+          await tx.productVariant.updateMany({
+            where: { productId: existingProduct.id },
+            data: { isActive: single.isActive },
+          });
+        }
+
+        const primaryVariant = existingProduct.variants[0];
+        if (primaryVariant) {
+          if (
+            single.sku !== undefined ||
+            single.variantName !== undefined ||
+            single.isAvailable !== undefined
+          ) {
+            await tx.productVariant.update({
+              where: { id: primaryVariant.id },
+              data: {
+                ...(single.sku !== undefined ? { sku: single.sku } : {}),
+                ...(single.variantName !== undefined ? { name: single.variantName } : {}),
+                ...(single.isAvailable !== undefined ? { isAvailable: single.isAvailable } : {}),
+              },
+            });
+          }
+          if (single.price !== undefined) {
+            const priceBook = await getOrCreateActivePriceBook(tx, targetPriceBookBranchId);
+            await tx.priceBookEntry.upsert({
+              where: {
+                priceBookId_variantId: { priceBookId: priceBook.id, variantId: primaryVariant.id },
+              },
+              update: { price: single.price },
+              create: {
+                priceBookId: priceBook.id,
+                variantId: primaryVariant.id,
+                price: single.price,
+              },
+            });
+          }
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          branchId: targetPriceBookBranchId,
+          userId: auth.userId,
+          action: "product.update",
+          entity: "Product",
+          entityId: updatedProduct.id,
+          oldValue: toAuditJson({
+            name: existingProduct.name,
+            isActive: existingProduct.isActive,
+          }),
+          newValue: toAuditJson({
+            name: updatedProduct.name,
+            isActive: updatedProduct.isActive,
+            variantsUpdated: single.variants?.length ?? 0,
+          }),
+          ipAddress,
+        },
+      });
+
+      return {
+        productId: updatedProduct.id,
+        variantId: existingProduct.variants[0]?.id ?? null,
+        name: updatedProduct.name,
+        isActive: updatedProduct.isActive,
+      };
+    });
+
+    return Response.json({ ok: true, item: updatedResult });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.products.PATCH");
+  }
+}
+
