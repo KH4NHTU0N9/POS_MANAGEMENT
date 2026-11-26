@@ -63,6 +63,8 @@ model Branch {
   overrideApprovals  OverrideApproval[]
   voidReasons        VoidReason[]
   suppliers          Supplier[]
+  reservations       Reservation[]
+  quickNotes         QuickNote[]
 
   createdAt          DateTime               @default(now())
   updatedAt          DateTime               @updatedAt
@@ -102,6 +104,7 @@ model User {
   approvedBillPrintLogs    BillPrintLog[]     @relation("BillPrintLogApprover")
   requestedOverrides       OverrideApproval[] @relation("OverrideApprovalRequester")
   approvedOverrides        OverrideApproval[] @relation("OverrideApprovalApprover")
+  createdReservations      Reservation[]      @relation("ReservationCreatedBy")
 
   @@index([branchId])
   @@index([roleId])
@@ -146,19 +149,24 @@ model Session {
 // --- PRODUCT & MENU (MASTER DATA) ---
 
 model Category {
-  id       String    @id @default(uuid())
-  name     String    @unique
-  products Product[]
+  id         String      @id @default(uuid())
+  name       String      @unique
+  products   Product[]
+  quickNotes QuickNote[]
 }
 
 model Product {
-  id             String           @id @default(uuid())
-  categoryId     String
-  name           String           @unique
-  description    String?
-  taxCategoryId  String
-  kitchenStation KitchenStation   @default(HOT)
-  isActive       Boolean          @default(true)
+  id              String           @id @default(uuid())
+  categoryId      String
+  name            String           @unique
+  description     String?
+  imageUrl        String?
+  unit            String           @default("Phần")
+  allowDecimalQty Boolean          @default(false)
+  isOpenPrice     Boolean          @default(false)
+  taxCategoryId   String
+  kitchenStation  KitchenStation   @default(HOT)
+  isActive        Boolean          @default(true)
 
   category       Category         @relation(fields: [categoryId], references: [id])
   taxCategory    TaxCategory      @relation(fields: [taxCategoryId], references: [id])
@@ -358,12 +366,16 @@ model Supplier {
   phone              String?
   email              String?
   address            String?
+  taxCode            String?
+  note               String?
+  debt               Decimal             @default(0) @db.Decimal(14, 2)
   isActive           Boolean             @default(true)
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
 
   branch             Branch?             @relation(fields: [branchId], references: [id])
   inventoryDocuments InventoryDocument[]
+  cashEntries        CashEntry[]
 
   @@unique([branchId, code])
   @@index([branchId, isActive])
@@ -384,6 +396,7 @@ model InventoryDocument {
   auditor      String?
   itemCount    Int                     @default(0)
   totalAmount  Decimal                 @default(0) @db.Decimal(14, 2)
+  paidAmount   Decimal                 @default(0) @db.Decimal(14, 2)
   variance     Decimal                 @default(0) @db.Decimal(14, 2)
   createdDate  String?
   metadata     Json?
@@ -450,25 +463,28 @@ model Customer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  branch    Branch   @relation(fields: [branchId], references: [id])
-  orders    Order[]
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  orders       Order[]
+  reservations Reservation[]
 
   @@unique([branchId, code])
   @@index([branchId, status])
 }
 
 model Table {
-  id        String      @id @default(uuid())
-  branchId  String
-  name      String
-  group     String      @default("Tầng 1")
-  capacity  Int         @default(4)
-  note      String?
-  status    TableStatus @default(AVAILABLE)
-  qrToken   String      @unique
-  qrVersion Int         @default(1)
-  branch    Branch      @relation(fields: [branchId], references: [id])
-  orders    Order[]
+  id           String        @id @default(uuid())
+  branchId     String
+  name         String
+  group        String        @default("Tầng 1")
+  capacity     Int           @default(4)
+  note         String?
+  status       TableStatus   @default(AVAILABLE)
+  qrToken      String        @unique
+  qrVersion    Int           @default(1)
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  orders       Order[]
+  orderTables  OrderTable[]
+  reservations Reservation[]
 
   @@index([branchId, status])
 }
@@ -486,6 +502,8 @@ model Order {
   note               String?
   totalAmount        Decimal           @db.Decimal(14, 2)
   debtAmount         Decimal           @default(0) @db.Decimal(14, 2)
+  pointsRedeemed     Int               @default(0)
+  pointsDiscount     Decimal           @default(0) @db.Decimal(14, 2)
   paymentStatus      PayStatus
   paymentMethod      PaymentMethod?
   pricing            Json?             // Snapshot of tax, discount, pricebook used
@@ -507,6 +525,8 @@ model Order {
   mergedFromOrders   Order[]           @relation("OrderMerge")
   splitParentOrder   Order?            @relation("OrderSplit", fields: [splitParentOrderId], references: [id])
   splitChildOrders   Order[]           @relation("OrderSplit")
+  orderTables        OrderTable[]
+  reservation        Reservation?
   items              OrderItem[]
   payments           Payment[]
   cashEntries        CashEntry[]
@@ -523,11 +543,72 @@ model Order {
   @@index([mergedIntoOrderId])
 }
 
+model OrderTable {
+  orderId   String
+  tableId   String
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  table     Table    @relation(fields: [tableId], references: [id])
+
+  @@id([orderId, tableId])
+  @@index([tableId])
+}
+
+model Reservation {
+  id              String            @id @default(uuid())
+  branchId        String
+  code            String
+  customerId      String?
+  customerName    String
+  customerPhone   String
+  guestCount      Int               @default(2)
+  reservedAt      DateTime
+  durationMinutes Int               @default(120)
+  tableId         String?
+  status          ReservationStatus @default(CONFIRMED)
+  depositAmount   Decimal           @default(0) @db.Decimal(14, 2)
+  depositMethod   PaymentMethod?
+  preOrderItems   Json?
+  note            String?
+  orderId         String?           @unique
+  createdByUserId String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  branch          Branch            @relation(fields: [branchId], references: [id])
+  customer        Customer?         @relation(fields: [customerId], references: [id])
+  table           Table?            @relation(fields: [tableId], references: [id])
+  order           Order?            @relation(fields: [orderId], references: [id])
+  createdBy       User?             @relation("ReservationCreatedBy", fields: [createdByUserId], references: [id])
+
+  @@unique([branchId, code])
+  @@index([branchId, reservedAt, status])
+  @@index([tableId, reservedAt])
+  @@index([customerId])
+}
+
+model QuickNote {
+  id         String    @id @default(uuid())
+  branchId   String?
+  categoryId String?
+  label      String
+  sortOrder  Int       @default(0)
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+
+  branch     Branch?   @relation(fields: [branchId], references: [id])
+  category   Category? @relation(fields: [categoryId], references: [id])
+
+  @@index([branchId, categoryId, isActive])
+}
+
 model OrderItem {
   id             String              @id @default(uuid())
   orderId        String
   variantId      String
-  quantity       Int
+  quantity       Decimal             @db.Decimal(12, 3)
   unitPrice      Decimal             @default(0) @db.Decimal(14, 2)
   modifiers      Json?               // List of ModifierOption IDs / pricing metadata
   status         ItemStatus
@@ -712,18 +793,21 @@ model CashEntry {
   note            String?
   status          CashEntryStatus @default(ACTIVE)
   orderId         String?
+  supplierId      String?
   userId          String?
   reversesEntryId String?         @unique
   createdAt       DateTime        @default(now())
 
   branch          Branch          @relation(fields: [branchId], references: [id])
   order           Order?          @relation(fields: [orderId], references: [id])
+  supplierRef     Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   reversesEntry   CashEntry?      @relation("CashEntryReversal", fields: [reversesEntryId], references: [id])
   reversedBy      CashEntry?      @relation("CashEntryReversal")
 
   @@unique([branchId, code])
   @@index([branchId, type, status])
   @@index([orderId])
+  @@index([supplierId])
 }
 
 model AccountingEntry {
@@ -949,6 +1033,14 @@ enum CourseHoldState {
 enum IdempotencyState {
   IN_PROGRESS
   COMPLETED
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  SEATED
+  CANCELLED
+  NO_SHOW
 }
 
 model Payment {

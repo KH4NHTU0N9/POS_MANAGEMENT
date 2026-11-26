@@ -6,7 +6,9 @@ import {
   DocumentStatus,
   DocumentType,
   KitchenStation,
+  PaymentMethod,
   PrismaClient,
+  ReservationStatus,
 } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -88,19 +90,19 @@ function computeSeedQrToken(tableName: string): string {
 }
 
 async function main() {
-  console.log("Seeding KrinnT Enterprise POS data (idempotent)...");
+  console.log("Seeding POSmangement demo data (idempotent)...");
 
   // 1. Hierarchy
   const hq = await prisma.hQ.upsert({
-    where: { name: "KrinnT Group" },
+    where: { name: "POSmangement Group" },
     update: {},
-    create: { name: "KrinnT Group" },
+    create: { name: "POSmangement Group" },
   });
 
   const region = await prisma.region.upsert({
-    where: { hqId_name: { hqId: hq.id, name: "Vietnam North" } },
+    where: { hqId_name: { hqId: hq.id, name: "Vietnam South" } },
     update: {},
-    create: { hqId: hq.id, name: "Vietnam North" },
+    create: { hqId: hq.id, name: "Vietnam South" },
   });
 
   const branch = await prisma.branch.upsert({
@@ -291,7 +293,7 @@ async function main() {
     create: { regionId: region.id, taxCategoryId: taxFood.id, rate: 0.08 },
   });
 
-  // 5. Materials, InventoryBalance & StockBatches
+  // 5. Generic Demo Materials, InventoryBalance & StockBatches (FEFO)
   const materialDefs = [
     { name: "Coffee beans", unit: "g", qty: 10000, minThreshold: 1500, unitCost: 350 },
     { name: "Sữa đặc", unit: "ml", qty: 8000, minThreshold: 1000, unitCost: 80 },
@@ -337,7 +339,7 @@ async function main() {
     }
   }
 
-  // 6. Categories, Products, Variants, PriceBook & Modifiers (100% deterministic VND prices)
+  // 6. Generic Demo Categories, Products, Variants, PriceBook & Modifiers (100% deterministic VND prices)
   const catBev = await prisma.category.upsert({
     where: { name: "Beverage" },
     update: {},
@@ -369,6 +371,7 @@ async function main() {
       description: "Cà phê phin truyền thống kết hợp sữa đặc béo ngậy",
       categoryId: catBev.id,
       station: KitchenStation.BAR,
+      unit: "Ly",
       variants: [
         {
           sku: "SKU-CAPHESUA-STD",
@@ -395,6 +398,7 @@ async function main() {
       description: "Espresso đậm vị pha loãng thanh mát",
       categoryId: catBev.id,
       station: KitchenStation.BAR,
+      unit: "Ly",
       variants: [
         {
           sku: "SKU-AMERICANO-STD",
@@ -415,6 +419,8 @@ async function main() {
       description: "Trà đen ủ lạnh hòa quyện đào ngâm, cam vàng và sả tươi",
       categoryId: catBev.id,
       station: KitchenStation.COLD,
+      unit: "Ly",
+      // Zero-BOM variant used by integration/concurrency suites
       variants: [
         { sku: "SKU-TRADAO-STD", name: "Standard", price: 42000, bom: [] },
         { sku: "SKU-TRADAO-LRG", name: "Large", price: 52000, bom: [] },
@@ -425,6 +431,7 @@ async function main() {
       description: "Ức gà chiên giòn rụm kèm sốt mật ong",
       categoryId: catFood.id,
       station: KitchenStation.HOT,
+      unit: "Phần",
       variants: [
         {
           sku: "SKU-GACHIEN-STD",
@@ -452,6 +459,7 @@ async function main() {
         categoryId: p.categoryId,
         taxCategoryId: taxFood.id,
         kitchenStation: p.station,
+        unit: p.unit,
         isActive: true,
       },
       create: {
@@ -460,6 +468,7 @@ async function main() {
         categoryId: p.categoryId,
         taxCategoryId: taxFood.id,
         kitchenStation: p.station,
+        unit: p.unit,
         isActive: true,
       },
     });
@@ -740,7 +749,8 @@ async function main() {
 
   // 11. Sample BranchSettings
   const settingDefs = [
-    { group: "Cửa hàng", key: "store.name", name: "Tên chi nhánh", value: "KrinnT Main Branch", enabled: true },
+    { group: "Cửa hàng", key: "store.name", name: "Tên chi nhánh", value: "POSmangement Main Branch", enabled: true },
+    { group: "Cửa hàng", key: "store.phone", name: "Số điện thoại liên hệ", value: "0900 000 000", enabled: true },
     { group: "Thuế & Phí", key: "tax.vat_rate", name: "Thuế suất VAT (%)", value: "8", enabled: true },
     { group: "Thuế & Phí", key: "tax.inclusive", name: "Giá bán đã bao gồm thuế VAT", value: "false", enabled: false },
     { group: "In ấn", key: "printer.auto_kds", name: "Tự động gửi bếp khi xác nhận đơn", value: "true", enabled: true },
@@ -764,6 +774,41 @@ async function main() {
       key: "discount.override_threshold_pct",
       name: "Ngưỡng giảm giá (%) yêu cầu Quản lý duyệt",
       value: "10",
+      enabled: true,
+    },
+    {
+      group: "Tích điểm",
+      key: "loyalty.earn_vnd_per_point",
+      name: "Số tiền chi tiêu (VNĐ) để tích 1 điểm",
+      value: "10000",
+      enabled: true,
+    },
+    {
+      group: "Tích điểm",
+      key: "loyalty.redeem_vnd_per_point",
+      name: "Giá trị quy đổi 1 điểm (VNĐ)",
+      value: "1000",
+      enabled: true,
+    },
+    {
+      group: "Tích điểm",
+      key: "loyalty.max_redeem_pct",
+      name: "Tỷ lệ tối đa hóa đơn được trừ bằng điểm (%)",
+      value: "50",
+      enabled: true,
+    },
+    {
+      group: "Tích điểm",
+      key: "loyalty.tier_thresholds",
+      name: "Ngưỡng tự động nâng hạng thành viên (VNĐ)",
+      value: JSON.stringify({ Thường: 0, Bạc: 2000000, Vàng: 10000000, VIP: 30000000 }),
+      enabled: true,
+    },
+    {
+      group: "Đặt bàn",
+      key: "reservation.alert_minutes",
+      name: "Cảnh báo trước giờ khách đặt bàn đến (phút)",
+      value: "60",
       enabled: true,
     },
   ];
@@ -796,24 +841,164 @@ async function main() {
     });
   }
 
-  // 13. Sample Supplier & InventoryDocument + InventoryDocumentLines
+  // 13. Sample Suppliers & InventoryDocument + InventoryDocumentLines
   const supplier = await prisma.supplier.upsert({
     where: { branchId_code: { branchId: branch.id, code: "NCC-001" } },
     update: {
-      name: "NCC Nguyên liệu KrinnT",
+      name: "NCC Nguyên liệu F&B",
       phone: "02838001122",
-      email: "supply@krinnt.local",
+      email: "supply@posmangement.local",
       address: "45 Điện Biên Phủ, Quận 1, TP. HCM",
+      taxCode: "0316001122",
       isActive: true,
     },
     create: {
       branchId: branch.id,
       code: "NCC-001",
-      name: "NCC Nguyên liệu KrinnT",
+      name: "NCC Nguyên liệu F&B",
       phone: "02838001122",
-      email: "supply@krinnt.local",
+      email: "supply@posmangement.local",
       address: "45 Điện Biên Phủ, Quận 1, TP. HCM",
+      taxCode: "0316001122",
       isActive: true,
+    },
+  });
+
+  await prisma.supplier.upsert({
+    where: { branchId_code: { branchId: branch.id, code: "NCC-002" } },
+    update: {
+      name: "NCC Thực phẩm Tươi sống",
+      phone: "02838002233",
+      email: "fresh@posmangement.local",
+      address: "120 Nguyễn Văn Linh, Quận 7, TP. HCM",
+      taxCode: "0317002233",
+      note: "Giao hàng sáng mỗi ngày",
+      isActive: true,
+    },
+    create: {
+      branchId: branch.id,
+      code: "NCC-002",
+      name: "NCC Thực phẩm Tươi sống",
+      phone: "02838002233",
+      email: "fresh@posmangement.local",
+      address: "120 Nguyễn Văn Linh, Quận 7, TP. HCM",
+      taxCode: "0317002233",
+      note: "Giao hàng sáng mỗi ngày",
+      isActive: true,
+    },
+  });
+
+  // 14. Global 1-tap QuickNote chips (KiotViet G5)
+  const quickNoteLabels = [
+    "Ít cay",
+    "Không cay",
+    "Cay nhiều",
+    "Không hành",
+    "Không tỏi",
+    "Không bột ngọt",
+    "Đem ra trước",
+    "Đồ sống để riêng",
+    "Ít đá",
+    "Đá riêng",
+  ];
+  for (let i = 0; i < quickNoteLabels.length; i += 1) {
+    const label = quickNoteLabels[i]!;
+    const existingNote = await prisma.quickNote.findFirst({
+      where: { branchId: null, categoryId: null, label },
+      select: { id: true },
+    });
+    if (existingNote) {
+      await prisma.quickNote.update({
+        where: { id: existingNote.id },
+        data: { sortOrder: i, isActive: true },
+      });
+    } else {
+      await prisma.quickNote.create({
+        data: {
+          branchId: null,
+          categoryId: null,
+          label,
+          sortOrder: i,
+          isActive: true,
+        },
+      });
+    }
+  }
+
+  // 15. Sample Reservations for today (idempotent by branchId + code)
+  const tableVip = await prisma.table.findFirst({
+    where: { branchId: branch.id, name: "T04" },
+    select: { id: true },
+  });
+  const customerVip = await prisma.customer.findUnique({
+    where: { branchId_code: { branchId: branch.id, code: "KH001" } },
+    select: { id: true, name: true, phone: true },
+  });
+  const chickenVariant = await prisma.productVariant.findUnique({
+    where: { sku: "SKU-GACHIEN-LRG" },
+    select: { id: true },
+  });
+  const nowSeed = new Date();
+  const in45Min = new Date(nowSeed.getTime() + 45 * 60 * 1000);
+  const in3Hours = new Date(nowSeed.getTime() + 180 * 60 * 1000);
+
+  await prisma.reservation.upsert({
+    where: { branchId_code: { branchId: branch.id, code: "DB-SEED-001" } },
+    update: {
+      customerId: customerVip?.id ?? null,
+      customerName: customerVip?.name ?? "Nguyễn Minh Anh",
+      customerPhone: customerVip?.phone ?? "0912345678",
+      guestCount: 6,
+      tableId: tableVip?.id ?? null,
+      status: ReservationStatus.CONFIRMED,
+      depositAmount: 200000,
+      depositMethod: PaymentMethod.TRANSFER,
+      preOrderItems: chickenVariant
+        ? [{ variantId: chickenVariant.id, qty: 2, note: "Chuẩn bị sẵn khi khách tới" }]
+        : [],
+      note: "Đặt phòng VIP nhóm 6 khách, đã cọc chuyển khoản 200k",
+    },
+    create: {
+      branchId: branch.id,
+      code: "DB-SEED-001",
+      customerId: customerVip?.id ?? null,
+      customerName: customerVip?.name ?? "Nguyễn Minh Anh",
+      customerPhone: customerVip?.phone ?? "0912345678",
+      guestCount: 6,
+      reservedAt: in45Min,
+      durationMinutes: 120,
+      tableId: tableVip?.id ?? null,
+      status: ReservationStatus.CONFIRMED,
+      depositAmount: 200000,
+      depositMethod: PaymentMethod.TRANSFER,
+      preOrderItems: chickenVariant
+        ? [{ variantId: chickenVariant.id, qty: 2, note: "Chuẩn bị sẵn khi khách tới" }]
+        : [],
+      note: "Đặt phòng VIP nhóm 6 khách, đã cọc chuyển khoản 200k",
+    },
+  });
+
+  await prisma.reservation.upsert({
+    where: { branchId_code: { branchId: branch.id, code: "DB-SEED-002" } },
+    update: {
+      customerName: "Khách đoàn buổi tối",
+      customerPhone: "0901112233",
+      guestCount: 8,
+      status: ReservationStatus.PENDING,
+      depositAmount: 0,
+      note: "Yêu cầu ghép 2 bàn Tầng 1 gần cửa sổ",
+    },
+    create: {
+      branchId: branch.id,
+      code: "DB-SEED-002",
+      customerName: "Khách đoàn buổi tối",
+      customerPhone: "0901112233",
+      guestCount: 8,
+      reservedAt: in3Hours,
+      durationMinutes: 150,
+      status: ReservationStatus.PENDING,
+      depositAmount: 0,
+      note: "Yêu cầu ghép 2 bàn Tầng 1 gần cửa sổ",
     },
   });
 
