@@ -1,112 +1,121 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  LockOpen,
+  Pencil,
+  Power,
+  RefreshCw,
+  Save,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
+import { validatePasswordPolicy, validatePinPolicy } from "@/lib/auth/policy";
+import { buildCsv } from "@/lib/csv";
+import { getVnDateKey } from "@/lib/format";
 
-type Staff = { id: string; phone: string; email: string | null; role: string; branchId: string | null };
+type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "WAITER" | "CHEF";
 
-export default function AdminStaffPage() {
-  const [users, setUsers] = useState<Staff[]>([]);
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("WAITER");
-  const [pin, setPin] = useState("1234");
+type RawStaff = {
+  id?: string;
+  name?: string;
+  phone?: string;
+  email?: string | null;
+  role?: string | { name?: string };
+  branchId?: string | null;
+  isActive?: boolean;
+  lockedUntil?: string | null;
+  hasPassword?: boolean;
+  hasPin?: boolean;
+};
 
-  useEffect(() => {
-    let alive = true;
-    async function load() {
-      const res = await fetch("/api/admin/staff");
-      const data = (await res.json()) as { users: Staff[] };
-      if (!alive) return;
-      setUsers(data.users ?? []);
-    }
-    void load();
-    return () => {
-      alive = false;
-    };
-  }, []);
+type Staff = {
+  id: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  role: StaffRole;
+  branchId: string | null;
+  isActive: boolean;
+  lockedUntil: string | null;
+  hasPassword: boolean;
+  hasPin: boolean;
+};
 
-  async function create() {
-    await fetch("/api/admin/staff", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, email: email || null, role, pin }),
-    });
-    const res = await fetch("/api/admin/staff");
-    const data = (await res.json()) as { users: Staff[] };
-    setUsers(data.users ?? []);
-    setPhone("");
-    setEmail("");
+const ALL_ROLE_OPTIONS: ReadonlyArray<{ value: StaffRole; label: string }> = [
+  { value: "ADMIN", label: "Quản trị viên (ADMIN)" },
+  { value: "MANAGER", label: "Quản lý chi nhánh (MANAGER)" },
+  { value: "CASHIER", label: "Thu ngân (CASHIER)" },
+  { value: "WAITER", label: "Phục vụ (WAITER)" },
+  { value: "CHEF", label: "Bếp trưởng / Bếp (CHEF)" },
+];
+
+const MANAGER_ROLE_OPTIONS: ReadonlyArray<{ value: StaffRole; label: string }> = [
+  { value: "CASHIER", label: "Thu ngân (CASHIER)" },
+  { value: "WAITER", label: "Phục vụ (WAITER)" },
+  { value: "CHEF", label: "Bếp trưởng / Bếp (CHEF)" },
+];
+
+const PRIVILEGED_ROLES = new Set<StaffRole>(["ADMIN", "MANAGER"]);
+
+function isValidStaffRole(value: string): value is StaffRole {
+  return ALL_ROLE_OPTIONS.some((opt) => opt.value === value);
+}
+
+function roleBadgeClass(role: string): string {
+  switch (role) {
+    case "ADMIN":
+      return "bg-purple-100 text-purple-800";
+    case "MANAGER":
+      return "bg-blue-100 text-[#0066cc]";
+    case "CASHIER":
+      return "bg-emerald-100 text-emerald-800";
+    case "CHEF":
+      return "bg-amber-100 text-amber-800";
+    default:
+      return "bg-slate-100 text-slate-700";
   }
+}
 
-  return (
-    <AppShell title="Staff & Roles" subtitle="Tạo staff, gán role, reset PIN/password (MVP).">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="text-sm font-semibold text-slate-900">Create staff</div>
-          <div className="mt-4 space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700">Phone</label>
-              <input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700">Email (optional)</label>
-              <input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700">Role</label>
-                <select className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" value={role} onChange={(e) => setRole(e.target.value)}>
-                  <option value="ADMIN">ADMIN</option>
-                  <option value="MANAGER">MANAGER</option>
-                  <option value="CASHIER">CASHIER</option>
-                  <option value="WAITER">WAITER</option>
-                  <option value="CHEF">CHEF</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700">POS PIN</label>
-                <input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" value={pin} onChange={(e) => setPin(e.target.value)} />
-              </div>
-            </div>
-            <button className="w-full rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50" onClick={create} disabled={!phone}>
-              Create
-            </button>
-          </div>
-        </div>
+function isUserCurrentlyLocked(lockedUntil: string | null): boolean {
+  if (!lockedUntil) return false;
+  const ts = Date.parse(lockedUntil);
+  return Number.isFinite(ts) && ts > Date.now();
+}
 
-        <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="text-sm font-semibold text-slate-900">Staff</div>
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="text-xs uppercase tracking-wide text-slate-500 border-b border-slate-200">
-                  <th className="py-2 font-semibold">Phone</th>
-                  <th className="py-2 font-semibold">Email</th>
-                  <th className="py-2 font-semibold">Role</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50">
-                    <td className="py-3 font-semibold text-slate-900">{u.phone}</td>
-                    <td className="py-3 text-slate-700">{u.email ?? "—"}</td>
-                    <td className="py-3 text-slate-700">{u.role}</td>
-                  </tr>
-                ))}
-                {users.length === 0 ? (
-                  <tr>
-                    <td className="py-3 text-slate-600" colSpan={3}>
-                      No staff.
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </AppShell>
-  );
+function formatLockTime(lockedUntil: string): string {
+  const date = new Date(lockedUntil);
+  if (Number.isNaN(date.getTime())) return lockedUntil;
+  return date.toLocaleString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    day: "2-digit",
+    month: "2-digit",
+  });
+}
+
+async function extractError(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    if (body.error && body.error.trim()) return body.error;
+  } catch {
+    // Ignore non-JSON body
+  }
+  if (res.status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  if (res.status === 403) return "Bạn không có quyền gán hoặc chỉnh sửa vai trò nhân viên này.";
+  if (res.status === 409) return "Số điện thoại hoặc email đã tồn tại trong hệ thống.";
+  return `${fallback} (HTTP ${res.status})`;
 }
 
