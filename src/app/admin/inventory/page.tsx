@@ -1,107 +1,98 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { useAdminBranch } from "@/components/AdminBranchContext";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Boxes,
+  CalendarClock,
+  CheckCircle2,
+  Download,
+  Loader2,
+  PackagePlus,
+  Pencil,
+  RefreshCw,
+  Save,
+  Search,
+  X,
+} from "lucide-react";
+import { buildCsv } from "@/lib/csv";
+import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 
-type Inventory = { id: string; ingredient: string; stockQuantity: number; unit: string; minThreshold: number };
+type InventoryTab = "balances" | "fefo";
+type FefoStatusFilter = "all" | "expired" | "near" | "safe";
 
-export default function AdminInventoryPage() {
-  const [items, setItems] = useState<Inventory[]>([]);
-  const [ingredient, setIngredient] = useState("");
-  const [stockQuantity, setStockQuantity] = useState("0");
-  const [unit, setUnit] = useState("g");
-  const [minThreshold, setMinThreshold] = useState("0");
+type StockBatchItem = {
+  id: string;
+  initialQty: number;
+  remainingQty: number;
+  unitCost: number;
+  expiryDate: string | null;
+  receivedDate: string;
+  isExpired: boolean;
+  isNearExpiry: boolean;
+};
 
-  useEffect(() => {
-    let alive = true;
-    async function load() {
-      const res = await fetch("/api/admin/inventory");
-      const data = (await res.json()) as { items: Inventory[] };
-      if (!alive) return;
-      setItems(data.items ?? []);
-    }
-    void load();
-    return () => {
-      alive = false;
-    };
-  }, []);
+type InventoryItem = {
+  id: string;
+  ingredient: string;
+  stockQuantity: number;
+  usableQuantity: number;
+  expiredQuantity: number;
+  unit: string;
+  minThreshold: number;
+  nearExpiryCount: number;
+  expiredCount: number;
+  stockBatches: StockBatchItem[];
+};
 
-  async function create() {
-    await fetch("/api/admin/inventory", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ingredient, stockQuantity: Number(stockQuantity), unit, minThreshold: Number(minThreshold) }),
-    });
-    const res = await fetch("/api/admin/inventory");
-    const data = (await res.json()) as { items: Inventory[] };
-    setItems(data.items ?? []);
-    setIngredient("");
+type FlattenedFefoRow = {
+  batchId: string;
+  materialId: string;
+  ingredient: string;
+  unit: string;
+  initialQty: number;
+  remainingQty: number;
+  unitCost: number;
+  expiryDate: string | null;
+  receivedDate: string;
+  daysLeft: number | null;
+  status: "expired" | "near" | "safe";
+};
+
+const NEAR_EXPIRY_DAYS = 14;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+async function extractError(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    if (body.error && body.error.trim()) return body.error;
+  } catch {
+    // Ignore non-JSON body
   }
+  if (res.status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  if (res.status === 403) return "Bạn không có quyền quản lý kho nguyên liệu.";
+  return `${fallback} (HTTP ${res.status})`;
+}
 
-  return (
-    <AppShell title="Inventory & Recipes" subtitle="Nguyên liệu theo branch, quản lý tồn và ngưỡng tối thiểu.">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="text-sm font-semibold text-slate-900">Create ingredient</div>
-          <div className="mt-4 space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700">Ingredient</label>
-              <input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" value={ingredient} onChange={(e) => setIngredient(e.target.value)} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700">Stock</label>
-                <input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" value={stockQuantity} onChange={(e) => setStockQuantity(e.target.value)} />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700">Unit</label>
-                <input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" value={unit} onChange={(e) => setUnit(e.target.value)} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700">Min threshold</label>
-              <input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" value={minThreshold} onChange={(e) => setMinThreshold(e.target.value)} />
-            </div>
-            <button className="w-full rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50" onClick={create} disabled={!ingredient}>
-              Create
-            </button>
-          </div>
-        </div>
+function formatDateShort(iso: string | null): string {
+  if (!iso) return "Không HSD";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(d);
+}
 
-        <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="text-sm font-semibold text-slate-900">Ingredients</div>
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="text-xs uppercase tracking-wide text-slate-500 border-b border-slate-200">
-                  <th className="py-2 font-semibold">Ingredient</th>
-                  <th className="py-2 font-semibold">Stock</th>
-                  <th className="py-2 font-semibold">Min</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {items.map((i) => (
-                  <tr key={i.id} className="hover:bg-slate-50">
-                    <td className="py-3 font-semibold text-slate-900">{i.ingredient}</td>
-                    <td className="py-3 text-slate-700">
-                      {i.stockQuantity} {i.unit}
-                    </td>
-                    <td className="py-3 text-slate-700">{i.minThreshold}</td>
-                  </tr>
-                ))}
-                {items.length === 0 ? (
-                  <tr>
-                    <td className="py-3 text-slate-600" colSpan={3}>
-                      No inventory items.
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </AppShell>
-  );
+function computeDaysLeft(expiryIso: string | null): number | null {
+  if (!expiryIso) return null;
+  const expiryMs = new Date(expiryIso).getTime();
+  if (Number.isNaN(expiryMs)) return null;
+  return Math.ceil((expiryMs - Date.now()) / MS_PER_DAY);
 }
 
