@@ -173,3 +173,416 @@ function extractVnpayEventRef(payload: Record<string, unknown>): string | null {
   return null;
 }
 
+export async function POST(request: Request) {
+  const secret = process.env["VNPAY_WEBHOOK_SECRET"]?.trim();
+  if (!secret) {
+    console.error("[webhook:vnpay] VNPAY_WEBHOOK_SECRET is not configured");
+    return Response.json({ ok: false, error: "Webhook secret is not configured" }, { status: 500 });
+  }
+
+  // Enforce strict 64 KB raw body cap BEFORE buffering/JSON.parse
+  const bodyResult = await readRawBodyWithLimit(request, WEBHOOK_MAX_BODY_BYTES);
+  if (!bodyResult.ok) {
+    return Response.json({ ok: false, error: bodyResult.error }, { status: bodyResult.status });
+  }
+  const { rawBody } = bodyResult;
+
+  const headerSignature = request.headers.get("x-vnpay-signature")?.trim() || undefined;
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawBody);
+  } catch {
+    return Response.json({ ok: false, error: "Invalid JSON payload" }, { status: 400 });
+  }
+
+  if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+    return Response.json({ ok: false, error: "Invalid payload" }, { status: 400 });
+  }
+  const payload = parsedJson as Record<string, unknown>;
+
+  // Strictly verify canonical VNPay sorted-query HMAC-SHA512 BEFORE any DB write (no SHA256 fallback)
+  if (!verifyVnpaySignature(payload, secret, headerSignature)) {
+    return Response.json({ ok: false, error: "Invalid signature" }, { status: 400 });
+  }
+
+  const rawPaymentId =
+    typeof payload.paymentId === "string"
+      ? payload.paymentId.trim()
+      : typeof payload.vnp_TxnRef === "string"
+        ? payload.vnp_TxnRef.trim()
+        : "";
+  if (!UuidSchema.safeParse(rawPaymentId).success) {
+    return Response.json({ ok: false, error: "Invalid or missing paymentId" }, { status: 400 });
+  }
+
+  const isSuccess = parseVnpaySuccess(payload);
+  if (isSuccess === null) {
+    return Response.json(
+      { ok: false, error: "Missing boolean success or vnp_ResponseCode" },
+      { status: 400 },
+    );
+  }
+
+  // Mandatory exact amount check (vnp_Amount is VND * 100)
+  const parsedAmount = parseVnpayPayloadAmount(payload);
+  if (parsedAmount === null) {
+    return Response.json(
+      { ok: false, error: "Missing or invalid vnp_Amount" },
+      { status: 400 },
+    );
+  }
+
+  const providerRef =
+    typeof payload.providerRef === "string"
+      ? payload.providerRef.trim() || undefined
+      : typeof payload.vnp_TransactionNo === "string"
+        ? payload.vnp_TransactionNo.trim() || undefined
+        : typeof payload.vnp_TransactionNo === "number" && Number.isFinite(payload.vnp_TransactionNo)
+          ? String(payload.vnp_TransactionNo)
+          : undefined;
+
+  const providerEventRef = extractVnpayEventRef(payload);
+  const safeHeaders = pickSafeHeaders(request.headers);
+  const clientIp = getClientIp(request);
+
+  try {
+    const txResult = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        await tx.$queryRaw(
+          Prisma.sql`SELECT "id" FROM "Payment" WHERE "id" = ${rawPaymentId} FOR UPDATE`,
+        );
+
+        const existing = await tx.payment.findUnique({
+          where: { id: rawPaymentId },
+          select: {
+            id: true,
+            orderId: true,
+            provider: true,
+            status: true,
+            amount: true,
+          },
+        });
+
+        if (!existing) {
+          return { kind: "error" as const, status: 404, error: "Payment not found" };
+        }
+
+        if (existing.provider !== PaymentProvider.VNPAY) {
+          return { kind: "error" as const, status: 400, error: "Payment provider mismatch" };
+        }
+
+        const expectedAmount = Math.round(toNumber(existing.amount, 0));
+        if (!doesVnpayAmountMatch(parsedAmount, expectedAmount)) {
+          return { kind: "error" as const, status: 400, error: "Payment amount mismatch" };
+        }
+
+        await tx.$queryRaw(
+          Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${existing.orderId} FOR UPDATE`,
+        );
+
+        const order = await tx.order.findUnique({
+          where: { id: existing.orderId },
+          include: {
+            customer: { select: { name: true } },
+            table: { select: { id: true, qrVersion: true } },
+          },
+        });
+
+        if (!order) {
+          return { kind: "error" as const, status: 404, error: "Order not found" };
+        }
+
+        // Deduplicate by (provider, providerEventRef) via unique index
+        try {
+          await tx.paymentEvent.create({
+            data: {
+              paymentId: existing.id,
+              provider: PaymentProvider.VNPAY,
+              providerEventRef,
+              signatureOk: true,
+              rawBody,
+              headers: safeHeaders,
+            },
+          });
+        } catch (err) {
+          if (isPrismaUniqueViolation(err)) {
+            throw new DuplicatePaymentEventError();
+          }
+          throw err;
+        }
+
+        // Idempotent guard: already SUCCEEDED -> 200 alreadyProcessed
+        if (existing.status === PaymentStatus.SUCCEEDED) {
+          return { kind: "alreadyProcessed" as const };
+        }
+
+        // Terminal-state guard: NEVER resurrect REFUNDED or FAILED payments
+        if (
+          existing.status === PaymentStatus.REFUNDED ||
+          existing.status === PaymentStatus.FAILED
+        ) {
+          await tx.auditLog.create({
+            data: {
+              branchId: order.branchId,
+              action: "webhook.rejected_terminal_state",
+              entity: "Payment",
+              entityId: existing.id,
+              oldValue: {
+                paymentStatus: existing.status,
+                orderPaymentStatus: order.paymentStatus,
+              },
+              newValue: {
+                provider: PaymentProvider.VNPAY,
+                attemptedSuccess: isSuccess,
+                amount: expectedAmount,
+                providerRef: providerRef ?? null,
+                providerEventRef,
+              },
+              ipAddress: clientIp,
+            },
+          });
+          return {
+            kind: "error" as const,
+            status: 409,
+            error: `Payment is already in terminal state (${existing.status})`,
+          };
+        }
+
+        if (order.status === OrderStatus.CANCELLED) {
+          await tx.auditLog.create({
+            data: {
+              branchId: order.branchId,
+              action: "webhook.rejected_cancelled_order",
+              entity: "Order",
+              entityId: order.id,
+              oldValue: { orderStatus: order.status, paymentStatus: existing.status },
+              newValue: {
+                paymentId: existing.id,
+                provider: PaymentProvider.VNPAY,
+                amount: expectedAmount,
+                providerEventRef,
+              },
+              ipAddress: clientIp,
+            },
+          });
+          return { kind: "error" as const, status: 409, error: "Order is cancelled" };
+        }
+
+        // Overpayment guard: NEVER overwrite order.paymentMethod if already PAID
+        if (order.paymentStatus === PayStatus.PAID) {
+          await tx.auditLog.create({
+            data: {
+              branchId: order.branchId,
+              action: "OVERPAYMENT_REVIEW",
+              entity: "Order",
+              entityId: order.id,
+              oldValue: {
+                orderPaymentStatus: order.paymentStatus,
+                orderPaymentMethod: order.paymentMethod,
+                paymentStatus: existing.status,
+              },
+              newValue: {
+                paymentId: existing.id,
+                provider: PaymentProvider.VNPAY,
+                attemptedSuccess: isSuccess,
+                amount: expectedAmount,
+                providerRef: providerRef ?? null,
+                providerEventRef,
+              },
+              ipAddress: clientIp,
+            },
+          });
+          return {
+            kind: "error" as const,
+            status: 409,
+            error: "Order is already paid; flagged for overpayment review",
+          };
+        }
+
+        const updatedPayment = await tx.payment.update({
+          where: { id: existing.id },
+          data: {
+            status: isSuccess ? PaymentStatus.SUCCEEDED : PaymentStatus.FAILED,
+            ...(providerRef ? { providerRef } : {}),
+          },
+        });
+
+        if (isSuccess) {
+          const succeededAgg = await tx.payment.aggregate({
+            where: {
+              orderId: order.id,
+              status: PaymentStatus.SUCCEEDED,
+            },
+            _sum: { amount: true },
+          });
+
+          const totalSucceeded = Math.round(toNumber(succeededAgg._sum.amount, 0));
+          const orderTotal = Math.round(toNumber(order.totalAmount, 0));
+
+          if (totalSucceeded >= orderTotal) {
+            const autoCloseSetting = await tx.branchSetting.findFirst({
+              where: {
+                branchId: order.branchId,
+                key: { in: ["pos.auto_close_on_qr_paid", "auto_close_on_qr_paid"] },
+              },
+              select: { enabled: true, value: true },
+            });
+            const autoClose =
+              Boolean(autoCloseSetting?.enabled) &&
+              autoCloseSetting?.value.trim().toLowerCase() === "true";
+
+            const nextOrderStatus = autoClose ? OrderStatus.COMPLETED : order.status;
+            const isCompleting = nextOrderStatus === OrderStatus.COMPLETED;
+
+            await tx.order.update({
+              where: { id: order.id },
+              data: {
+                status: nextOrderStatus,
+                paymentStatus: PayStatus.PAID,
+                paymentMethod: PaymentMethod.VNPAY,
+                debtAmount: 0,
+                version: { increment: 1 },
+              },
+            });
+
+            const pricingRecord = extractPricingRecord(order.pricing);
+            const taxTotal = toNumber(pricingRecord.taxTotal ?? pricingRecord.totalTax, 0);
+
+            await recordPaidOrderLedger(tx, {
+              orderId: order.id,
+              branchId: order.branchId,
+              grandTotal: orderTotal,
+              taxTotal,
+              paymentMethod: PaymentMethod.VNPAY,
+              partnerName: order.customer?.name ?? "Khách lẻ",
+            });
+
+            if (isCompleting && order.tableId) {
+              await tx.table.update({
+                where: { id: order.tableId },
+                data: { qrVersion: { increment: 1 } },
+              });
+              await freeTableIfSafe(tx, order.tableId, order.id);
+            }
+
+            await tx.auditLog.create({
+              data: {
+                branchId: order.branchId,
+                action: "payment.webhook_succeeded",
+                entity: "Payment",
+                entityId: existing.id,
+                oldValue: {
+                  paymentStatus: existing.status,
+                  orderPaymentStatus: order.paymentStatus,
+                },
+                newValue: {
+                  provider: PaymentProvider.VNPAY,
+                  amount: expectedAmount,
+                  totalSucceeded,
+                  orderTotal,
+                  orderPaymentStatus: PayStatus.PAID,
+                  orderStatus: nextOrderStatus,
+                  providerRef: providerRef ?? null,
+                  providerEventRef,
+                },
+                ipAddress: clientIp,
+              },
+            });
+          } else {
+            await tx.order.update({
+              where: { id: order.id },
+              data: {
+                paymentStatus: PayStatus.PARTIAL,
+                debtAmount: Math.max(0, orderTotal - totalSucceeded),
+                version: { increment: 1 },
+              },
+            });
+
+            await tx.auditLog.create({
+              data: {
+                branchId: order.branchId,
+                action: "payment.webhook_succeeded",
+                entity: "Payment",
+                entityId: existing.id,
+                oldValue: {
+                  paymentStatus: existing.status,
+                  orderPaymentStatus: order.paymentStatus,
+                },
+                newValue: {
+                  provider: PaymentProvider.VNPAY,
+                  partial: true,
+                  amount: expectedAmount,
+                  totalSucceeded,
+                  orderTotal,
+                  orderPaymentStatus: PayStatus.PARTIAL,
+                  providerRef: providerRef ?? null,
+                  providerEventRef,
+                },
+                ipAddress: clientIp,
+              },
+            });
+          }
+        } else {
+          await tx.auditLog.create({
+            data: {
+              branchId: order.branchId,
+              action: "payment.webhook_failed",
+              entity: "Payment",
+              entityId: existing.id,
+              oldValue: { paymentStatus: existing.status },
+              newValue: {
+                provider: PaymentProvider.VNPAY,
+                amount: expectedAmount,
+                providerRef: providerRef ?? null,
+                providerEventRef,
+              },
+              ipAddress: clientIp,
+            },
+          });
+        }
+
+        const updatedOrder = await tx.order.findUniqueOrThrow({
+          where: { id: order.id },
+          include: ORDER_FULL_INCLUDE,
+        });
+
+        return {
+          kind: "updated" as const,
+          payment: updatedPayment,
+          order: updatedOrder,
+        };
+      }),
+    );
+
+    if (txResult.kind === "error") {
+      return Response.json({ ok: false, error: txResult.error }, { status: txResult.status });
+    }
+
+    if (txResult.kind === "alreadyProcessed") {
+      return Response.json({ ok: true, alreadyProcessed: true });
+    }
+
+    const serializedPayment = {
+      ...txResult.payment,
+      amount: toNumber(txResult.payment.amount, 0),
+    };
+    const serializedOrder = serializeOrder(txResult.order);
+
+    emitBranchEvent(serializedOrder.branchId, "payment:updated", serializedPayment);
+    emitOrderEvent(serializedOrder.id, "payment:updated", serializedPayment);
+    if (serializedOrder.tableId) {
+      emitTableEvent(serializedOrder.tableId, "payment:updated", serializedPayment);
+    }
+    emitOrderRealtime("order:updated", serializedOrder);
+
+    return Response.json({ ok: true });
+  } catch (error) {
+    if (error instanceof DuplicatePaymentEventError) {
+      return Response.json({ ok: true, deduplicated: true });
+    }
+    // Do NOT swallow DB errors: return 500 so VNPay retries delivery
+    console.error("[webhook:vnpay] Failed processing webhook:", error);
+    return Response.json({ ok: false, error: "Internal server error" }, { status: 500 });
+  }
+}
