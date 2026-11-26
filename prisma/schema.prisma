@@ -473,3 +473,520 @@ model Table {
   @@index([branchId, status])
 }
 
+model Order {
+  id                 String            @id @default(uuid())
+  branchId           String
+  tableId            String?
+  userId             String?
+  customerId         String?
+  shiftId            String?
+  channel            SaleChannel       @default(DINE_IN)
+  status             OrderStatus
+  guestCount         Int               @default(1)
+  note               String?
+  totalAmount        Decimal           @db.Decimal(14, 2)
+  debtAmount         Decimal           @default(0) @db.Decimal(14, 2)
+  paymentStatus      PayStatus
+  paymentMethod      PaymentMethod?
+  pricing            Json?             // Snapshot of tax, discount, pricebook used
+  version            Int               @default(0)
+  qrApprovedAt       DateTime?
+  qrApprovedById     String?
+  mergedIntoOrderId  String?
+  splitParentOrderId String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  branch             Branch            @relation(fields: [branchId], references: [id])
+  table              Table?            @relation(fields: [tableId], references: [id])
+  user               User?             @relation("OrderCreator", fields: [userId], references: [id])
+  customer           Customer?         @relation(fields: [customerId], references: [id])
+  shift              Shift?            @relation(fields: [shiftId], references: [id])
+  qrApprovedBy       User?             @relation("OrderQrApprover", fields: [qrApprovedById], references: [id])
+  mergedIntoOrder    Order?            @relation("OrderMerge", fields: [mergedIntoOrderId], references: [id])
+  mergedFromOrders   Order[]           @relation("OrderMerge")
+  splitParentOrder   Order?            @relation("OrderSplit", fields: [splitParentOrderId], references: [id])
+  splitChildOrders   Order[]           @relation("OrderSplit")
+  items              OrderItem[]
+  payments           Payment[]
+  cashEntries        CashEntry[]
+  accountingEntries  AccountingEntry[]
+  billPrintLogs      BillPrintLog[]
+
+  @@index([branchId, status, createdAt])
+  @@index([branchId, paymentStatus, createdAt])
+  @@index([tableId, paymentStatus])
+  @@index([userId])
+  @@index([customerId])
+  @@index([shiftId])
+  @@index([splitParentOrderId])
+  @@index([mergedIntoOrderId])
+}
+
+model OrderItem {
+  id             String              @id @default(uuid())
+  orderId        String
+  variantId      String
+  quantity       Int
+  unitPrice      Decimal             @default(0) @db.Decimal(14, 2)
+  modifiers      Json?               // List of ModifierOption IDs / pricing metadata
+  status         ItemStatus
+  note           String?
+  createdAt      DateTime            @default(now())
+  course         Int                 @default(1)
+  holdState      CourseHoldState     @default(NONE)
+  firedAt        DateTime?
+  seatLabel      String?
+  voidReasonId   String?
+  voidedByUserId String?
+  voidedAt       DateTime?
+
+  order          Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant        ProductVariant      @relation(fields: [variantId], references: [id])
+  voidReason     VoidReason?         @relation(fields: [voidReasonId], references: [id])
+  voidedBy       User?               @relation("OrderItemVoidedBy", fields: [voidedByUserId], references: [id])
+  itemModifiers  OrderItemModifier[]
+
+  @@index([orderId])
+  @@index([variantId])
+  @@index([orderId, status])
+  @@index([voidReasonId])
+  @@index([createdAt])
+}
+
+model OrderItemModifier {
+  id                 String          @id @default(uuid())
+  orderItemId        String
+  modifierOptionId   String?
+  nameSnapshot       String
+  extraPriceSnapshot Decimal         @default(0) @db.Decimal(14, 2)
+
+  orderItem          OrderItem       @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  modifierOption     ModifierOption? @relation(fields: [modifierOptionId], references: [id], onDelete: SetNull)
+
+  @@index([orderItemId])
+  @@index([modifierOptionId])
+}
+
+// --- SHIFTS, CASH DRAWER, PRINT LOGS & OVERRIDES ---
+
+model Shift {
+  id               String            @id @default(uuid())
+  branchId         String
+  openedByUserId   String
+  closedByUserId   String?
+  status           ShiftStatus       @default(OPEN)
+  openingFloat     Decimal           @db.Decimal(14, 2)
+  expectedCash     Decimal?          @db.Decimal(14, 2)
+  countedCash      Decimal?          @db.Decimal(14, 2)
+  cashVariance     Decimal?          @db.Decimal(14, 2)
+  tenderSummary    Json?
+  notes            String?
+  openedAt         DateTime          @default(now())
+  closedAt         DateTime?
+
+  branch           Branch            @relation(fields: [branchId], references: [id])
+  openedBy         User              @relation("ShiftOpenedBy", fields: [openedByUserId], references: [id])
+  closedBy         User?             @relation("ShiftClosedBy", fields: [closedByUserId], references: [id])
+  orders           Order[]
+  payments         Payment[]
+  cashDrawerEvents CashDrawerEvent[]
+
+  @@index([branchId, status, openedAt])
+}
+
+model CashDrawerEvent {
+  id               String              @id @default(uuid())
+  shiftId          String
+  branchId         String
+  userId           String
+  type             CashDrawerEventType
+  reason           String?
+  approvedByUserId String?
+  amount           Decimal?            @db.Decimal(14, 2)
+  createdAt        DateTime            @default(now())
+
+  shift            Shift               @relation(fields: [shiftId], references: [id])
+  branch           Branch              @relation(fields: [branchId], references: [id])
+  user             User                @relation("CashDrawerEventUser", fields: [userId], references: [id])
+  approvedBy       User?               @relation("CashDrawerEventApprover", fields: [approvedByUserId], references: [id])
+
+  @@index([branchId, createdAt])
+  @@index([shiftId])
+}
+
+model BillPrintLog {
+  id                String        @id @default(uuid())
+  orderId           String
+  branchId          String
+  userId            String
+  printType         BillPrintType
+  printSeq          Int
+  orderTotalAtPrint Decimal       @db.Decimal(14, 2)
+  approvedByUserId  String?
+  createdAt         DateTime      @default(now())
+
+  order             Order         @relation(fields: [orderId], references: [id])
+  branch            Branch        @relation(fields: [branchId], references: [id])
+  user              User          @relation("BillPrintLogUser", fields: [userId], references: [id])
+  approvedBy        User?         @relation("BillPrintLogApprover", fields: [approvedByUserId], references: [id])
+
+  @@index([orderId, printType])
+  @@index([branchId, createdAt])
+}
+
+model OverrideApproval {
+  id                String         @id @default(uuid())
+  branchId          String
+  action            OverrideAction
+  resourceType      String
+  resourceId        String
+  constraintHash    String
+  reason            String
+  requestedByUserId String
+  approvedByUserId  String
+  expiresAt         DateTime
+  usedAt            DateTime?
+  createdAt         DateTime       @default(now())
+
+  branch            Branch         @relation(fields: [branchId], references: [id])
+  requestedBy       User           @relation("OverrideApprovalRequester", fields: [requestedByUserId], references: [id])
+  approvedBy        User           @relation("OverrideApprovalApprover", fields: [approvedByUserId], references: [id])
+
+  @@index([branchId, createdAt])
+  @@index([expiresAt])
+}
+
+model VoidReason {
+  id                 String      @id @default(uuid())
+  branchId           String?
+  code               String
+  label              String
+  restoresInventory  Boolean     @default(false)
+  requiresManagerPin Boolean     @default(true)
+  isActive           Boolean     @default(true)
+  createdAt          DateTime    @default(now())
+
+  branch             Branch?     @relation(fields: [branchId], references: [id])
+  orderItems         OrderItem[]
+
+  @@unique([branchId, code])
+}
+
+model IdempotencyRecord {
+  id             String           @id @default(uuid())
+  scope          String
+  idempotencyKey String
+  userId         String?
+  requestHash    String
+  state          IdempotencyState @default(IN_PROGRESS)
+  statusCode     Int?
+  responseBody   Json?
+  createdAt      DateTime         @default(now())
+  expiresAt      DateTime
+
+  @@unique([scope, idempotencyKey])
+  @@index([expiresAt])
+}
+
+model RateLimitBucket {
+  key         String   @id
+  count       Int      @default(0)
+  windowStart DateTime
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+}
+
+// --- CASHFLOW, ACCOUNTING & SETTINGS ---
+
+model CashEntry {
+  id              String          @id @default(uuid())
+  branchId        String
+  code            String
+  type            CashEntryType
+  category        String
+  partner         String
+  amount          Decimal         @db.Decimal(14, 2)
+  createdDate     String
+  note            String?
+  status          CashEntryStatus @default(ACTIVE)
+  orderId         String?
+  userId          String?
+  reversesEntryId String?         @unique
+  createdAt       DateTime        @default(now())
+
+  branch          Branch          @relation(fields: [branchId], references: [id])
+  order           Order?          @relation(fields: [orderId], references: [id])
+  reversesEntry   CashEntry?      @relation("CashEntryReversal", fields: [reversesEntryId], references: [id])
+  reversedBy      CashEntry?      @relation("CashEntryReversal")
+
+  @@unique([branchId, code])
+  @@index([branchId, type, status])
+  @@index([orderId])
+}
+
+model AccountingEntry {
+  id        String   @id @default(uuid())
+  branchId  String
+  doc       String
+  debit     String
+  credit    String
+  amount    Decimal  @db.Decimal(14, 2)
+  note      String
+  orderId   String?
+  createdAt DateTime @default(now())
+
+  branch    Branch   @relation(fields: [branchId], references: [id])
+  order     Order?   @relation(fields: [orderId], references: [id])
+
+  @@index([branchId, createdAt])
+  @@index([orderId])
+}
+
+model BranchSetting {
+  id        String   @id @default(uuid())
+  branchId  String
+  group     String
+  key       String
+  name      String
+  value     String
+  enabled   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  branch    Branch   @relation(fields: [branchId], references: [id])
+
+  @@unique([branchId, key])
+  @@index([branchId, group])
+}
+
+// --- PROMOTIONS ---
+
+model Promotion {
+  id            String            @id @default(uuid())
+  branchId      String?
+  code          String
+  name          String
+  scope         String            @default("Theo hóa đơn")
+  discountType  String            @default("PERCENT")
+  discountValue Decimal           @default(0) @db.Decimal(14, 2)
+  status        String            @default("Đang chạy")
+  rules         Json              // Conditions & Actions
+  stackingRule  String            @default("EXCLUSIVE") // EXCLUSIVE, STACKABLE
+  priority      Int               @default(0)
+  startDate     DateTime
+  endDate       DateTime?
+  branch        Branch?           @relation(fields: [branchId], references: [id])
+  branches      BranchPromotion[]
+
+  @@unique([branchId, code])
+  @@index([code])
+}
+
+model BranchPromotion {
+  branchId    String
+  promotionId String
+  branch      Branch    @relation(fields: [branchId], references: [id])
+  promotion   Promotion @relation(fields: [promotionId], references: [id])
+
+  @@id([branchId, promotionId])
+  @@index([promotionId])
+}
+
+// --- AUDIT & SYSTEM ---
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  branchId  String?
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  oldValue  Json?
+  newValue  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  branch    Branch?  @relation(fields: [branchId], references: [id])
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([branchId, createdAt])
+  @@index([entity, entityId])
+  @@index([userId])
+}
+
+// --- ENUMS ---
+
+enum AuthChannel {
+  ADMIN
+  POS
+}
+
+enum SaleChannel {
+  DINE_IN
+  TAKE_AWAY
+  DELIVERY
+}
+
+enum CashEntryType {
+  INCOME
+  EXPENSE
+}
+
+enum CashEntryStatus {
+  ACTIVE
+  CANCELLED
+}
+
+enum Role {
+  ADMIN
+  MANAGER
+  CASHIER
+  WAITER
+  CHEF
+}
+
+enum TableStatus {
+  AVAILABLE
+  OCCUPIED
+}
+
+enum KitchenStation {
+  HOT
+  COLD
+  BAR
+}
+
+enum OrderStatus {
+  PENDING
+  PREPARING
+  SERVED
+  COMPLETED
+  CANCELLED
+}
+
+enum PayStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+  MOMO
+  VNPAY
+  APPLE_PAY
+  VIETQR
+  DEBT
+  OTHER
+}
+
+enum ItemStatus {
+  PENDING
+  PREPARING
+  READY
+  SERVED
+  CANCELLED
+}
+
+enum PaymentProvider {
+  MOMO
+  VNPAY
+  CASH
+  CARD
+  TRANSFER
+  VIETQR
+  DEBT
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+  REVIEWED
+}
+
+enum CashDrawerEventType {
+  OPEN_SALE
+  NO_SALE
+  PAY_IN
+  PAY_OUT
+  CASH_DROP
+}
+
+enum BillPrintType {
+  PRE_BILL
+  RECEIPT
+  REPRINT
+  KITCHEN_VOID
+}
+
+enum OverrideAction {
+  DISCOUNT_OVERRIDE
+  ITEM_VOID
+  PRICE_OVERRIDE
+  PAID_REFUND
+  NO_SALE_DRAWER
+  REPRINT_OVERRIDE
+  CANCEL_ORDER
+}
+
+enum CourseHoldState {
+  NONE
+  HELD
+  FIRED
+}
+
+enum IdempotencyState {
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Payment {
+  id               String          @id @default(uuid())
+  orderId          String
+  shiftId          String?
+  recordedByUserId String?
+  provider         PaymentProvider
+  status           PaymentStatus   @default(INITIATED)
+  amount           Decimal         @db.Decimal(14, 2)
+  currency         String          @default("VND")
+  idempotencyKey   String          @unique
+  providerRef      String?
+  payUrl           String?
+  qrCode           String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  order            Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  shift            Shift?          @relation(fields: [shiftId], references: [id])
+  recordedBy       User?           @relation("PaymentRecordedBy", fields: [recordedByUserId], references: [id])
+  events           PaymentEvent[]
+
+  @@index([orderId, status])
+  @@index([provider, providerRef])
+  @@index([shiftId])
+}
+
+model PaymentEvent {
+  id               String          @id @default(uuid())
+  paymentId        String?
+  provider         PaymentProvider
+  providerEventRef String?
+  signatureOk      Boolean         @default(false)
+  rawBody          String
+  headers          Json?
+  createdAt        DateTime        @default(now())
+  payment          Payment?        @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerEventRef])
+  @@index([paymentId])
+}
