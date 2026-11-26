@@ -1441,3 +1441,725 @@ export default function SmartOrderingClient({ qrToken }: { qrToken: string }) {
                     ? "Đang tạo mã VietQR..."
                     : "Thanh toán VietQR (Chuyển khoản QR)"}
                 </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void payOrder("MOMO")}
+                    disabled={payingProvider !== null}
+                    className="rounded-xl bg-[#a50064] px-3 py-2.5 text-xs sm:text-sm font-bold text-white hover:opacity-95 disabled:opacity-50 transition"
+                  >
+                    {payingProvider === "MOMO" ? "Đang chuyển MoMo..." : "Ví MoMo"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void payOrder("VNPAY")}
+                    disabled={payingProvider !== null}
+                    className="rounded-xl bg-[#0066cc] px-3 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50 transition"
+                  >
+                    {payingProvider === "VNPAY" ? "Đang chuyển VNPay..." : "VNPay"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Menu Section with Sticky Search & Categories */}
+        <section
+          ref={menuSectionRef}
+          className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-clip"
+        >
+          <div className="p-4 pb-2">
+            <h2 className="text-lg font-black text-slate-900">Thực đơn</h2>
+            <p className="text-xs text-slate-600">
+              Chọn món, tùy chọn topping &amp; ghi chú riêng. Gọi thêm món sẽ cộng dồn vào đơn tại
+              bàn.
+            </p>
+          </div>
+
+          {/* Sticky Search Bar + Category Filter Pills */}
+          <div className="sticky top-16 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-100 px-4 py-3 space-y-2.5">
+            <div className="relative">
+              <Search
+                size={15}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm món ăn, đồ uống..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0066cc] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {categories.map((category) => (
+                <button
+                  key={category}
+                  type="button"
+                  onClick={() => setActiveCategory(category)}
+                  className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                    activeCategory === category
+                      ? "bg-[#0066cc] text-white shadow-xs"
+                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {category === "all" ? "Tất cả" : category}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Products List */}
+          <div className="p-4 space-y-3">
+            {filteredProducts.length === 0 ? (
+              <div className="py-10 text-center text-sm text-slate-500">
+                Không tìm thấy món phù hợp với từ khóa hoặc danh mục đã chọn.
+              </div>
+            ) : (
+              filteredProducts.map((product) => {
+                const variants = product.variants ?? [];
+                if (variants.length === 0) return null;
+
+                const availableVariants = variants.filter((v) => v.isAvailable !== false);
+                const isSoldOut = availableVariants.length === 0;
+                const minPrice = Math.min(
+                  ...(availableVariants.length > 0 ? availableVariants : variants).map((v) =>
+                    toNumber(v.price, 0),
+                  ),
+                );
+                const stationKey = product.kitchenStation ?? product.station ?? "HOT";
+                const needsPicker = productNeedsPicker(product);
+                const inCartCount = qtyByProductId.get(product.id) ?? 0;
+
+                return (
+                  <div
+                    key={product.id}
+                    className={`rounded-xl border p-3.5 transition ${
+                      isSoldOut
+                        ? "border-slate-200 bg-slate-50/70 opacity-70"
+                        : "border-slate-200 bg-white hover:border-blue-300"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div
+                        className={`min-w-0 flex-1 ${!isSoldOut ? "cursor-pointer" : ""}`}
+                        onClick={() => {
+                          if (!isSoldOut) openProductPicker(product);
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900 break-words">
+                            {product.name}
+                          </span>
+                          {isSoldOut && (
+                            <span className="rounded-md bg-rose-100 border border-rose-200 px-2 py-0.5 text-[11px] font-black text-rose-700">
+                              Tạm hết
+                            </span>
+                          )}
+                          {inCartCount > 0 && (
+                            <span className="rounded-full bg-[#0066cc] px-2 py-0.5 text-[11px] font-black text-white">
+                              Trong giỏ: {inCartCount}
+                            </span>
+                          )}
+                        </div>
+
+                        {product.description && (
+                          <p className="mt-1 text-xs text-slate-600 line-clamp-2">
+                            {product.description}
+                          </p>
+                        )}
+
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                          <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                            {STATION_VI[stationKey] ?? stationKey}
+                          </span>
+                          <span className="font-black text-[#0066cc] text-sm">
+                            {variants.length > 1 ? `Từ ${formatVnd(minPrice)}` : formatVnd(minPrice)}
+                          </span>
+                          {(product.modifierGroups?.length ?? 0) > 0 && (
+                            <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-[#0052a3]">
+                              Có tùy chọn
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isSoldOut ? (
+                          <span className="rounded-xl bg-slate-200 px-3 py-2 text-xs font-bold text-slate-500">
+                            Tạm hết
+                          </span>
+                        ) : needsPicker ? (
+                          <button
+                            type="button"
+                            onClick={() => openProductPicker(product)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-[#0066cc] px-3.5 py-2 text-xs font-black text-white hover:bg-[#0052a3] transition"
+                          >
+                            <Plus size={14} />
+                            Chọn
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openProductPicker(product)}
+                              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+                              title="Thêm ghi chú riêng cho món"
+                            >
+                              Ghi chú
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Thêm ${product.name}`}
+                              onClick={() => addSimpleProductToCart(product)}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0066cc] text-white hover:bg-[#0052a3] transition"
+                            >
+                              <Plus size={16} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </main>
+
+      {/* ===================== STICKY CART BAR + EXPANDABLE PRICING DRAWER ===================== */}
+      <div className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-sm shadow-[0_-6px_24px_rgba(15,23,42,0.12)]">
+        {/* Expandable Cart & Transparent Pricing Preview */}
+        {cartDrawerOpen && resolvedCartLines.length > 0 && (
+          <div className="mx-auto max-w-3xl border-b border-slate-200 bg-slate-50/95 px-4 py-3 max-h-[55vh] overflow-y-auto space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-black uppercase tracking-wider text-slate-700">
+                Giỏ hàng đang chọn ({cartItemCount} món)
+              </div>
+              <button
+                type="button"
+                onClick={() => setCartDrawerOpen(false)}
+                className="text-xs font-bold text-slate-600 hover:text-slate-900"
+              >
+                Thu gọn
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {resolvedCartLines.map((line) => (
+                <div
+                  key={line.key}
+                  className={`rounded-xl border p-3 bg-white ${
+                    line.isUnavailable ? "border-rose-300 bg-rose-50/60" : "border-slate-200"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-slate-900 break-words">
+                        {line.productName}
+                        {line.variantName ? (
+                          <span className="ml-1 text-xs font-semibold text-slate-600">
+                            ({line.variantName})
+                          </span>
+                        ) : null}
+                      </div>
+                      {line.modifiers.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {line.modifiers.map((m) => (
+                            <span
+                              key={`${line.key}-${m.id}`}
+                              className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                m.isAvailable
+                                  ? "bg-blue-50 text-[#0052a3]"
+                                  : "bg-rose-100 text-rose-700 line-through"
+                              }`}
+                            >
+                              + {m.name}
+                              {m.extraPrice > 0 ? ` (${formatVnd(m.extraPrice)})` : ""}
+                              {!m.isAvailable ? " [Tạm hết]" : ""}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {line.note && (
+                        <div className="mt-1 text-xs font-semibold text-amber-800">
+                          Ghi chú: {line.note}
+                        </div>
+                      )}
+                      {line.isUnavailable && (
+                        <div className="mt-1 text-xs font-bold text-rose-700">
+                          Món hoặc tùy chọn vừa tạm hết, vui lòng xóa khỏi giỏ.
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-black text-slate-900">
+                        {formatVnd(line.unitPrice * line.quantity)}
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Giảm ${line.productName}`}
+                          onClick={() => updateCartLineQty(line.key, -1)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                        >
+                          <Minus size={13} />
+                        </button>
+                        <span className="w-6 text-center text-xs font-black">{line.quantity}</span>
+                        <button
+                          type="button"
+                          aria-label={`Tăng ${line.productName}`}
+                          disabled={line.isUnavailable}
+                          onClick={() => updateCartLineQty(line.key, 1)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0066cc] text-white hover:bg-[#0052a3] disabled:opacity-40"
+                        >
+                          <Plus size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Xóa ${line.productName}`}
+                          onClick={() => removeCartLine(line.key)}
+                          className="ml-1 flex h-7 w-7 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Transparent Server-Matched Pricing Breakdown */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Tạm tính</span>
+                <span className="font-bold text-slate-900">{formatVnd(cartPricing.subtotal)}</span>
+              </div>
+              {cartPricing.serviceChargeAmount > 0 && (
+                <div className="flex items-center justify-between text-slate-600">
+                  <span>
+                    Phí phục vụ ({Math.round(cartPricing.serviceChargeRate * 1000) / 10}%)
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    {formatVnd(cartPricing.serviceChargeAmount)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between text-slate-600">
+                <span>
+                  Thuế VAT{cartPricing.taxInclusive ? " (đã bao gồm trong giá)" : ""}
+                </span>
+                <span className="font-bold text-slate-900">{formatVnd(cartPricing.taxTotal)}</span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-100 pt-1.5 text-sm font-black text-slate-900">
+                <span>Tổng dự kiến</span>
+                <span className="text-[#0066cc]">{formatVnd(cartPricing.grandTotal)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="mx-auto max-w-3xl px-4 py-3 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            disabled={cartItemCount === 0}
+            onClick={() => setCartDrawerOpen((prev) => !prev)}
+            className="min-w-0 flex-1 text-left disabled:opacity-60"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <ShoppingBag size={14} className="text-[#0066cc]" />
+              <span>{cartItemCount} món đang chọn</span>
+              {cartItemCount > 0 &&
+                (cartDrawerOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />)}
+            </div>
+            <div className="text-base sm:text-lg font-black text-slate-900 truncate">
+              Tổng dự kiến:{" "}
+              <span className="text-[#0066cc]">{formatVnd(cartPricing.grandTotal)}</span>
+            </div>
+            {cartItemCount > 0 && (
+              <div className="text-[11px] font-medium text-slate-500 truncate">
+                Tạm tính {formatVnd(cartPricing.subtotal)}
+                {cartPricing.serviceChargeAmount > 0
+                  ? ` · Phí PV ${formatVnd(cartPricing.serviceChargeAmount)}`
+                  : ""}
+                {cartPricing.taxTotal > 0
+                  ? ` · VAT ${formatVnd(cartPricing.taxTotal)}${cartPricing.taxInclusive ? " (đã gồm)" : ""}`
+                  : ""}
+              </div>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void placeOrder()}
+            disabled={!table || resolvedCartLines.length === 0 || submitting || hasUnavailableInCart}
+            className="shrink-0 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-45 transition shadow-sm"
+          >
+            {submitting ? "Đang gửi..." : "Gửi order"}
+          </button>
+        </div>
+      </div>
+
+      {/* ===================== MODIFIER & VARIANT PICKER MODAL ===================== */}
+      {pickerProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 p-0 sm:p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Tùy chọn món ${pickerProduct.name}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPickerProductId(null);
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-slate-900 break-words">
+                  {pickerProduct.name}
+                </h3>
+                {pickerProduct.description && (
+                  <p className="mt-1 text-xs text-slate-600">{pickerProduct.description}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng hộp chọn món"
+                onClick={() => setPickerProductId(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Modal Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Variants Selector */}
+              {pickerProduct.variants.length > 1 && (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-slate-700">
+                      Kích cỡ / Biến thể
+                    </span>
+                    <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#0066cc]">
+                      Bắt buộc · Chọn 1
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {pickerProduct.variants.map((variant) => {
+                      const available = variant.isAvailable !== false;
+                      const isSelected = pickerSelectedVariant?.id === variant.id;
+                      return (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          disabled={!available}
+                          onClick={() => setPickerVariantId(variant.id)}
+                          className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                            !available
+                              ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                              : isSelected
+                                ? "border-[#0066cc] bg-blue-50/70 ring-1 ring-[#0066cc]"
+                                : "border-slate-200 bg-white hover:bg-slate-50"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                                isSelected
+                                  ? "border-[#0066cc] bg-[#0066cc]"
+                                  : "border-slate-300 bg-white"
+                              }`}
+                            >
+                              {isSelected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                            </span>
+                            <span className="text-sm font-bold truncate">
+                              {variant.name || variant.sku}
+                            </span>
+                            {!available && (
+                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-700">
+                                Tạm hết
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-sm font-black text-slate-900 shrink-0">
+                            {formatVnd(variant.price)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Modifier Groups */}
+              {(pickerProduct.modifierGroups ?? []).map((group) => {
+                const selectedIds = pickerSelectedByGroup[group.id] ?? [];
+                const selectedCount = selectedIds.length;
+                const needsMore = group.minSelect > 0 && selectedCount < group.minSelect;
+                const isSingle = group.maxSelect === 1;
+                const atCap = !isSingle && group.maxSelect >= 0 && selectedCount >= group.maxSelect;
+
+                return (
+                  <div key={group.id} className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-black uppercase tracking-wider text-slate-800">
+                          {group.name}
+                        </span>
+                        {needsMore && (
+                          <div className="text-[11px] font-bold text-rose-600 mt-0.5">
+                            Chọn tối thiểu {group.minSelect} (đã chọn {selectedCount})
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                          needsMore
+                            ? "bg-rose-100 text-rose-700"
+                            : group.minSelect > 0
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {group.minSelect > 0
+                          ? `Bắt buộc · Tối thiểu ${group.minSelect}${
+                              group.maxSelect > 0 ? `, tối đa ${group.maxSelect}` : ""
+                            }`
+                          : group.maxSelect === 1
+                            ? "Tùy chọn · Tối đa 1"
+                            : `Tùy chọn · Tối đa ${group.maxSelect}`}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {group.options.map((opt) => {
+                        const available = opt.isAvailable !== false;
+                        const isSelected = selectedIds.includes(opt.id);
+                        const disabledByCap = !isSelected && atCap;
+                        const disabled = !available || disabledByCap;
+
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => togglePickerModifier(group, opt)}
+                            className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                              !available
+                                ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                                : isSelected
+                                  ? "border-[#0066cc] bg-blue-50/70 ring-1 ring-[#0066cc]"
+                                  : disabledByCap
+                                    ? "border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed"
+                                    : "border-slate-200 bg-white hover:bg-slate-50"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center border ${
+                                  isSingle ? "rounded-full" : "rounded"
+                                } ${
+                                  isSelected
+                                    ? "border-[#0066cc] bg-[#0066cc] text-white"
+                                    : "border-slate-300 bg-white"
+                                }`}
+                              >
+                                {isSelected && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                                )}
+                              </span>
+                              <span className="text-sm font-semibold truncate">{opt.name}</span>
+                              {!available && (
+                                <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-700">
+                                  Tạm hết
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="text-xs font-bold text-slate-700 shrink-0">
+                              {toNumber(opt.extraPrice, 0) > 0
+                                ? `+${formatVnd(opt.extraPrice)}`
+                                : "Miễn phí"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Item-level Note */}
+              <div>
+                <label
+                  htmlFor="qr-picker-note"
+                  className="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5"
+                >
+                  Ghi chú cho bếp (không bắt buộc)
+                </label>
+                <input
+                  id="qr-picker-note"
+                  type="text"
+                  value={pickerNote}
+                  onChange={(e) => setPickerNote(e.target.value)}
+                  maxLength={200}
+                  placeholder="Ví dụ: Ít đá, không hành, để riêng nước sốt..."
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0066cc] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Modal Footer: Qty Stepper + Add to Cart */}
+            <div className="border-t border-slate-200 bg-slate-50 px-5 py-4 space-y-2.5">
+              {!pickerValidation.valid && pickerValidation.missingGroups.length > 0 && (
+                <div className="text-xs font-bold text-rose-600">
+                  Vui lòng hoàn tất: {pickerValidation.missingGroups.join(" · ")}
+                </div>
+              )}
+
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-2 py-1.5">
+                  <button
+                    type="button"
+                    aria-label="Giảm số lượng"
+                    disabled={pickerQty <= 1}
+                    onClick={() => setPickerQty((q) => Math.max(1, q - 1))}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-800 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    <Minus size={15} />
+                  </button>
+                  <span className="w-7 text-center text-sm font-black text-slate-900">
+                    {pickerQty}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Tăng số lượng"
+                    onClick={() => setPickerQty((q) => Math.min(50, q + 1))}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-800 hover:bg-slate-100"
+                  >
+                    <Plus size={15} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!pickerValidation.valid}
+                  onClick={confirmPickerAddToCart}
+                  className="flex-1 rounded-xl bg-[#0066cc] px-4 py-3 text-sm font-black text-white hover:bg-[#0052a3] disabled:opacity-45 disabled:cursor-not-allowed transition shadow-xs"
+                >
+                  Thêm vào giỏ · {formatVnd(pickerUnitPrice * pickerQty)}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================== REQUEST BILL MODAL ===================== */}
+      {billModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 p-0 sm:p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Yêu cầu tính tiền"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBillModalOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-black text-slate-900">Yêu cầu tính tiền</h3>
+                <p className="text-xs text-slate-600">
+                  Chọn hình thức thanh toán để nhân viên hỗ trợ nhanh nhất tại bàn {table?.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng hộp yêu cầu tính tiền"
+                onClick={() => setBillModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="qr-bill-note"
+                className="block text-xs font-bold text-slate-700 mb-1"
+              >
+                Ghi chú (không bắt buộc)
+              </label>
+              <input
+                id="qr-bill-note"
+                type="text"
+                value={billNote}
+                onChange={(e) => setBillNote(e.target.value)}
+                maxLength={250}
+                placeholder="Ví dụ: Xuất hóa đơn đỏ, cần tiền lẻ..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-[#0066cc] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={serviceBusy}
+                onClick={() => void sendServiceRequest("REQUEST_BILL_CASH", billNote)}
+                className="w-full flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50 transition"
+              >
+                <span>Gọi tính tiền · Tiền mặt</span>
+                <Receipt size={16} className="text-slate-500" />
+              </button>
+              <button
+                type="button"
+                disabled={serviceBusy}
+                onClick={() => void sendServiceRequest("REQUEST_BILL_CARD", billNote)}
+                className="w-full flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-900 hover:bg-slate-50 disabled:opacity-50 transition"
+              >
+                <span>Gọi tính tiền · Thẻ ngân hàng (POS)</span>
+                <CreditCard size={16} className="text-slate-500" />
+              </button>
+              <button
+                type="button"
+                disabled={serviceBusy}
+                onClick={() => void sendServiceRequest("REQUEST_BILL_VIETQR", billNote)}
+                className="w-full flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm font-bold text-[#0052a3] hover:bg-blue-100 disabled:opacity-50 transition"
+              >
+                <span>Gọi tính tiền · VietQR tại bàn</span>
+                <QrCode size={16} className="text-[#0066cc]" />
+              </button>
+            </div>
+
+            {activeOrder && activeBalanceDue > 0 && (
+              <div className="border-t border-slate-200 pt-3 space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Hoặc tự thanh toán Online ngay ({formatVnd(activeBalanceDue)})
+                </div>
+                <button
+                  type="button"
+                  disabled={payingProvider !== null}
+                  onClick={() => {
+                    setBillModalOpen(false);
+                    void payOrder("VIETQR");
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+                >
+                  <QrCode size={16} />
+                  Quét VietQR tự thanh toán ngay
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
