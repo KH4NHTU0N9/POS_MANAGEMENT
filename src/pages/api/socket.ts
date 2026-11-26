@@ -1,6 +1,6 @@
 import type { NextApiRequest } from "next";
 import type { NextApiResponseServerIO } from "@/types/next";
-import { initIO } from "@/lib/realtime";
+import { getIO, initIO } from "@/lib/realtime";
 
 export const config = {
   api: {
@@ -9,11 +9,12 @@ export const config = {
 };
 
 export default function handler(_req: NextApiRequest, res: NextApiResponseServerIO) {
-  if (!res.socket.server.io) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const httpServer = res.socket.server as any;
-    res.socket.server.io = initIO(httpServer);
+  let io = getIO();
+  if (!io && res.socket?.server) {
+    io = initIO(res.socket.server);
   }
-  res.end();
+  if (io && res.socket?.server && !res.socket.server.io) {
+    res.socket.server.io = io;
+  }
+  res.status(200).json({ ok: true, ready: true });
 }
-
