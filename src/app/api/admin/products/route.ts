@@ -1327,3 +1327,141 @@ export async function PATCH(request: Request) {
   }
 }
 
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteProductSchema, (url) => {
+    const id = url.searchParams.get("id");
+    return id ? { id } : undefined;
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const rawIds = "ids" in parsed.data ? parsed.data.ids : [parsed.data.id];
+  const ipAddress = getClientIp(request);
+
+  try {
+    const outcome = await prisma.$transaction(async (tx) => {
+      const [directVariants, productVariants] = await Promise.all([
+        tx.productVariant.findMany({
+          where: { id: { in: rawIds } },
+          select: { id: true, productId: true, sku: true },
+        }),
+        tx.productVariant.findMany({
+          where: { productId: { in: rawIds } },
+          select: { id: true, productId: true, sku: true },
+        }),
+      ]);
+
+      const variantMap = new Map<string, { id: string; productId: string; sku: string }>();
+      for (const v of [...directVariants, ...productVariants]) {
+        variantMap.set(v.id, v);
+      }
+
+      const targetVariants = [...variantMap.values()];
+      if (targetVariants.length === 0) {
+        throw new ApiHttpError(404, "Không tìm thấy hàng hóa cần xóa");
+      }
+
+      const variantIds = targetVariants.map((v) => v.id);
+      const affectedProductIds = [...new Set(targetVariants.map((v) => v.productId))];
+
+      const [orderedRefs, bomChildRefs] = await Promise.all([
+        tx.orderItem.findMany({
+          where: { variantId: { in: variantIds } },
+          select: { variantId: true },
+          distinct: ["variantId"],
+        }),
+        tx.bOM.findMany({
+          where: { childVariantId: { in: variantIds } },
+          select: { childVariantId: true },
+          distinct: ["childVariantId"],
+        }),
+      ]);
+
+      const protectedVariantIds = new Set<string>([
+        ...orderedRefs.map((r) => r.variantId),
+        ...bomChildRefs.map((r) => r.childVariantId).filter((x): x is string => Boolean(x)),
+      ]);
+
+      const deactivatedIds = variantIds.filter((vid) => protectedVariantIds.has(vid));
+      const deletedIds = variantIds.filter((vid) => !protectedVariantIds.has(vid));
+
+      if (deactivatedIds.length > 0) {
+        await tx.productVariant.updateMany({
+          where: { id: { in: deactivatedIds } },
+          data: { isActive: false },
+        });
+      }
+
+      if (deletedIds.length > 0) {
+        await tx.priceBookEntry.deleteMany({ where: { variantId: { in: deletedIds } } });
+        await tx.bOM.deleteMany({ where: { variantId: { in: deletedIds } } });
+        await tx.productVariant.deleteMany({ where: { id: { in: deletedIds } } });
+      }
+
+      for (const productId of affectedProductIds) {
+        const remainingVariants = await tx.productVariant.findMany({
+          where: { productId },
+          select: { id: true, isActive: true },
+        });
+
+        if (remainingVariants.length === 0) {
+          const groups = await tx.modifierGroup.findMany({
+            where: { productId },
+            select: { id: true },
+          });
+          if (groups.length > 0) {
+            await tx.modifierOption.deleteMany({
+              where: { modifierGroupId: { in: groups.map((g) => g.id) } },
+            });
+            await tx.modifierGroup.deleteMany({ where: { productId } });
+          }
+          await tx.product.delete({ where: { id: productId } });
+        } else if (remainingVariants.every((v) => !v.isActive)) {
+          await tx.product.update({
+            where: { id: productId },
+            data: { isActive: false },
+          });
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          branchId: auth.branchId,
+          userId: auth.userId,
+          action: "product.delete",
+          entity: "ProductVariant",
+          entityId: variantIds[0] ?? null,
+          newValue: toAuditJson({ deletedIds, deactivatedIds }),
+          ipAddress,
+        },
+      });
+
+      return { deletedIds, deactivatedIds };
+    });
+
+    const deletedCount = outcome.deletedIds.length;
+    const deactivatedCount = outcome.deactivatedIds.length;
+    const message =
+      deactivatedCount > 0 && deletedCount > 0
+        ? `Đã xóa ${deletedCount} mặt hàng và tự động tạm dừng ${deactivatedCount} mặt hàng đã phát sinh đơn hàng.`
+        : deactivatedCount > 0
+          ? `Đã tự động tạm dừng ${deactivatedCount} mặt hàng vì đã phát sinh lịch sử đơn hàng.`
+          : `Đã xóa ${deletedCount} mặt hàng khỏi danh mục.`;
+
+    return Response.json({
+      ok: true,
+      ...outcome,
+      deletedCount,
+      deactivatedCount,
+      message,
+    });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.products.DELETE");
+  }
+}
