@@ -748,3 +748,378 @@ export default function PromotionsPage() {
           </div>
         </div>
       </div>
+
+      {modalMode && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="promo-modal-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !saving) {
+              setModalMode(null);
+              setFormError(null);
+            }
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">Khuyến mại</div>
+                <h2 id="promo-modal-title" className="text-xl font-black text-slate-900">
+                  {modalMode === "create" ? "Thêm chương trình khuyến mại" : `Cập nhật ${form.code}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setModalMode(null);
+                  setFormError(null);
+                }}
+                aria-label="Đóng hộp thoại"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={(event) => void handleSubmit(event)} noValidate className="flex flex-col overflow-y-auto">
+              <div className="space-y-4 p-6">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                  >
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label htmlFor="promo-code" className="block text-xs font-bold uppercase text-slate-700">
+                      Mã chương trình <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="promo-code"
+                      required
+                      value={form.code}
+                      onChange={(e) => setForm((prev) => ({ ...prev, code: e.target.value }))}
+                      placeholder="VD: HAPPY50K"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold uppercase text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="promo-name" className="block text-xs font-bold uppercase text-slate-700">
+                      Tên chương trình <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="promo-name"
+                      required
+                      value={form.name}
+                      onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                      placeholder="VD: Giảm 50.000đ đơn từ 200K"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-discount-type" className="block text-xs font-bold uppercase text-slate-700">
+                      Loại giảm giá
+                    </label>
+                    <select
+                      id="promo-discount-type"
+                      value={form.discountType}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, discountType: e.target.value as DiscountType }))
+                      }
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      <option value="PERCENT">Phần trăm (%)</option>
+                      <option value="FIXED">Số tiền cố định (VND)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-discount-val" className="block text-xs font-bold uppercase text-slate-700">
+                      {form.discountType === "FIXED" ? "Số tiền giảm (VND)" : "Phần trăm giảm (%)"}{" "}
+                      <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="promo-discount-val"
+                      type="number"
+                      min={0}
+                      max={form.discountType === "FIXED" ? MAX_FIXED_VND : 100}
+                      step={form.discountType === "FIXED" ? 1000 : "any"}
+                      required
+                      value={form.discountValue}
+                      onChange={(e) => setForm((prev) => ({ ...prev, discountValue: e.target.value }))}
+                      placeholder={form.discountType === "FIXED" ? "VD: 50000" : "VD: 15"}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-scope" className="block text-xs font-bold uppercase text-slate-700">
+                      Phạm vi
+                    </label>
+                    <select
+                      id="promo-scope"
+                      value={form.scope}
+                      onChange={(e) => setForm((prev) => ({ ...prev, scope: e.target.value }))}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      {SCOPE_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-min-cart" className="block text-xs font-bold uppercase text-slate-700">
+                      Đơn tối thiểu (VND)
+                    </label>
+                    <input
+                      id="promo-min-cart"
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={form.minCartValue}
+                      onChange={(e) => setForm((prev) => ({ ...prev, minCartValue: e.target.value }))}
+                      placeholder="0"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-stacking" className="block text-xs font-bold uppercase text-slate-700">
+                      Quy tắc cộng dồn
+                    </label>
+                    <select
+                      id="promo-stacking"
+                      value={form.stackingRule}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, stackingRule: e.target.value as StackingRule }))
+                      }
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      <option value="EXCLUSIVE">Độc quyền (không cộng dồn)</option>
+                      <option value="STACKABLE">Cho phép cộng dồn</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-priority" className="block text-xs font-bold uppercase text-slate-700">
+                      Độ ưu tiên (0–1000)
+                    </label>
+                    <input
+                      id="promo-priority"
+                      type="number"
+                      min={0}
+                      max={1000}
+                      step={1}
+                      value={form.priority}
+                      onChange={(e) => setForm((prev) => ({ ...prev, priority: e.target.value }))}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-start" className="block text-xs font-bold uppercase text-slate-700">
+                      Ngày bắt đầu
+                    </label>
+                    <input
+                      id="promo-start"
+                      type="date"
+                      value={form.startDate}
+                      onChange={(e) => setForm((prev) => ({ ...prev, startDate: e.target.value }))}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-end" className="block text-xs font-bold uppercase text-slate-700">
+                      Ngày kết thúc (tùy chọn)
+                    </label>
+                    <input
+                      id="promo-end"
+                      type="date"
+                      value={form.endDate}
+                      onChange={(e) => setForm((prev) => ({ ...prev, endDate: e.target.value }))}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-tier" className="block text-xs font-bold uppercase text-slate-700">
+                      Hạng khách hàng (tùy chọn)
+                    </label>
+                    <select
+                      id="promo-tier"
+                      value={form.customerTier}
+                      onChange={(e) => setForm((prev) => ({ ...prev, customerTier: e.target.value }))}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      <option value="">Mọi khách hàng</option>
+                      <option value="Thường">Thường</option>
+                      <option value="VIP">VIP</option>
+                      <option value="Đối tác">Đối tác</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="promo-status" className="block text-xs font-bold uppercase text-slate-700">
+                      Trạng thái
+                    </label>
+                    <select
+                      id="promo-status"
+                      value={form.status}
+                      onChange={(e) => setForm((prev) => ({ ...prev, status: e.target.value }))}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      {STATUS_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+                  <label className="flex cursor-pointer items-start gap-2.5 text-sm font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={form.autoApply}
+                      onChange={(e) => setForm((prev) => ({ ...prev, autoApply: e.target.checked }))}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0066cc]"
+                    />
+                    <span>
+                      <strong>Tự động áp dụng trên POS (autoApply)</strong>
+                      <span className="block text-xs font-medium text-slate-600">
+                        Tự động khấu trừ khi đơn hàng đạt điều kiện mà không cần thu ngân nhập mã thủ công.
+                      </span>
+                    </span>
+                  </label>
+
+                  {isAdmin && (
+                    <label className="flex cursor-pointer items-start gap-2.5 text-sm font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.isGlobal}
+                        onChange={(e) => setForm((prev) => ({ ...prev, isGlobal: e.target.checked }))}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0066cc]"
+                      />
+                      <span>
+                        <strong>Áp dụng toàn hệ thống (HQ Global)</strong>
+                        <span className="block text-xs font-medium text-slate-600">
+                          Hiệu lực đồng thời trên tất cả các chi nhánh đang hoạt động.
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-6 py-4">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setModalMode(null);
+                    setFormError(null);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-5 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                  {saving ? "Đang lưu..." : "Lưu chương trình"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deletingRow && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="promo-delete-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deleting) {
+              setDeletingRow(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="promo-delete-title" className="text-lg font-black text-slate-900">
+                Xác nhận xóa khuyến mại
+              </h2>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingRow(null);
+                  setDeleteError(null);
+                }}
+                aria-label="Đóng hộp thoại"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-sm text-slate-700">
+              <p>
+                Bạn có chắc chắn muốn xóa chương trình{" "}
+                <strong className="font-black text-slate-900">
+                  {deletingRow.code} — {deletingRow.name}
+                </strong>
+                ? Thao tác này không thể hoàn tác.
+              </p>
+              {deleteError && (
+                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingRow(null);
+                  setDeleteError(null);
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleting && <Loader2 size={16} className="animate-spin" />}
+                {deleting ? "Đang xóa..." : "Xác nhận xóa"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
