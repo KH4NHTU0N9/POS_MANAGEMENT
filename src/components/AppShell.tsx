@@ -25,14 +25,18 @@ const NAV_ITEMS: readonly NavLinkItem[] = [
   { href: "/admin/invoices", label: "Hóa đơn", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/purchases", label: "Nhập hàng", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/purchase-returns", label: "Trả nhập", roles: ["ADMIN", "MANAGER"] },
+  { href: "/admin/suppliers", label: "Nhà cung cấp", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/stocktakes", label: "Kiểm kho", roles: ["ADMIN", "MANAGER"] },
+  { href: "/admin/transfers", label: "Chuyển kho", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/tables", label: "Phòng/Bàn", roles: ["ADMIN", "MANAGER"] },
+  { href: "/admin/reservations", label: "Đặt bàn", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/staff", label: "Nhân viên", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/promotions", label: "Khuyến mại", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/cashflow", label: "Sổ quỹ", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/branches", label: "Chi nhánh", roles: ["ADMIN"], permission: "admin.write" },
   { href: "/pos", label: "Bán hàng", roles: ["ADMIN", "MANAGER"] },
   { href: "/kds", label: "Bếp KDS", roles: ["ADMIN", "MANAGER"] },
+  { href: "/display", label: "Màn hình phụ", roles: ["ADMIN", "MANAGER"] },
   { href: "/admin/reports", label: "Báo cáo", roles: ["ADMIN", "MANAGER"], permission: "report.read" },
   { href: "/admin/audit", label: "Kiểm toán", roles: ["ADMIN", "MANAGER"], permission: "audit.read" },
   { href: "/admin/settings", label: "Thiết lập", roles: ["ADMIN", "MANAGER"], permission: "settings.read" },
@@ -216,14 +220,14 @@ export function AppShell({
           {/* Brand */}
           <Link href="/admin" className="flex items-center gap-2.5 shrink-0 group">
             <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center font-black text-[#0066cc] text-base shadow-md">
-              K
+              P
             </div>
             <div className="flex flex-col">
               <span className="font-black text-white leading-none tracking-tight text-base whitespace-nowrap">
-                KrinnT POS
+                POSmangement
               </span>
               <span className="text-[10px] font-bold text-white/90 uppercase tracking-[0.16em] mt-0.5 whitespace-nowrap">
-                Enterprise
+                F&amp;B Enterprise
               </span>
             </div>
           </Link>
@@ -373,12 +377,12 @@ export function AppShell({
             <div className="flex h-16 items-center justify-between bg-[#0066cc] px-4 text-white">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center font-black text-[#0066cc]">
-                  K
+                  P
                 </div>
                 <div className="flex flex-col">
-                  <span className="font-black leading-none text-sm">KrinnT POS</span>
+                  <span className="font-black leading-none text-sm">POSmangement</span>
                   <span className="text-[10px] font-bold text-white/90 uppercase tracking-widest mt-0.5">
-                    Enterprise
+                    F&amp;B Enterprise
                   </span>
                 </div>
               </div>
@@ -509,14 +513,14 @@ export function AppShell({
       <footer className="no-print mt-16 border-t border-slate-200 bg-white py-8 px-4 flex flex-col items-center gap-2 text-center">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-lg bg-[#0066cc] flex items-center justify-center font-black text-white text-xs">
-            K
+            P
           </div>
           <span className="text-xs text-slate-700 font-extrabold uppercase tracking-[0.2em]">
-            KrinnT POS Enterprise
+            POSmangement
           </span>
         </div>
         <div className="text-xs text-slate-600 font-medium">
-          © 2026 KrinnT POS Enterprise. Toàn bộ quyền được bảo lưu.
+          © 2026 POSmangement. Toàn bộ quyền được bảo lưu.
         </div>
       </footer>
     </div>

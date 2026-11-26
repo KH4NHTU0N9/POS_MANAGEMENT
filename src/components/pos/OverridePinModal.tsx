@@ -167,7 +167,7 @@ export function OverridePinModal({ request, onClose }: OverridePinModalProps) {
               autoFocus
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="manager@krinnt.vn hoặc 090..."
+              placeholder="manager@krinnt.local hoặc 090..."
               className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm font-medium text-slate-900"
             />
           </div>

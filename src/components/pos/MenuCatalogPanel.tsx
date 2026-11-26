@@ -221,54 +221,67 @@ export function MenuCatalogPanel({
                   type="button"
                   disabled={allSoldOut}
                   onClick={() => onProductClick(product)}
-                  className={`group relative flex min-h-34 flex-col rounded-xl border p-2.5 text-left shadow-xs transition ${
+                  className={`group relative flex min-h-44 flex-col overflow-hidden rounded-xl border text-left shadow-xs transition ${
                     allSoldOut
                       ? "cursor-not-allowed border-slate-200 bg-slate-100/90 opacity-75"
                       : "border-slate-200 bg-white hover:border-[#0066cc] hover:shadow-md"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-1.5">
-                    <div
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                        allSoldOut
-                          ? "bg-slate-200 text-slate-500"
-                          : "bg-blue-50 text-[#0066cc]"
-                      }`}
-                    >
-                      <ChefHat size={17} />
-                    </div>
-                    <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-black text-[#0066cc]">
+                  {/* Dish Thumbnail */}
+                  <div className="relative h-24 w-full shrink-0 overflow-hidden bg-slate-100">
+                    {product.imageUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={product.imageUrl}
+                        alt={product.name}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div
+                        className={`flex h-full w-full items-center justify-center ${
+                          allSoldOut
+                            ? "bg-slate-200 text-slate-500"
+                            : "bg-gradient-to-br from-blue-50 to-slate-100 text-[#0066cc]"
+                        }`}
+                      >
+                        <ChefHat size={24} />
+                      </div>
+                    )}
+                    <span className="absolute bottom-1.5 right-1.5 rounded-md bg-white/95 px-1.5 py-0.5 text-[11px] font-black text-[#0066cc] shadow-xs backdrop-blur-[2px]">
                       {formatVnd(firstAvailable?.price ?? product.price ?? 0)}
                     </span>
                   </div>
 
-                  <div className="mt-2 line-clamp-2 text-xs sm:text-sm font-bold text-slate-900">
-                    {product.name}
-                  </div>
-                  <div className="mt-0.5 text-[10px] font-semibold text-slate-500 truncate">
-                    {firstAvailable?.sku}
-                    {hasChoices ? " · Size/Topping" : ""}
-                  </div>
+                  <div className="flex flex-1 flex-col p-2.5">
+                    <div className="line-clamp-2 text-xs sm:text-sm font-bold text-slate-900">
+                      {product.name}
+                    </div>
+                    <div className="mt-0.5 text-[10px] font-semibold text-slate-500 truncate">
+                      {firstAvailable?.sku}
+                      {hasChoices ? " · Size/Topping" : ""}
+                    </div>
 
-                  <div className="mt-auto flex items-center justify-between gap-1 pt-2 text-[10px] font-bold uppercase text-slate-500">
-                    <span className="truncate">
-                      {station ? `${station} · ` : ""}
-                      {product.category}
-                    </span>
-                    {!allSoldOut && (
-                      <Plus
-                        size={15}
-                        className="shrink-0 text-slate-500 group-hover:text-[#0066cc]"
-                      />
+                    <div className="mt-auto flex items-center justify-between gap-1 pt-2 text-[10px] font-bold uppercase text-slate-500">
+                      <span className="truncate">
+                        {station ? `${station} · ` : ""}
+                        {product.category}
+                      </span>
+                      {!allSoldOut && (
+                        <Plus
+                          size={15}
+                          className="shrink-0 text-slate-500 group-hover:text-[#0066cc]"
+                        />
+                      )}
+                    </div>
+
+                    {/* Partial sold-out indicator */}
+                    {someSoldOut && (
+                      <span className="mt-1 inline-block w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-800">
+                        Một số size đã hết
+                      </span>
                     )}
                   </div>
-
-                  {/* Partial sold-out indicator */}
-                  {someSoldOut && (
-                    <span className="mt-1 inline-block w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-800">
-                      Một số size đã hết
-                    </span>
-                  )}
 
                   {/* Full Sold-Out (86) Disabled Overlay */}
                   {allSoldOut && (

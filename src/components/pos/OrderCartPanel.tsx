@@ -9,6 +9,7 @@ import {
   CopyPlus,
   Flame,
   Home,
+  Link2,
   Minus,
   MoreHorizontal,
   PauseCircle,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { formatVnd, toNumber } from "@/lib/format";
 import {
+  formatQty,
   parseNonNegativeNumber,
   type CourseHoldState,
   type DraftLine,
@@ -34,6 +36,7 @@ import {
   type PosPromotion,
   type PosTable,
   type PosVoidReason,
+  type QuickNoteItem,
   type ResolvedDraftLine,
 } from "./types";
 
@@ -48,6 +51,7 @@ type OrderCartPanelProps = {
   pricingPreview: OrderPricingPreviewResult;
   activePromotions: PosPromotion[];
   voidReasons: PosVoidReason[];
+  quickNotes?: QuickNoteItem[];
   selectedLineKey: string | null;
   visible: boolean;
   submittingOrder: boolean;
@@ -100,6 +104,7 @@ export function OrderCartPanel({
   pricingPreview,
   activePromotions,
   voidReasons,
+  quickNotes = [],
   selectedLineKey,
   visible,
   submittingOrder,
@@ -143,6 +148,20 @@ export function OrderCartPanel({
 
   const selectedDraftLine =
     selectedLineKey && activeDraft ? activeDraft.lines[selectedLineKey] ?? null : null;
+  const selectedResolvedDraftLine = selectedLineKey
+    ? draftLines.find((l) => l.lineKey === selectedLineKey) ?? null
+    : null;
+  const selectedLineQuickNotes = useMemo(() => {
+    if (!selectedResolvedDraftLine) return [];
+    const catId = selectedResolvedDraftLine.variant.product.categoryId;
+    return quickNotes
+      .filter((qn) => qn.isActive && (qn.categoryId === null || (catId && qn.categoryId === catId)))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label));
+  }, [quickNotes, selectedResolvedDraftLine]);
+
+  const linkedTableCount = activeOrder?.linkedTables?.length ?? 0;
+  const dineInLocationText =
+    activeOrder?.displayTableName || activeTable?.name || "Chưa chọn bàn";
 
   const { pricing, appliedPromotions, promoCode: resolvedPromoCode } = pricingPreview;
   const activePromoCode = activeDraft?.promoCode?.trim() || resolvedPromoCode || "";
@@ -178,11 +197,17 @@ export function OrderCartPanel({
               <Home size={15} className="shrink-0 text-[#0066cc]" />
               <span className="truncate">
                 {activeDraft?.mode === "DINE_IN"
-                  ? activeTable?.name ?? "Chưa chọn bàn"
+                  ? dineInLocationText
                   : activeDraft?.mode === "TAKE_AWAY"
                     ? "Bán nhanh · Mang đi"
                     : "Giao hàng"}
               </span>
+              {linkedTableCount > 1 && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-black text-indigo-800">
+                  <Link2 size={10} />
+                  Ghép {linkedTableCount} bàn
+                </span>
+              )}
               {activeOrder && (
                 <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-black text-[#0066cc]">
                   #{activeOrder.id.slice(0, 8).toUpperCase()}
@@ -343,7 +368,7 @@ export function OrderCartPanel({
         <div className="shrink-0 flex items-center justify-between gap-2 border-b border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-900">
           <span className="flex items-center gap-1.5 min-w-0">
             <AlertTriangle size={14} className="shrink-0 text-orange-600" />
-            <span className="truncate">Có {unsentItemCount} món chưa báo bếp</span>
+            <span className="truncate">Có {formatQty(unsentItemCount)} món chưa báo bếp</span>
           </span>
           <button
             type="button"
@@ -370,17 +395,23 @@ export function OrderCartPanel({
         {draftLines.length > 0 && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between px-1 text-[10px] font-black uppercase tracking-wider text-orange-700">
-              <span>Món mới chưa báo bếp ({unsentItemCount})</span>
+              <span>Món mới chưa báo bếp ({formatQty(unsentItemCount)})</span>
             </div>
 
             {draftLines.map((line) => {
-              const unitPriceWithMod =
-                toNumber(line.variant.price, 0) + toNumber(line.modifierExtraPrice, 0);
+              const basePrice =
+                line.customUnitPrice !== undefined && Number.isFinite(line.customUnitPrice)
+                  ? Math.max(0, line.customUnitPrice)
+                  : toNumber(line.variant.price, 0);
+              const unitPriceWithMod = basePrice + toNumber(line.modifierExtraPrice, 0);
               const lineFinal = Math.max(
                 0,
-                (unitPriceWithMod - toNumber(line.discount, 0)) * line.quantity,
+                Math.round((unitPriceWithMod - toNumber(line.discount, 0)) * line.quantity),
               );
               const isSelected = selectedLineKey === line.lineKey;
+              const isDecimal = Boolean(line.variant.product.allowDecimalQty);
+              const qtyStep = isDecimal ? 0.1 : 1;
+              const unitSuffix = isDecimal ? ` ${line.variant.product.unit || "kg"}` : "";
 
               return (
                 <div
@@ -402,6 +433,11 @@ export function OrderCartPanel({
                           {line.variant.product.name}
                           {line.variant.name ? ` (${line.variant.name})` : ""}
                         </span>
+                        {line.customUnitPrice !== undefined && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-900">
+                            Thời giá
+                          </span>
+                        )}
                         {line.course > 1 && (
                           <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-black text-indigo-800">
                             Món {line.course}
@@ -435,7 +471,7 @@ export function OrderCartPanel({
                       </div>
                       {line.discount > 0 && (
                         <div className="text-[10px] font-bold text-rose-600">
-                          -{formatVnd(line.discount * line.quantity)}
+                          -{formatVnd(Math.round(line.discount * line.quantity))}
                         </div>
                       )}
                     </div>
@@ -448,21 +484,25 @@ export function OrderCartPanel({
                         type="button"
                         aria-label={`Giảm số lượng ${line.variant.product.name}`}
                         onClick={() => {
-                          if (line.quantity <= 1) onRemoveLine(line.lineKey);
-                          else onUpdateLine(line.lineKey, { quantity: line.quantity - 1 });
+                          const nextQty = Number((line.quantity - qtyStep).toFixed(3));
+                          if (nextQty <= (isDecimal ? 0.04 : 0)) onRemoveLine(line.lineKey);
+                          else onUpdateLine(line.lineKey, { quantity: nextQty });
                         }}
                         className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
                       >
                         <Minus size={13} />
                       </button>
-                      <span className="w-6 text-center text-xs font-black text-slate-900">
-                        {line.quantity}
+                      <span className="min-w-8 px-1 text-center text-xs font-black text-slate-900 tabular-nums whitespace-nowrap">
+                        {formatQty(line.quantity)}
+                        {unitSuffix}
                       </span>
                       <button
                         type="button"
                         aria-label={`Tăng số lượng ${line.variant.product.name}`}
                         onClick={() =>
-                          onUpdateLine(line.lineKey, { quantity: line.quantity + 1 })
+                          onUpdateLine(line.lineKey, {
+                            quantity: Number((line.quantity + qtyStep).toFixed(3)),
+                          })
                         }
                         className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0066cc] text-white hover:bg-[#0052a3]"
                       >
@@ -573,6 +613,38 @@ export function OrderCartPanel({
               placeholder="Ghi chú bếp: ít đá, không hành..."
               className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-900"
             />
+            {selectedLineQuickNotes.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {selectedLineQuickNotes.slice(0, 10).map((qn) => {
+                  const tokens = selectedDraftLine.note
+                    .split(",")
+                    .map((t) => t.trim())
+                    .filter(Boolean);
+                  const active = tokens.some(
+                    (t) => t.toLowerCase() === qn.label.trim().toLowerCase(),
+                  );
+                  return (
+                    <button
+                      key={qn.id}
+                      type="button"
+                      onClick={() => {
+                        const nextTokens = active
+                          ? tokens.filter((t) => t.toLowerCase() !== qn.label.trim().toLowerCase())
+                          : [...tokens, qn.label.trim()];
+                        onUpdateLine(selectedLineKey, { note: nextTokens.join(", ") });
+                      }}
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition ${
+                        active
+                          ? "border-[#0066cc] bg-blue-50 text-[#0066cc]"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300"
+                      }`}
+                    >
+                      {qn.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -618,7 +690,11 @@ export function OrderCartPanel({
                             isCancelled ? "line-through text-slate-500" : "text-slate-900"
                           }`}
                         >
-                          {item.quantity} × {item.variant?.product?.name ?? "Món"}
+                          {formatQty(item.quantity)}
+                          {item.variant?.product?.allowDecimalQty
+                            ? ` ${item.variant.product.unit || "kg"}`
+                            : ""}{" "}
+                          × {item.variant?.product?.name ?? "Món"}
                           {item.variant?.name ? ` (${item.variant.name})` : ""}
                         </div>
 
@@ -643,7 +719,7 @@ export function OrderCartPanel({
                           isCancelled ? "line-through text-slate-400" : "text-slate-900"
                         }`}
                       >
-                        {formatVnd(item.quantity * unitPrice)}
+                        {formatVnd(Math.round(item.quantity * unitPrice))}
                       </span>
                     </div>
 
@@ -896,9 +972,17 @@ export function OrderCartPanel({
               <span className="font-bold text-slate-800">{formatVnd(pricing.surcharge)}</span>
             </div>
           )}
+          {toNumber(activeOrder?.pointsDiscount, 0) > 0 && (
+            <div className="flex justify-between text-indigo-700 font-semibold">
+              <span>Đổi điểm tích lũy</span>
+              <span>-{formatVnd(activeOrder!.pointsDiscount!)}</span>
+            </div>
+          )}
           <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 mt-1 text-base font-black text-slate-900">
             <span>Tổng cộng</span>
-            <span className="text-[#0066cc]">{formatVnd(pricing.grandTotal)}</span>
+            <span className="text-[#0066cc]">
+              {formatVnd(Math.max(0, pricing.grandTotal - toNumber(activeOrder?.pointsDiscount, 0)))}
+            </span>
           </div>
         </div>
 
@@ -968,7 +1052,11 @@ export function OrderCartPanel({
                   Hủy món đã gửi bếp
                 </h3>
                 <p className="mt-0.5 text-xs font-semibold text-slate-600">
-                  {voidTargetItem.quantity} × {voidTargetItem.variant?.product?.name}
+                  {formatQty(voidTargetItem.quantity)}
+                  {voidTargetItem.variant?.product?.allowDecimalQty
+                    ? ` ${voidTargetItem.variant.product.unit || "kg"}`
+                    : ""}{" "}
+                  × {voidTargetItem.variant?.product?.name}
                 </p>
               </div>
               <button

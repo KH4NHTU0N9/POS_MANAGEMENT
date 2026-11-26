@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftRight,
+  CalendarClock,
   Clock3,
+  Link2,
   RefreshCw,
   Table2,
   Users,
@@ -11,16 +13,20 @@ import {
 import { formatVnd } from "@/lib/format";
 import {
   formatElapsedTimer,
+  formatQty,
   isActiveUnpaidOrder,
   isUnapprovedQrOrder,
+  orderHasTable,
   type DraftSale,
   type PosOrder,
+  type PosReservation,
   type PosTable,
 } from "./types";
 
 type TableFloorPanelProps = {
   tables: PosTable[];
   orders: PosOrder[];
+  reservations?: PosReservation[];
   drafts: DraftSale[];
   activeDraft: DraftSale | undefined;
   loadingData: boolean;
@@ -33,6 +39,7 @@ type TableFloorPanelProps = {
 export function TableFloorPanel({
   tables,
   orders,
+  reservations = [],
   drafts,
   activeDraft,
   loadingData,
@@ -65,13 +72,30 @@ export function TableFloorPanel({
   const activeOrdersByTable = useMemo(() => {
     const map = new Map<string, PosOrder[]>();
     for (const order of orders) {
-      if (!order.tableId || !isActiveUnpaidOrder(order)) continue;
-      const list = map.get(order.tableId) ?? [];
-      list.push(order);
-      map.set(order.tableId, list);
+      if (!isActiveUnpaidOrder(order)) continue;
+      for (const table of tables) {
+        if (!orderHasTable(order, table.id)) continue;
+        const list = map.get(table.id) ?? [];
+        if (!list.some((o) => o.id === order.id)) {
+          list.push(order);
+          map.set(table.id, list);
+        }
+      }
     }
     return map;
-  }, [orders]);
+  }, [orders, tables]);
+
+  const upcomingReservationByTable = useMemo(() => {
+    const map = new Map<string, PosReservation>();
+    for (const r of reservations) {
+      if (!r.tableId) continue;
+      if (r.status !== "PENDING" && r.status !== "CONFIRMED") continue;
+      if (!map.has(r.tableId)) {
+        map.set(r.tableId, r);
+      }
+    }
+    return map;
+  }, [reservations]);
 
   const unsentDraftQtyByTable = useMemo(() => {
     const map = new Map<string, number>();
@@ -189,6 +213,11 @@ export function TableFloorPanel({
               const unsentCount = unsentDraftQtyByTable.get(table.id) ?? 0;
               const hasPendingQr = tableOrders.some(isUnapprovedQrOrder);
               const occupied = table.status === "OCCUPIED" || tableOrders.length > 0;
+              const isLinkedGroup = Boolean(
+                primaryOrder?.linkedTables && primaryOrder.linkedTables.length > 1,
+              );
+              const linkedLabel = isLinkedGroup ? primaryOrder?.displayTableName : null;
+              const tableReservation = upcomingReservationByTable.get(table.id) ?? null;
 
               return (
                 <button
@@ -200,7 +229,9 @@ export function TableFloorPanel({
                       ? "border-[#0066cc] bg-blue-50 ring-2 ring-blue-100"
                       : occupied
                         ? "border-amber-300 bg-amber-50/70 hover:border-amber-400"
-                        : "border-slate-200 bg-white hover:border-blue-300"
+                        : tableReservation
+                          ? "border-indigo-300 bg-indigo-50/40 hover:border-indigo-400"
+                          : "border-slate-200 bg-white hover:border-blue-300"
                   }`}
                 >
                   {/* Top row: Icon + Capacity */}
@@ -225,6 +256,35 @@ export function TableFloorPanel({
                   <div className="mt-1.5 text-sm font-black text-slate-900 truncate">
                     {table.name}
                   </div>
+
+                  {/* Multi-table physical link badge (G9: T01 + T02) */}
+                  {linkedLabel && (
+                    <span className="mt-0.5 inline-flex w-fit max-w-full items-center gap-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-black text-indigo-800 truncate">
+                      <Link2 size={9} className="shrink-0" />
+                      <span className="truncate">{linkedLabel}</span>
+                    </span>
+                  )}
+
+                  {/* Upcoming Reservation Indicator (G1) */}
+                  {!occupied && tableReservation && (
+                    <span
+                      className={`mt-0.5 inline-flex w-fit max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-black truncate ${
+                        tableReservation.isOverdue
+                          ? "bg-rose-100 text-rose-800"
+                          : "bg-indigo-100 text-indigo-800"
+                      }`}
+                    >
+                      <CalendarClock size={9} className="shrink-0" />
+                      <span className="truncate">
+                        Đặt{" "}
+                        {new Date(tableReservation.reservedAt).toLocaleTimeString("vi-VN", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })}
+                      </span>
+                    </span>
+                  )}
 
                   {/* Elapsed timer + spend */}
                   {primaryOrder ? (
@@ -260,10 +320,10 @@ export function TableFloorPanel({
                   {/* Orange badge when unsent draft changes exist on this table */}
                   {unsentCount > 0 && (
                     <span
-                      title={`Có ${unsentCount} món chưa báo bếp`}
+                      title={`Có ${formatQty(unsentCount)} món chưa báo bếp`}
                       className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1.5 text-[10px] font-black text-white shadow-sm ring-2 ring-white"
                     >
-                      +{unsentCount}
+                      +{formatQty(unsentCount)}
                     </span>
                   )}
                 </button>

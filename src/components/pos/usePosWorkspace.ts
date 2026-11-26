@@ -8,7 +8,7 @@ import {
   resetSocketForSession,
   subscribeBfcacheResync,
 } from "@/lib/socketClient";
-import { toNumber } from "@/lib/format";
+import { getVnDateKey, toNumber } from "@/lib/format";
 import {
   buildDraftDiscountInput,
   buildOrderPricingPreview,
@@ -17,14 +17,18 @@ import {
   DEFAULT_SESSION_SETTINGS,
   extractApiCode,
   extractApiError,
+  getOrderLocationLabel,
   isActiveUnpaidOrder,
   isUnapprovedQrOrder,
   makeLineKey,
+  orderHasTable,
   playPaymentChime,
   readOfflineQueue,
   WALKIN_CUSTOMER,
   writeOfflineQueue,
   type CourseHoldState,
+  type DisplayItemPayload,
+  type DisplayStateClientPayload,
   type DraftLine,
   type DraftSale,
   type MobilePanel,
@@ -37,6 +41,7 @@ import {
   type PosOrderItem,
   type PosProduct,
   type PosPromotion,
+  type PosReservation,
   type PosSessionContext,
   type PosSessionSettings,
   type PosShift,
@@ -45,6 +50,7 @@ import {
   type PosVoidReason,
   type PrintBillMeta,
   type QrServiceRequestAlert,
+  type QuickNoteItem,
   type ResolvedDraftLine,
   type SaleMode,
   type ToastMessage,
@@ -87,11 +93,15 @@ type PosSnapshot = {
   tables: PosTable[] | null;
   orders: PosOrder[] | null;
   customers: PosCustomer[] | null;
+  quickNotes: QuickNoteItem[] | null;
+  reservations: PosReservation[] | null;
 };
 
 export function usePosWorkspace() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const draftCounterRef = useRef(1);
+  const lastDisplaySigRef = useRef<string>("");
+  const displayPaidCooldownUntilRef = useRef<number>(0);
 
   // Auth, Session Context & Core Data
   const [authUser, setAuthUser] = useState<PosAuthUser | null>(null);
@@ -101,7 +111,7 @@ export function usePosWorkspace() {
 
   const [branches, setBranches] = useState<PosBranch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("");
-  const [branchName, setBranchName] = useState<string>("KRINNT POS ENTERPRISE");
+  const [branchName, setBranchName] = useState<string>("POSmangement");
   const [fallbackTaxRate, setFallbackTaxRate] = useState<number>(0.08);
   const [settings, setSettings] = useState<PosSessionSettings>(DEFAULT_SESSION_SETTINGS);
   const [taxRules, setTaxRules] = useState<Record<string, number>>({});
@@ -113,6 +123,8 @@ export function usePosWorkspace() {
   const [products, setProducts] = useState<PosProduct[]>([]);
   const [orders, setOrders] = useState<PosOrder[]>([]);
   const [customerList, setCustomerList] = useState<PosCustomer[]>([WALKIN_CUSTOMER]);
+  const [quickNotes, setQuickNotes] = useState<QuickNoteItem[]>([]);
+  const [reservations, setReservations] = useState<PosReservation[]>([]);
   const [loadingData, setLoadingData] = useState(true);
 
   // Drafts & UI Panels
@@ -127,6 +139,9 @@ export function usePosWorkspace() {
   const [smtModalOpen, setSmtModalOpen] = useState(false);
   const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
   const [shiftDrawerOpen, setShiftDrawerOpen] = useState(false);
+  const [reservationDrawerOpen, setReservationDrawerOpen] = useState(false);
+  const [endOfDayModalOpen, setEndOfDayModalOpen] = useState(false);
+  const [openingDisplay, setOpeningDisplay] = useState(false);
   const [qrDrawerOpen, setQrDrawerOpen] = useState(false);
   const [offlineDrawerOpen, setOfflineDrawerOpen] = useState(false);
   const [overrideRequest, setOverrideRequest] = useState<OverridePromptRequest | null>(null);
@@ -190,7 +205,7 @@ export function usePosWorkspace() {
 
   const tableOrders = useMemo(() => {
     if (!activeDraft?.tableId || activeDraft.mode !== "DINE_IN") return [];
-    return orders.filter((o) => o.tableId === activeDraft.tableId && isActiveUnpaidOrder(o));
+    return orders.filter((o) => orderHasTable(o, activeDraft.tableId!) && isActiveUnpaidOrder(o));
   }, [activeDraft, orders]);
 
   const activeOrder = useMemo(() => {
@@ -215,6 +230,40 @@ export function usePosWorkspace() {
     if (authUser.permissions?.includes("menu.86")) return true;
     return authUser.role === "ADMIN" || authUser.role === "MANAGER" || authUser.role === "CHEF";
   }, [authUser]);
+
+  const canViewEndOfDay = useMemo(() => {
+    if (!authUser) return false;
+    if (
+      authUser.permissions?.includes("report.read") ||
+      authUser.permissions?.includes("shift.manage")
+    ) {
+      return true;
+    }
+    return (
+      authUser.role === "ADMIN" || authUser.role === "MANAGER" || authUser.role === "CASHIER"
+    );
+  }, [authUser]);
+
+  const activeReservationCount = useMemo(
+    () =>
+      reservations.filter((r) => r.status === "PENDING" || r.status === "CONFIRMED").length,
+    [reservations],
+  );
+
+  const reservationAlertCount = useMemo(
+    () =>
+      reservations.filter(
+        (r) =>
+          (r.status === "PENDING" || r.status === "CONFIRMED") &&
+          (r.isAlerting || r.isOverdue),
+      ).length,
+    [reservations],
+  );
+
+  const markDisplayPaidCooldown = useCallback(() => {
+    displayPaidCooldownUntilRef.current = Date.now() + 9000;
+    lastDisplaySigRef.current = "PAID_SERVER";
+  }, []);
 
   // Unified browser-safe pricing preview (exact VND parity with server calculateOrderTotalsInTx!)
   const pricingPreview = useMemo(
@@ -299,14 +348,20 @@ export function usePosWorkspace() {
         branchList[0]?.id ||
         "";
       const bq = resolvedBranch ? `?branchId=${encodeURIComponent(resolvedBranch)}` : "";
+      const todayKey = getVnDateKey();
+      const resvQuery = resolvedBranch
+        ? `?date=${encodeURIComponent(todayKey)}&branchId=${encodeURIComponent(resolvedBranch)}`
+        : `?date=${encodeURIComponent(todayKey)}`;
 
-      const [ctxRes, tRes, mRes, oRes, cRes, shiftRes] = await Promise.all([
+      const [ctxRes, tRes, mRes, oRes, cRes, shiftRes, qnRes, rsvRes] = await Promise.all([
         fetch(`/api/pos/session-context${bq}`, { credentials: "include" }).catch(() => null),
         fetch(`/api/tables${bq}`, { credentials: "include" }),
         fetch(`/api/menu${bq}`, { credentials: "include" }),
         fetch(`/api/orders${bq}`, { credentials: "include" }),
         fetch(`/api/admin/customers${bq}`, { credentials: "include" }).catch(() => null),
         fetch(`/api/pos/shifts${bq}`, { credentials: "include" }).catch(() => null),
+        fetch(`/api/admin/quick-notes${bq}`, { credentials: "include" }).catch(() => null),
+        fetch(`/api/pos/reservations${resvQuery}`, { credentials: "include" }).catch(() => null),
       ]);
 
       let nextProducts: PosProduct[] | null = null;
@@ -328,6 +383,8 @@ export function usePosWorkspace() {
           tables: [],
           orders: [],
           customers: [WALKIN_CUSTOMER],
+          quickNotes: [],
+          reservations: [],
         };
       }
 
@@ -384,6 +441,20 @@ export function usePosWorkspace() {
         ];
       }
 
+      let nextQuickNotes: QuickNoteItem[] | null = null;
+      if (qnRes && qnRes.ok) {
+        const qnData = (await qnRes.json().catch(() => ({}))) as { quickNotes?: QuickNoteItem[] };
+        nextQuickNotes = Array.isArray(qnData.quickNotes) ? qnData.quickNotes : [];
+      }
+
+      let nextReservations: PosReservation[] | null = null;
+      if (rsvRes && rsvRes.ok) {
+        const rsvData = (await rsvRes.json().catch(() => ({}))) as {
+          reservations?: PosReservation[];
+        };
+        nextReservations = Array.isArray(rsvData.reservations) ? rsvData.reservations : [];
+      }
+
       return {
         currentUser,
         branchList,
@@ -395,6 +466,8 @@ export function usePosWorkspace() {
         tables: nextTables,
         orders: nextOrders,
         customers: nextCustomers,
+        quickNotes: nextQuickNotes,
+        reservations: nextReservations,
       };
     },
     [selectedBranchId],
@@ -413,12 +486,14 @@ export function usePosWorkspace() {
       setTables([]);
       setOrders([]);
       setActiveShift(null);
+      setQuickNotes([]);
+      setReservations([]);
       return;
     }
 
     if (snap.sessionContext) {
       const ctx = snap.sessionContext;
-      setBranchName(ctx.branch.name || "KRINNT POS ENTERPRISE");
+      setBranchName(ctx.branch.name || "POSmangement");
       setFallbackTaxRate(toNumber(ctx.branch.taxRate, 0.08));
       setSettings(ctx.settings ?? DEFAULT_SESSION_SETTINGS);
       setTaxRules(ctx.taxRules ?? {});
@@ -442,6 +517,8 @@ export function usePosWorkspace() {
     if (snap.tables !== null) setTables(snap.tables);
     if (snap.orders !== null) setOrders(snap.orders);
     if (snap.customers !== null) setCustomerList(snap.customers);
+    if (snap.quickNotes !== null) setQuickNotes(snap.quickNotes);
+    if (snap.reservations !== null) setReservations(snap.reservations);
   }, []);
 
   const loadData = useCallback(
@@ -536,14 +613,25 @@ export function usePosWorkspace() {
         ? prev.map((o) => (o.id === full.id ? full : o))
         : [full, ...prev].slice(0, 150);
 
-      if (full.tableId && !isActiveUnpaidOrder(full)) {
-        const stillHasActive = nextList.some(
-          (o) => o.tableId === full.tableId && o.id !== full.id && isActiveUnpaidOrder(o),
-        );
-        if (!stillHasActive) {
-          setTables((tPrev) =>
-            tPrev.map((t) => (t.id === full.tableId ? { ...t, status: "AVAILABLE" } : t)),
-          );
+      if (!isActiveUnpaidOrder(full)) {
+        const involvedTableIds = new Set<string>();
+        if (full.tableId) involvedTableIds.add(full.tableId);
+        for (const lt of full.linkedTables ?? []) {
+          involvedTableIds.add(lt.id);
+        }
+        if (involvedTableIds.size > 0) {
+          const toFree = new Set<string>();
+          for (const tid of involvedTableIds) {
+            const stillHasActive = nextList.some(
+              (o) => orderHasTable(o, tid) && o.id !== full.id && isActiveUnpaidOrder(o),
+            );
+            if (!stillHasActive) toFree.add(tid);
+          }
+          if (toFree.size > 0) {
+            setTables((tPrev) =>
+              tPrev.map((t) => (toFree.has(t.id) ? { ...t, status: "AVAILABLE" } : t)),
+            );
+          }
         }
       }
       return nextList;
@@ -646,6 +734,17 @@ export function usePosWorkspace() {
     },
   );
 
+  const onReservationUpdatedEvent = useEffectEvent((incoming: PosReservation | null) => {
+    if (!incoming?.id) return;
+    if (getVnDateKey(incoming.reservedAt) !== getVnDateKey()) return;
+    setReservations((prev) => {
+      const next = [incoming, ...prev.filter((r) => r.id !== incoming.id)];
+      return next.sort(
+        (a, b) => new Date(a.reservedAt).getTime() - new Date(b.reservedAt).getTime(),
+      );
+    });
+  });
+
   // Realtime Socket.IO subscription using locked Wave 3 contract
   useEffect(() => {
     if (authRequired || !authUser || syncMode === "offline") return;
@@ -671,6 +770,7 @@ export function usePosWorkspace() {
       createdAt?: string;
     }) => onQrServiceRequestEvent(p);
     const handlePayment = (p: { orderId?: string; status?: string }) => onPaymentUpdatedEvent(p);
+    const handleReservation = (p: PosReservation) => onReservationUpdatedEvent(p);
 
     async function connect() {
       try {
@@ -686,6 +786,7 @@ export function usePosWorkspace() {
         socket.on("qr:order_pending", handleQrPending);
         socket.on("qr:service_request", handleQrService);
         socket.on("payment:updated", handlePayment);
+        socket.on("reservation:updated", handleReservation);
       } catch {
         // Best effort realtime
       }
@@ -702,9 +803,147 @@ export function usePosWorkspace() {
         activeSocket.off("qr:order_pending", handleQrPending);
         activeSocket.off("qr:service_request", handleQrService);
         activeSocket.off("payment:updated", handlePayment);
+        activeSocket.off("reservation:updated", handleReservation);
       }
     };
   }, [authRequired, authUser, effectiveBranchId, syncMode]);
+
+  // Debounced Customer Facing Display cart sync (G3)
+  useEffect(() => {
+    if (authRequired || !authUser || syncMode === "offline" || !effectiveBranchId) return;
+    if (checkoutOrderId) return; // Checkout modal manages PAYMENT/PAID display states
+
+    const activeServerItems: DisplayItemPayload[] = (activeOrder?.items ?? [])
+      .filter((item) => item.status !== "CANCELLED")
+      .map((item) => {
+        const qty = Math.max(0, Number(toNumber(item.quantity, 0).toFixed(3)));
+        const uPrice = Math.max(0, toNumber(item.unitPrice ?? item.variant?.price, 0));
+        return {
+          name: item.variant?.product?.name ?? "Sản phẩm",
+          variantName: item.variant?.name ?? null,
+          quantity: qty > 0 ? qty : 1,
+          unit: item.variant?.product?.unit ?? "Phần",
+          unitPrice: uPrice,
+          lineTotal: Math.round(qty * uPrice),
+          note:
+            [
+              item.itemModifiers?.length
+                ? item.itemModifiers.map((m) => m.nameSnapshot).join(", ")
+                : "",
+              item.note ?? "",
+            ]
+              .filter(Boolean)
+              .join(" | ") || null,
+        };
+      });
+
+    const unsentDisplayItems: DisplayItemPayload[] = draftLines.map((line) => {
+      const qty = Math.max(0, Number(toNumber(line.quantity, 0).toFixed(3)));
+      const baseP =
+        line.customUnitPrice !== undefined && Number.isFinite(line.customUnitPrice)
+          ? Math.max(0, line.customUnitPrice)
+          : Math.max(0, toNumber(line.variant.price, 0));
+      const uPrice = baseP + Math.max(0, toNumber(line.modifierExtraPrice, 0));
+      return {
+        name: line.variant.product.name,
+        variantName: line.variant.name ?? null,
+        quantity: qty > 0 ? qty : 1,
+        unit: line.variant.product.unit ?? "Phần",
+        unitPrice: uPrice,
+        lineTotal: Math.round(qty * uPrice),
+        note:
+          [
+            line.modifierNames.length > 0 ? line.modifierNames.join(", ") : "",
+            line.note.trim(),
+          ]
+            .filter(Boolean)
+            .join(" | ") || null,
+      };
+    });
+
+    const combinedItems = [...activeServerItems, ...unsentDisplayItems];
+
+    // Respect PAID celebration cooldown when cart just cleared after checkout
+    if (combinedItems.length === 0 && Date.now() < displayPaidCooldownUntilRef.current) {
+      return;
+    }
+
+    const pointsDiscount = Math.max(0, toNumber(activeOrder?.pointsDiscount, 0));
+    const displayPayload: DisplayStateClientPayload =
+      combinedItems.length > 0
+        ? {
+            mode: "CART",
+            branchName,
+            tableName: activeOrder
+              ? getOrderLocationLabel(activeOrder, activeDraft?.mode)
+              : activeDraft?.mode === "DINE_IN"
+                ? activeTable?.name ?? null
+                : activeDraft?.mode === "TAKE_AWAY"
+                  ? "Mang đi"
+                  : "Giao hàng",
+            orderCode: activeOrder ? `#${activeOrder.id.slice(0, 8).toUpperCase()}` : null,
+            customerName:
+              activeCustomer.id !== WALKIN_CUSTOMER.id ? activeCustomer.name : null,
+            items: combinedItems,
+            subtotal: pricingPreview.pricing.subtotal,
+            discount: pricingPreview.pricing.totalDiscount,
+            pointsDiscount,
+            serviceCharge: pricingPreview.pricing.serviceChargeAmount,
+            tax: pricingPreview.pricing.taxTotal,
+            totalAmount: Math.max(0, pricingPreview.pricing.grandTotal - pointsDiscount),
+          }
+        : {
+            mode: "IDLE",
+            branchName,
+            tableName: null,
+            orderCode: null,
+            customerName: null,
+            items: [],
+            subtotal: 0,
+            discount: 0,
+            pointsDiscount: 0,
+            serviceCharge: 0,
+            tax: 0,
+            totalAmount: 0,
+          };
+
+    const sig = JSON.stringify(displayPayload);
+    if (sig === lastDisplaySigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastDisplaySigRef.current = sig;
+      const endpoint = `/api/pos/display/state?branchId=${encodeURIComponent(effectiveBranchId)}`;
+      void fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          ...displayPayload,
+          updatedAt: new Date().toISOString(),
+        }),
+      }).catch(() => undefined);
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeCustomer.id,
+    activeCustomer.name,
+    activeDraft?.mode,
+    activeOrder,
+    activeTable?.name,
+    authRequired,
+    authUser,
+    branchName,
+    checkoutOrderId,
+    draftLines,
+    effectiveBranchId,
+    pricingPreview.pricing.grandTotal,
+    pricingPreview.pricing.serviceChargeAmount,
+    pricingPreview.pricing.subtotal,
+    pricingPreview.pricing.taxTotal,
+    pricingPreview.pricing.totalDiscount,
+    syncMode,
+  ]);
 
   // Draft Mutations
   function updateDraft(next: Partial<DraftSale>) {
@@ -758,8 +997,8 @@ export function usePosWorkspace() {
   // Table & Mode switching (CLEARS draft discount/surcharge/promo/customer/note to fix draft leak bug!)
   function handleSelectTable(tableId: string) {
     const targetOrder =
-      orders.find((o) => o.tableId === tableId && !o.splitParentOrderId && isActiveUnpaidOrder(o)) ??
-      orders.find((o) => o.tableId === tableId && isActiveUnpaidOrder(o)) ??
+      orders.find((o) => orderHasTable(o, tableId) && !o.splitParentOrderId && isActiveUnpaidOrder(o)) ??
+      orders.find((o) => orderHasTable(o, tableId) && isActiveUnpaidOrder(o)) ??
       null;
 
     updateDraft({
@@ -769,6 +1008,38 @@ export function usePosWorkspace() {
     });
     setSelectedLineKey(null);
     if (mobilePanel === "TABLES") setMobilePanel("MENU");
+  }
+
+  async function handleOpenCustomerDisplay() {
+    setOpeningDisplay(true);
+    try {
+      const url = effectiveBranchId
+        ? `/api/pos/display/token?branchId=${encodeURIComponent(effectiveBranchId)}`
+        : "/api/pos/display/token";
+      const res = await fetch(url, { credentials: "include" });
+      const body = (await res.json().catch(() => ({}))) as {
+        displayUrl?: string;
+        token?: string;
+        error?: string;
+      };
+      if (!res.ok || !body.displayUrl) {
+        showToast("error", extractApiError(body, "Không thể lấy mã ghép nối màn hình khách."));
+        return;
+      }
+      const win = window.open(body.displayUrl, "_blank", "noopener,noreferrer");
+      if (!win) {
+        showToast(
+          "info",
+          `Trình duyệt chặn popup. Hãy mở trực tiếp: ${body.displayUrl}`,
+        );
+      } else {
+        showToast("success", "Đã mở Màn hình hiển thị khách hàng ở tab mới!");
+      }
+    } catch {
+      showToast("error", "Không thể kết nối máy chủ để mở màn hình khách.");
+    } finally {
+      setOpeningDisplay(false);
+    }
   }
 
   function handleSelectMode(mode: SaleMode) {
@@ -789,6 +1060,7 @@ export function usePosWorkspace() {
   function addLineToCart(params: {
     variantId: string;
     quantity: number;
+    customUnitPrice?: number;
     note: string;
     course: number;
     holdState: CourseHoldState;
@@ -804,6 +1076,7 @@ export function usePosWorkspace() {
       course: params.course,
       holdState: params.holdState,
       seatLabel: params.seatLabel,
+      customUnitPrice: params.customUnitPrice,
       uniqueSuffix: params.forceNewLine ? Date.now().toString(36) : undefined,
     });
     setSelectedLineKey(lineKey);
@@ -811,16 +1084,22 @@ export function usePosWorkspace() {
       cur.map((d) => {
         if (d.id !== activeDraft.id) return d;
         const existing = d.lines[lineKey];
+        const nextQty = existing
+          ? Number((existing.quantity + params.quantity).toFixed(3))
+          : Number(params.quantity.toFixed(3));
         return {
           ...d,
           lines: {
             ...d.lines,
             [lineKey]: existing
-              ? { ...existing, quantity: existing.quantity + params.quantity }
+              ? { ...existing, quantity: nextQty }
               : {
                   lineKey,
                   variantId: params.variantId,
-                  quantity: params.quantity,
+                  quantity: nextQty,
+                  ...(params.customUnitPrice !== undefined
+                    ? { customUnitPrice: params.customUnitPrice }
+                    : {}),
                   note: params.note,
                   discount: 0,
                   course: params.course,
@@ -843,7 +1122,10 @@ export function usePosWorkspace() {
       return;
     }
     const hasChoices =
-      (product.variants?.length ?? 0) > 1 || (product.modifierGroups?.length ?? 0) > 0;
+      (product.variants?.length ?? 0) > 1 ||
+      (product.modifierGroups?.length ?? 0) > 0 ||
+      Boolean(product.allowDecimalQty) ||
+      Boolean(product.isOpenPrice);
     if (hasChoices) {
       setCustomizingProduct(product);
       return;
@@ -872,8 +1154,11 @@ export function usePosWorkspace() {
           showToast("error", `Mã SKU "${exactVariant.sku}" (${product.name}) hiện đã hết hàng.`);
           return;
         }
-        const requiresMod = (product.modifierGroups ?? []).some((g) => g.minSelect > 0);
-        if (requiresMod) {
+        const requiresModal =
+          (product.modifierGroups ?? []).some((g) => g.minSelect > 0) ||
+          Boolean(product.allowDecimalQty) ||
+          Boolean(product.isOpenPrice);
+        if (requiresModal) {
           setCustomizingProduct(product);
         } else {
           addLineToCart({
@@ -899,7 +1184,8 @@ export function usePosWorkspace() {
   function handleRepeatLine(line: ResolvedDraftLine) {
     addLineToCart({
       variantId: line.variantId,
-      quantity: 1,
+      quantity: line.variant.product.allowDecimalQty ? line.quantity : 1,
+      customUnitPrice: line.customUnitPrice,
       note: line.note,
       course: line.course,
       holdState: line.holdState,
@@ -944,7 +1230,10 @@ export function usePosWorkspace() {
 
     const serializedItems = draftLines.map((line) => ({
       variantId: line.variantId,
-      quantity: line.quantity,
+      quantity: Number(line.quantity.toFixed(3)),
+      ...(line.customUnitPrice !== undefined && Number.isFinite(line.customUnitPrice)
+        ? { unitPrice: Math.max(0, Math.round(line.customUnitPrice)) }
+        : {}),
       discount:
         line.discount > 0
           ? ({ type: "AMOUNT" as const, value: Math.round(line.discount * line.quantity) })
@@ -1551,6 +1840,8 @@ export function usePosWorkspace() {
       else if (printMeta) setPrintMeta(null);
       else if (customizingProduct) setCustomizingProduct(null);
       else if (smtModalOpen) setSmtModalOpen(false);
+      else if (reservationDrawerOpen) setReservationDrawerOpen(false);
+      else if (endOfDayModalOpen) setEndOfDayModalOpen(false);
       else if (shiftDrawerOpen) setShiftDrawerOpen(false);
       else if (qrDrawerOpen) setQrDrawerOpen(false);
       else if (offlineDrawerOpen) setOfflineDrawerOpen(false);
@@ -1585,6 +1876,10 @@ export function usePosWorkspace() {
     orders,
     setOrders,
     customerList,
+    quickNotes,
+    reservations,
+    activeReservationCount,
+    reservationAlertCount,
     loadingData,
     drafts,
     activeDraft,
@@ -1602,6 +1897,7 @@ export function usePosWorkspace() {
     printMeta,
     setPrintMeta,
     canManage86,
+    canViewEndOfDay,
     pricingPreview,
     checkoutPricingPreview,
     mobilePanel,
@@ -1616,6 +1912,11 @@ export function usePosWorkspace() {
     setSmtModalOpen,
     shiftDrawerOpen,
     setShiftDrawerOpen,
+    reservationDrawerOpen,
+    setReservationDrawerOpen,
+    endOfDayModalOpen,
+    setEndOfDayModalOpen,
+    openingDisplay,
     qrDrawerOpen,
     setQrDrawerOpen,
     offlineDrawerOpen,
@@ -1644,6 +1945,8 @@ export function usePosWorkspace() {
     addDraft,
     closeDraft,
     handleSelectTable,
+    handleOpenCustomerDisplay,
+    markDisplayPaidCooldown,
     handleSelectMode,
     handleSelectOrderOnTable,
     addLineToCart,

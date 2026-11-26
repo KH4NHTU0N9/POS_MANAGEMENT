@@ -8,6 +8,7 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  Gift,
   MonitorSmartphone,
   NotebookPen,
   Plus,
@@ -21,14 +22,21 @@ import {
 } from "lucide-react";
 import { formatVnd, toNumber } from "@/lib/format";
 import {
+  computeMaxRedeemablePoints,
+  DEFAULT_LOYALTY_CONFIG,
+  type LoyaltyConfig,
+} from "@/lib/pos/loyalty";
+import {
   buildDraftDiscountInput,
   createClientUuid,
   extractApiCode,
   extractApiError,
+  formatQty,
   getOrderLocationLabel,
   parseNonNegativeNumber,
   playPaymentChime,
   WALKIN_CUSTOMER,
+  type DisplayStateClientPayload,
   type DraftSale,
   type OrderPricingPreviewResult,
   type OverridePromptRequest,
@@ -61,6 +69,8 @@ type MultiTenderCheckoutModalProps = {
   customerList: PosCustomer[];
   selectedCustomerId: string;
   branchId: string;
+  branchName?: string;
+  loyaltyConfig?: LoyaltyConfig;
   onSelectCustomerId: (customerId: string) => void;
   onClose: () => void;
   onOpenPreBill: (orderId: string) => void;
@@ -99,6 +109,8 @@ export function MultiTenderCheckoutModal({
   customerList,
   selectedCustomerId,
   branchId,
+  branchName,
+  loyaltyConfig = DEFAULT_LOYALTY_CONFIG,
   onSelectCustomerId,
   onClose,
   onOpenPreBill,
@@ -114,10 +126,48 @@ export function MultiTenderCheckoutModal({
       .reduce((sum, p) => sum + Math.round(toNumber(p.amount, 0)), 0);
   }, [order.payments]);
 
-  const remainingDue = Math.max(0, grandTotal - alreadyPaid);
+  const realCustomerId =
+    selectedCustomerId && selectedCustomerId !== WALKIN_CUSTOMER.id ? selectedCustomerId : null;
+  const activeCustomer =
+    customerList.find((c) => c.id === selectedCustomerId) ?? WALKIN_CUSTOMER;
+
+  const existingPointsRedeemed = Math.max(0, order.pointsRedeemed ?? 0);
+  const existingPointsDiscount = Math.max(0, Math.round(toNumber(order.pointsDiscount, 0)));
+
+  const canRedeemPoints =
+    Boolean(realCustomerId) && activeCustomer.points > 0 && existingPointsRedeemed === 0;
+
+  const { maxRedeemablePoints, maxRedeemableAmount } = useMemo(
+    () =>
+      computeMaxRedeemablePoints({
+        orderTotal: grandTotal,
+        customerPoints: canRedeemPoints ? activeCustomer.points : 0,
+        config: loyaltyConfig,
+      }),
+    [activeCustomer.points, canRedeemPoints, grandTotal, loyaltyConfig],
+  );
+
+  const [pointsToRedeemRaw, setPointsToRedeemRaw] = useState<number>(0);
+  const effectivePointsToRedeem = canRedeemPoints
+    ? Math.min(Math.max(0, Math.floor(pointsToRedeemRaw)), maxRedeemablePoints)
+    : 0;
+  const previewPointsDiscount = Math.min(
+    grandTotal,
+    effectivePointsToRedeem * Math.round(loyaltyConfig.redeemVndPerPoint),
+  );
+  const appliedPointsDiscount =
+    existingPointsDiscount > 0 ? existingPointsDiscount : previewPointsDiscount;
+
+  const payableAfterPoints = Math.max(0, grandTotal - appliedPointsDiscount);
+  const remainingDue = Math.max(0, payableAfterPoints - alreadyPaid);
 
   const [tenders, setTenders] = useState<TenderRow[]>(() => [
-    { rowId: "t-1", method: "CASH", amount: remainingDue, reference: "" },
+    {
+      rowId: "t-1",
+      method: "CASH",
+      amount: Math.max(0, grandTotal - existingPointsDiscount - alreadyPaid),
+      reference: "",
+    },
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +177,82 @@ export function MultiTenderCheckoutModal({
 
   const idempotencyRef = useRef<{ sig: string; key: string } | null>(null);
   const chimePlayedRef = useRef(false);
+
+  function applyPointsChange(nextPoints: number) {
+    const clamped = Math.min(Math.max(0, Math.floor(nextPoints)), maxRedeemablePoints);
+    setPointsToRedeemRaw(clamped);
+    setError(null);
+    const nextPointsDisc = Math.min(
+      grandTotal,
+      clamped * Math.round(loyaltyConfig.redeemVndPerPoint),
+    );
+    const nextDue = Math.max(0, grandTotal - nextPointsDisc - alreadyPaid);
+    setTenders((prev) => {
+      if (prev.length === 1 && prev[0] && prev[0].method !== "DEBT") {
+        return [{ ...prev[0], amount: nextDue }];
+      }
+      return prev;
+    });
+  }
+
+  async function broadcastDisplayMode(
+    mode: "PAYMENT" | "CART",
+    paymentInfo?: {
+      qrUrl: string | null;
+      paymentRef: string | null;
+      bankAccountLabel: string | null;
+      amount: number;
+    },
+  ) {
+    try {
+      const items = (order.items ?? [])
+        .filter((item) => item.status !== "CANCELLED")
+        .map((item) => {
+          const qty = Math.max(0, Number(toNumber(item.quantity, 0).toFixed(3)));
+          const uPrice = Math.max(0, toNumber(item.unitPrice ?? item.variant?.price, 0));
+          return {
+            name: item.variant?.product?.name ?? "Sản phẩm",
+            variantName: item.variant?.name ?? null,
+            quantity: qty > 0 ? qty : 1,
+            unit: item.variant?.product?.unit ?? "Phần",
+            unitPrice: uPrice,
+            lineTotal: Math.round(qty * uPrice),
+            note: item.note ?? null,
+          };
+        });
+
+      const payload: DisplayStateClientPayload = {
+        mode,
+        ...(branchName ? { branchName } : {}),
+        tableName: getOrderLocationLabel(order, draft?.mode),
+        orderCode: `#${order.id.slice(0, 8).toUpperCase()}`,
+        customerName: realCustomerId ? activeCustomer.name : null,
+        items,
+        subtotal: pricingPreview.pricing.subtotal,
+        discount: pricingPreview.pricing.totalDiscount,
+        pointsDiscount: appliedPointsDiscount,
+        serviceCharge: pricingPreview.pricing.serviceChargeAmount,
+        tax: pricingPreview.pricing.taxTotal,
+        totalAmount: paymentInfo ? paymentInfo.amount : payableAfterPoints,
+        qrUrl: mode === "PAYMENT" ? (paymentInfo?.qrUrl ?? null) : null,
+        bankAccountLabel: mode === "PAYMENT" ? (paymentInfo?.bankAccountLabel ?? null) : null,
+        paymentRef: mode === "PAYMENT" ? (paymentInfo?.paymentRef ?? null) : null,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const url = branchId
+        ? `/api/pos/display/state?branchId=${encodeURIComponent(branchId)}`
+        : "/api/pos/display/state";
+      await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // Best-effort Customer Facing Display broadcast
+    }
+  }
 
   const isVietQrPaid =
     vietQrState !== null &&
@@ -193,10 +319,6 @@ export function MultiTenderCheckoutModal({
   const shortfall = Math.max(0, remainingDue - nonDebtAllocated);
   const changeAmount = Math.max(0, nonDebtAllocated - remainingDue);
   const needsCustomerForDebt = hasDebtMethod || shortfall > 0;
-  const realCustomerId =
-    selectedCustomerId && selectedCustomerId !== WALKIN_CUSTOMER.id ? selectedCustomerId : null;
-  const activeCustomer =
-    customerList.find((c) => c.id === selectedCustomerId) ?? WALKIN_CUSTOMER;
 
   const canConfirm =
     !submitting &&
@@ -272,14 +394,28 @@ export function MultiTenderCheckoutModal({
         return;
       }
 
+      const nextQrAmount = Math.round(toNumber(body.payment.amount, chargeAmount));
       setVietQrState({
         paymentId: body.payment.id,
         viewToken: body.viewToken ?? "",
-        amount: Math.round(toNumber(body.payment.amount, chargeAmount)),
+        amount: nextQrAmount,
         qrCode: body.qrCode ?? null,
         vietQrImageUrl: body.vietQrImageUrl ?? null,
         payUrl: body.payUrl ?? null,
         status: body.payment.status,
+      });
+
+      const bankId = process.env.NEXT_PUBLIC_VIETQR_BANK_ID?.trim();
+      const accountNo = process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NO?.trim();
+      const accountName = process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME?.trim();
+      const bankLabel = [bankId, accountNo, accountName].filter(Boolean).join(" · ") || "VietQR 24/7";
+      const paymentRef = `POS${order.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+
+      void broadcastDisplayMode("PAYMENT", {
+        qrUrl: body.vietQrImageUrl ?? null,
+        paymentRef,
+        bankAccountLabel: bankLabel,
+        amount: nextQrAmount,
       });
     } catch {
       setError("Không thể kết nối máy chủ để tạo mã VietQR.");
@@ -323,6 +459,7 @@ export function MultiTenderCheckoutModal({
       customerId: realCustomerId,
       orderDiscount,
       surcharge,
+      ...(effectivePointsToRedeem > 0 ? { pointsToRedeem: effectivePointsToRedeem } : {}),
       ...(promoCode ? { promoCode } : { clearPromo: true }),
       ...(order.version !== undefined ? { expectedVersion: order.version } : {}),
       ...(overrideToken ? { overrideToken } : {}),
@@ -336,6 +473,7 @@ export function MultiTenderCheckoutModal({
       customerId: realCustomerId,
       orderDiscount,
       surcharge,
+      pointsToRedeem: effectivePointsToRedeem,
       promoCode,
       overrideToken: Boolean(overrideToken),
     });
@@ -388,7 +526,9 @@ export function MultiTenderCheckoutModal({
         ...order,
         paymentStatus: shortfall > 0 ? (nonDebtAllocated > 0 ? "PARTIAL" : "UNPAID") : "PAID",
         status: shortfall === 0 ? "COMPLETED" : order.status,
-        totalAmount: grandTotal,
+        totalAmount: payableAfterPoints,
+        pointsRedeemed: existingPointsRedeemed + effectivePointsToRedeem,
+        pointsDiscount: appliedPointsDiscount,
       };
       const serverChange = toNumber(body.data?.changeAmount ?? body.changeAmount, changeAmount);
 
@@ -476,10 +616,15 @@ export function MultiTenderCheckoutModal({
                             <div className="text-[10px] font-medium text-amber-700">{item.note}</div>
                           )}
                         </td>
-                        <td className="py-2.5 text-center font-bold">{item.quantity}</td>
+                        <td className="py-2.5 text-center font-bold">
+                          {formatQty(item.quantity)}
+                          {item.variant?.product?.allowDecimalQty
+                            ? ` ${item.variant.product.unit || "kg"}`
+                            : ""}
+                        </td>
                         <td className="py-2.5 text-right text-slate-600">{formatVnd(unitPrice)}</td>
                         <td className="py-2.5 text-right font-black text-slate-900">
-                          {formatVnd(item.quantity * unitPrice)}
+                          {formatVnd(Math.round(item.quantity * unitPrice))}
                         </td>
                       </tr>
                     );
@@ -530,6 +675,19 @@ export function MultiTenderCheckoutModal({
                 <span className="font-bold text-slate-800">
                   {formatVnd(pricingPreview.pricing.surcharge)}
                 </span>
+              </div>
+            )}
+            {appliedPointsDiscount > 0 && (
+              <div className="flex justify-between text-indigo-700 font-bold">
+                <span>
+                  Đổi điểm tích lũy
+                  {effectivePointsToRedeem > 0
+                    ? ` (${effectivePointsToRedeem} điểm)`
+                    : existingPointsRedeemed > 0
+                      ? ` (${existingPointsRedeemed} điểm)`
+                      : ""}
+                </span>
+                <span>-{formatVnd(appliedPointsDiscount)}</span>
               </div>
             )}
             {alreadyPaid > 0 && (
@@ -635,7 +793,10 @@ export function MultiTenderCheckoutModal({
 
                   <button
                     type="button"
-                    onClick={() => setVietQrState(null)}
+                    onClick={() => {
+                      setVietQrState(null);
+                      void broadcastDisplayMode("CART");
+                    }}
                     className="mt-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
                   >
                     Quay lại chọn phương thức khác
@@ -645,6 +806,67 @@ export function MultiTenderCheckoutModal({
             </div>
           ) : (
             <>
+              {/* Loyalty Points Redemption Card (G2) */}
+              {canRedeemPoints && (
+                <div className="mb-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-black text-indigo-900">
+                      <Gift size={14} className="text-indigo-600" />
+                      <span>Đổi điểm tích lũy</span>
+                    </div>
+                    <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-black text-indigo-700 border border-indigo-200">
+                      Có {activeCustomer.points.toLocaleString("vi-VN")} điểm
+                    </span>
+                  </div>
+
+                  <div className="text-[11px] font-semibold text-indigo-800">
+                    1 điểm = {formatVnd(loyaltyConfig.redeemVndPerPoint)} · Tối đa{" "}
+                    <span className="font-black">{maxRedeemablePoints.toLocaleString("vi-VN")} điểm</span>{" "}
+                    ({formatVnd(maxRedeemableAmount)} — {loyaltyConfig.maxRedeemPct}% hóa đơn)
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      aria-label="Số điểm muốn đổi"
+                      type="number"
+                      min={0}
+                      max={maxRedeemablePoints}
+                      step={1}
+                      value={effectivePointsToRedeem === 0 ? "" : effectivePointsToRedeem}
+                      placeholder="Nhập điểm đổi..."
+                      onChange={(e) =>
+                        applyPointsChange(parseNonNegativeNumber(e.target.value))
+                      }
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-indigo-300 bg-white px-2.5 text-xs font-black text-slate-900 focus:border-[#0066cc] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={maxRedeemablePoints <= 0}
+                      onClick={() => applyPointsChange(maxRedeemablePoints)}
+                      className="h-8 shrink-0 rounded-lg bg-indigo-600 px-2.5 text-[11px] font-black text-white hover:bg-indigo-700 disabled:opacity-45"
+                    >
+                      Dùng tối đa
+                    </button>
+                    {effectivePointsToRedeem > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => applyPointsChange(0)}
+                        className="h-8 shrink-0 rounded-lg border border-indigo-300 bg-white px-2.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        Bỏ dùng
+                      </button>
+                    )}
+                  </div>
+
+                  {previewPointsDiscount > 0 && (
+                    <div className="flex items-center justify-between text-xs font-black text-indigo-900">
+                      <span>Giảm từ đổi điểm:</span>
+                      <span>-{formatVnd(previewPointsDiscount)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Quick Method Pills (updates single active row or adds method) */}
               <div className="flex items-center justify-between">
                 <div className="text-xs font-black uppercase tracking-wider text-slate-600">
@@ -755,7 +977,10 @@ export function MultiTenderCheckoutModal({
                   <select
                     aria-label="Chọn khách hàng ghi nợ"
                     value={selectedCustomerId}
-                    onChange={(e) => onSelectCustomerId(e.target.value)}
+                    onChange={(e) => {
+                      setPointsToRedeemRaw(0);
+                      onSelectCustomerId(e.target.value);
+                    }}
                     className="h-9 w-full rounded-lg border border-amber-300 bg-white px-2.5 text-xs font-bold text-slate-900"
                   >
                     {customerList.map((c) => (

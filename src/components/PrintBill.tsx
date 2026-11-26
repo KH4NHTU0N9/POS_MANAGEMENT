@@ -4,8 +4,31 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Printer, X } from "lucide-react";
 import { formatVnd, toNumber } from "@/lib/format";
 
-export type BillPrintMode = "BILL" | "KITCHEN_DOCKET" | "KITCHEN_VOID";
+export type BillPrintMode = "BILL" | "KITCHEN_DOCKET" | "KITCHEN_VOID" | "TABLE_TRANSFER";
 export type BillPrintType = "PRE_BILL" | "RECEIPT" | "REPRINT" | "KITCHEN_VOID";
+type StationKey = "HOT" | "COLD" | "BAR";
+type StationFilter = "ALL" | StationKey;
+
+const STATION_META: Record<StationKey, { title: string; pillLabel: string }> = {
+  HOT: { title: "BẾP NÓNG", pillLabel: "Bếp nóng (HOT)" },
+  COLD: { title: "BẾP LẠNH", pillLabel: "Bếp lạnh (COLD)" },
+  BAR: { title: "QUẦY BAR", pillLabel: "Quầy bar (BAR)" },
+};
+
+const STATION_ORDER: readonly StationKey[] = ["HOT", "COLD", "BAR"];
+
+function normalizeStationKey(raw: string | null | undefined): StationKey {
+  const upper = (raw ?? "").trim().toUpperCase();
+  if (upper === "COLD") return "COLD";
+  if (upper === "BAR") return "BAR";
+  return "HOT";
+}
+
+function formatBillQty(q: number): string {
+  const safe = Math.max(0, toNumber(q, 0));
+  if (!Number.isFinite(safe)) return "0";
+  return Number.isInteger(safe) ? String(safe) : Number(safe.toFixed(3)).toString();
+}
 
 export type BillItem = {
   name: string;
@@ -32,6 +55,7 @@ export type PrintBillProps = {
   totalAmount: number;
   subtotal?: number;
   promotionDiscount?: number;
+  pointsDiscount?: number;
   discount?: number;
   serviceCharge?: number;
   surcharge?: number;
@@ -48,6 +72,8 @@ export type PrintBillProps = {
   branchName?: string;
   cashierName?: string;
   customerName?: string;
+  fromTableName?: string;
+  toTableName?: string;
   orderVersion?: number;
   hasUnsavedDraftChanges?: boolean;
   voidReasonLabel?: string;
@@ -79,7 +105,7 @@ function getVietQRConfig(
   if (safeAmount <= 0) return null;
 
   const accountName = encodeURIComponent(
-    process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME?.trim() || "KRINNT POS ENTERPRISE",
+    process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME?.trim() || "POSMANGEMENT",
   );
   const shortOrder = orderId.slice(0, 8).toUpperCase();
   const info = encodeURIComponent(`TT Don ${shortOrder}`);
@@ -134,6 +160,7 @@ export function PrintBill({
   totalAmount,
   subtotal,
   promotionDiscount,
+  pointsDiscount,
   discount,
   serviceCharge,
   surcharge,
@@ -149,6 +176,8 @@ export function PrintBill({
   branchName,
   cashierName,
   customerName,
+  fromTableName,
+  toTableName,
   orderVersion,
   hasUnsavedDraftChanges = false,
   voidReasonLabel,
@@ -163,6 +192,7 @@ export function PrintBill({
   const [printing, setPrinting] = useState(false);
   const [printSeq, setPrintSeq] = useState<number | null>(initialPrintSeq);
   const [readyAfterPopupBlock, setReadyAfterPopupBlock] = useState(false);
+  const [stationFilter, setStationFilter] = useState<StationFilter>("ALL");
   const [fallbackTimestamp] = useState<string>(() => new Date().toISOString());
 
   useEffect(() => {
@@ -183,20 +213,37 @@ export function PrintBill({
     (mode === "KITCHEN_VOID" ? "KITCHEN_VOID" : isPaid ? "RECEIPT" : "PRE_BILL");
 
   const normalizedItems = (items ?? []).map((item) => {
-    const qty = Math.max(0, Math.round(toNumber(item.quantity, 0)));
+    const qty = Math.max(0, Number(toNumber(item.quantity, 0).toFixed(3)));
     const price = Math.max(0, toNumber(item.price, 0));
     return {
       name: item.name || "Sản phẩm",
       quantity: qty,
       price,
-      lineTotal: qty * price,
+      lineTotal: Math.round(qty * price),
       note: item.note ?? null,
       course: item.course ?? 1,
       holdState: item.holdState ?? "NONE",
       seatLabel: item.seatLabel ?? null,
       station: item.station ?? null,
+      stationKey: normalizeStationKey(item.station),
     };
   });
+
+  const stationCounts: Record<StationKey, number> = {
+    HOT: normalizedItems.filter((i) => i.stationKey === "HOT").length,
+    COLD: normalizedItems.filter((i) => i.stationKey === "COLD").length,
+    BAR: normalizedItems.filter((i) => i.stationKey === "BAR").length,
+  };
+
+  const stationTicketGroups = STATION_ORDER.filter((key) =>
+    stationFilter === "ALL" ? true : stationFilter === key,
+  )
+    .map((key) => ({
+      stationKey: key,
+      stationTitle: STATION_META[key].title,
+      items: normalizedItems.filter((i) => i.stationKey === key),
+    }))
+    .filter((group) => group.items.length > 0);
 
   const computedItemsSubtotal = normalizedItems.reduce((sum, item) => sum + item.lineTotal, 0);
   const displaySubtotal =
@@ -204,6 +251,7 @@ export function PrintBill({
       ? Math.max(0, toNumber(subtotal, computedItemsSubtotal))
       : computedItemsSubtotal;
   const displayPromoDiscount = Math.max(0, toNumber(promotionDiscount, 0));
+  const displayPointsDiscount = Math.max(0, toNumber(pointsDiscount, 0));
   const displayDiscount = Math.max(0, toNumber(discount, 0));
   const displayServiceCharge = Math.max(0, toNumber(serviceCharge, 0));
   const displaySurcharge = Math.max(0, toNumber(surcharge, 0));
@@ -216,7 +264,8 @@ export function PrintBill({
         0,
         displaySubtotal -
           displayPromoDiscount -
-          displayDiscount +
+          displayDiscount -
+          displayPointsDiscount +
           displayServiceCharge +
           displaySurcharge +
           (taxInclusive ? 0 : displayTax),
@@ -252,18 +301,22 @@ export function PrintBill({
       ? `Phiếu bếp / bar #${shortOrderCode}`
       : mode === "KITCHEN_VOID"
         ? `Phiếu hủy món #${shortOrderCode}`
-        : isPaid
-          ? `Hóa đơn thanh toán #${shortOrderCode}`
-          : `Phiếu tạm tính #${shortOrderCode}`;
+        : mode === "TABLE_TRANSFER"
+          ? `Phiếu chuyển bàn #${shortOrderCode}`
+          : isPaid
+            ? `Hóa đơn thanh toán #${shortOrderCode}`
+            : `Phiếu tạm tính #${shortOrderCode}`;
 
   const docHeading =
     mode === "KITCHEN_DOCKET"
       ? "PHIẾU CHẾ BIẾN BẾP / BAR"
       : mode === "KITCHEN_VOID"
         ? "PHIẾU HỦY MÓN BẾP"
-        : isPaid
-          ? "HÓA ĐƠN THANH TOÁN"
-          : "PHIẾU TẠM TÍNH";
+        : mode === "TABLE_TRANSFER"
+          ? "PHIẾU BÁO CHUYỂN BÀN"
+          : isPaid
+            ? "HÓA ĐƠN THANH TOÁN"
+            : "PHIẾU TẠM TÍNH";
 
   function openPrintPopup(seqForTicket: number | null) {
     const printContent = billRef.current;
@@ -351,6 +404,8 @@ export function PrintBill({
     .kds-qty { font-size: 15px; font-weight: bold; }
     .kds-table { font-size: 15px; font-weight: bold; border: 1px solid #000; padding: 4px 8px; margin: 6px 0; text-align: center; }
     .void-box { border: 2px solid #000; padding: 6px; margin: 6px 0; font-weight: bold; text-align: center; }
+    .transfer-box { border: 2px solid #000; padding: 8px; margin: 8px 0; font-size: 13px; font-weight: bold; text-align: center; }
+    .station-ticket + .station-ticket { page-break-before: always; break-before: page; border-top: 2px dashed #000; padding-top: 8px; margin-top: 10px; }
     @media print {
       body { width: 80mm; margin: 0; padding: 2mm; }
     }
@@ -386,7 +441,8 @@ export function PrintBill({
       return;
     }
 
-    const shouldLogToServer = enableAuditLog && mode !== "KITCHEN_DOCKET";
+    const shouldLogToServer =
+      enableAuditLog && mode !== "KITCHEN_DOCKET" && mode !== "TABLE_TRANSFER";
     if (!shouldLogToServer) {
       openPrintPopup(printSeq);
       return;
@@ -492,6 +548,42 @@ export function PrintBill({
           </button>
         </div>
 
+        {/* Station Filter Pill Bar for Kitchen Docket (G4) */}
+        {mode === "KITCHEN_DOCKET" && (
+          <div className="no-print flex flex-wrap gap-1.5 border-b border-slate-200 bg-white px-4 py-2.5">
+            <button
+              type="button"
+              onClick={() => setStationFilter("ALL")}
+              className={`h-7 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                stationFilter === "ALL"
+                  ? "bg-[#0066cc] text-white"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              }`}
+            >
+              Tất cả trạm (tách phiếu) ({normalizedItems.length})
+            </button>
+            {STATION_ORDER.map((stKey) => {
+              const count = stationCounts[stKey];
+              return (
+                <button
+                  key={stKey}
+                  type="button"
+                  onClick={() => setStationFilter(stKey)}
+                  className={`h-7 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                    stationFilter === stKey
+                      ? "bg-[#0066cc] text-white"
+                      : count === 0
+                        ? "bg-slate-50 text-slate-400"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {STATION_META[stKey].pillLabel} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Unsaved draft warning */}
         {effectivePrintType === "PRE_BILL" && hasUnsavedDraftChanges && (
           <div className="no-print mx-4 mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900">
@@ -503,331 +595,506 @@ export function PrintBill({
           </div>
         )}
 
-        {/* Receipt / Kitchen Docket / Void Slip Preview */}
+        {/* Receipt / Kitchen Docket (Per-Station Split) / Void Slip / Transfer Slip Preview */}
         <div className="flex-1 overflow-y-auto bg-white">
           <div
             ref={billRef}
             className="p-6 text-slate-950"
             style={{ fontFamily: "'Courier New', Courier, monospace", fontSize: 12, lineHeight: 1.4 }}
           >
-            <div className="receipt-center receipt-header" style={{ textAlign: "center", marginBottom: 8 }}>
-              <h1 className="receipt-bold" style={{ fontSize: 16, fontWeight: "bold", marginBottom: 2 }}>
-                {branchName || "KRINNT POS ENTERPRISE"}
-              </h1>
-              <p style={{ fontSize: 11, color: "#333" }}>Hệ thống Quản lý Bán hàng F&amp;B</p>
-            </div>
-
-            <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
-
-            <div
-              className={`receipt-center receipt-bold ${mode === "KITCHEN_VOID" ? "void-box" : ""}`}
-              style={{
-                textAlign: "center",
-                fontWeight: "bold",
-                fontSize: 14,
-                marginBottom: 6,
-                ...(mode === "KITCHEN_VOID"
-                  ? { border: "2px solid #000", padding: "6px 8px" }
-                  : {}),
-              }}
-            >
-              {docHeading}
-            </div>
-
-            {printSeq !== null && (
-              <div
-                className="receipt-center receipt-bold"
-                style={{ textAlign: "center", fontSize: 11, fontWeight: "bold", marginBottom: 4 }}
-              >
-                Lần in #{printSeq}
-              </div>
-            )}
-
-            {(mode === "KITCHEN_DOCKET" || mode === "KITCHEN_VOID") && (
-              <div
-                className="kds-table"
-                style={{
-                  fontSize: 15,
-                  fontWeight: "bold",
-                  border: "1px solid #000",
-                  padding: "4px 8px",
-                  margin: "6px 0",
-                  textAlign: "center",
-                }}
-              >
-                {tableName || "Mang đi"}
-              </div>
-            )}
-
-            <div className="receipt-meta" style={{ fontSize: 11, marginBottom: 6 }}>
-              <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                <span>Số HĐ: #{shortOrderCode}</span>
-                <span>{timeStr}</span>
-              </div>
-              <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                <span>Khu vực: {tableName || "Mang đi"}</span>
-                <span>Ngày: {dateStr}</span>
-              </div>
-              {customerName && mode === "BILL" && (
-                <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                  <span>Khách: {customerName}</span>
-                  {cashierName ? <span>TN: {cashierName}</span> : <span />}
+            {mode === "KITCHEN_DOCKET" ? (
+              stationTicketGroups.length === 0 ? (
+                <div className="py-10 text-center text-xs font-bold text-slate-500">
+                  Không có món nào thuộc trạm đã chọn.
                 </div>
-              )}
-              {!customerName && cashierName && (
-                <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                  <span>Nhân viên: {cashierName}</span>
-                  <span />
-                </div>
-              )}
-            </div>
-
-            <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
-
-            {/* Kitchen Docket / Kitchen Void Layout */}
-            {mode === "KITCHEN_DOCKET" || mode === "KITCHEN_VOID" ? (
-              <div>
-                {normalizedItems.map((item, idx) => (
+              ) : (
+                stationTicketGroups.map((group, groupIdx) => (
                   <div
-                    key={`${item.name}-${idx}`}
-                    style={{
-                      padding: "6px 0",
-                      borderBottom: idx < normalizedItems.length - 1 ? "1px dotted #666" : "none",
-                    }}
+                    key={group.stationKey}
+                    className={`station-ticket ${
+                      groupIdx > 0 ? "border-t-2 border-dashed border-slate-900 pt-3 mt-4" : ""
+                    }`}
                   >
                     <div
-                      className="receipt-row"
-                      style={{ display: "flex", justifyContent: "space-between", gap: 8 }}
+                      className="receipt-center receipt-header"
+                      style={{ textAlign: "center", marginBottom: 6 }}
                     >
-                      <span className="kds-qty" style={{ fontSize: 14, fontWeight: "bold" }}>
-                        {mode === "KITCHEN_VOID" ? `-${item.quantity}x` : `${item.quantity}x`}{" "}
-                        {item.name}
-                      </span>
-                      {item.station && (
-                        <span style={{ fontSize: 10, fontWeight: "bold" }}>[{item.station}]</span>
+                      <h1
+                        className="receipt-bold"
+                        style={{ fontSize: 15, fontWeight: "bold", marginBottom: 2 }}
+                      >
+                        {branchName || "POSmangement"}
+                      </h1>
+                    </div>
+
+                    <div
+                      className="receipt-divider"
+                      style={{ borderTop: "1px dashed #000", margin: "6px 0" }}
+                    />
+
+                    <div
+                      className="receipt-center receipt-bold"
+                      style={{ textAlign: "center", fontWeight: "bold", fontSize: 14, marginBottom: 4 }}
+                    >
+                      PHIẾU CHẾ BIẾN — {group.stationTitle}
+                    </div>
+
+                    <div
+                      className="kds-table"
+                      style={{
+                        fontSize: 15,
+                        fontWeight: "bold",
+                        border: "1px solid #000",
+                        padding: "4px 8px",
+                        margin: "6px 0",
+                        textAlign: "center",
+                      }}
+                    >
+                      {tableName || "Mang đi"}
+                    </div>
+
+                    <div className="receipt-meta" style={{ fontSize: 11, marginBottom: 6 }}>
+                      <div
+                        className="receipt-row"
+                        style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}
+                      >
+                        <span>Số HĐ: #{shortOrderCode}</span>
+                        <span>{timeStr}</span>
+                      </div>
+                      <div
+                        className="receipt-row"
+                        style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}
+                      >
+                        <span>Trạm: {group.stationTitle} ({group.stationKey})</span>
+                        <span>Ngày: {dateStr}</span>
+                      </div>
+                      {cashierName && (
+                        <div
+                          className="receipt-row"
+                          style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}
+                        >
+                          <span>Nhân viên: {cashierName}</span>
+                          <span />
+                        </div>
                       )}
                     </div>
-                    <div style={{ fontSize: 10, marginTop: 2 }}>
-                      {item.course > 1 ? `Món ${item.course} ` : ""}
-                      {item.holdState === "HELD"
-                        ? "[GIỮ MÓN] "
-                        : item.holdState === "FIRED"
-                          ? "[RA MÓN] "
-                          : ""}
-                      {item.seatLabel ? `Ghế: ${item.seatLabel}` : ""}
-                    </div>
-                    {item.note && (
-                      <div
-                        className="item-note"
-                        style={{ fontSize: 11, fontWeight: "bold", color: "#000", marginTop: 2 }}
-                      >
-                        * Ghi chú: {item.note}
-                      </div>
-                    )}
-                  </div>
-                ))}
 
-                {mode === "KITCHEN_VOID" && voidReasonLabel && (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      padding: "6px",
-                      border: "1px dashed #000",
-                      fontSize: 11,
-                      fontWeight: "bold",
-                    }}
-                  >
-                    Lý do hủy: {voidReasonLabel}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <>
-                <table
-                  className="receipt-table"
-                  style={{ width: "100%", borderCollapse: "collapse", fontSize: 11, tableLayout: "fixed" }}
-                >
-                  <thead>
-                    <tr>
-                      <th
-                        className="col-name"
-                        style={{ textAlign: "left", padding: "4px 0", borderBottom: "1px solid #000", width: "46%" }}
-                      >
-                        Sản phẩm
-                      </th>
-                      <th
-                        className="col-qty"
-                        style={{ textAlign: "right", padding: "4px 0", borderBottom: "1px solid #000", width: "12%" }}
-                      >
-                        SL
-                      </th>
-                      <th
-                        className="col-price"
-                        style={{ textAlign: "right", padding: "4px 0", borderBottom: "1px solid #000", width: "20%" }}
-                      >
-                        Đ.Giá
-                      </th>
-                      <th
-                        className="col-total"
-                        style={{ textAlign: "right", padding: "4px 0", borderBottom: "1px solid #000", width: "22%" }}
-                      >
-                        T.Tiền
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {normalizedItems.map((item, idx) => (
-                      <tr key={`${item.name}-${idx}`}>
-                        <td
-                          className="col-name"
+                    <div
+                      className="receipt-divider"
+                      style={{ borderTop: "1px dashed #000", margin: "6px 0" }}
+                    />
+
+                    <div>
+                      {group.items.map((item, idx) => (
+                        <div
+                          key={`${group.stationKey}-${item.name}-${idx}`}
                           style={{
-                            padding: "4px 4px 4px 0",
-                            verticalAlign: "top",
-                            wordBreak: "break-word",
-                            overflowWrap: "anywhere",
+                            padding: "6px 0",
+                            borderBottom: idx < group.items.length - 1 ? "1px dotted #666" : "none",
                           }}
                         >
-                          <div>{item.name}</div>
-                          {item.note && (
-                            <div className="item-note" style={{ fontSize: 10, color: "#444", marginTop: 2 }}>
-                              ({item.note})
+                          <div
+                            className="receipt-row"
+                            style={{ display: "flex", justifyContent: "space-between", gap: 8 }}
+                          >
+                            <span className="kds-qty" style={{ fontSize: 14, fontWeight: "bold" }}>
+                              {formatBillQty(item.quantity)}x {item.name}
+                            </span>
+                            <span style={{ fontSize: 10, fontWeight: "bold" }}>
+                              [{group.stationKey}]
+                            </span>
+                          </div>
+                          {(item.course > 1 || item.holdState !== "NONE" || item.seatLabel) && (
+                            <div style={{ fontSize: 10, marginTop: 2 }}>
+                              {item.course > 1 ? `Món ${item.course} ` : ""}
+                              {item.holdState === "HELD"
+                                ? "[GIỮ MÓN] "
+                                : item.holdState === "FIRED"
+                                  ? "[RA MÓN] "
+                                  : ""}
+                              {item.seatLabel ? `Ghế: ${item.seatLabel}` : ""}
                             </div>
                           )}
-                        </td>
-                        <td className="col-qty" style={{ textAlign: "right", padding: "4px 0", verticalAlign: "top" }}>
-                          {item.quantity}
-                        </td>
-                        <td className="col-price" style={{ textAlign: "right", padding: "4px 0", verticalAlign: "top" }}>
-                          {Math.round(item.price).toLocaleString("vi-VN")}
-                        </td>
-                        <td className="col-total" style={{ textAlign: "right", padding: "4px 0", verticalAlign: "top" }}>
-                          {Math.round(item.lineTotal).toLocaleString("vi-VN")}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                          {item.note && (
+                            <div
+                              className="item-note"
+                              style={{ fontSize: 11, fontWeight: "bold", color: "#000", marginTop: 2 }}
+                            >
+                              * Ghi chú: {item.note}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div
+                      className="receipt-divider"
+                      style={{ borderTop: "1px dashed #000", margin: "8px 0" }}
+                    />
+                    <div
+                      className="receipt-footer"
+                      style={{ textAlign: "center", fontSize: 10, color: "#333" }}
+                    >
+                      <p>Phiếu nội bộ {group.stationTitle} · POSmangement</p>
+                    </div>
+                  </div>
+                ))
+              )
+            ) : (
+              <>
+                <div className="receipt-center receipt-header" style={{ textAlign: "center", marginBottom: 8 }}>
+                  <h1 className="receipt-bold" style={{ fontSize: 16, fontWeight: "bold", marginBottom: 2 }}>
+                    {branchName || "POSmangement"}
+                  </h1>
+                  <p style={{ fontSize: 11, color: "#333" }}>Hệ thống Quản lý Bán hàng F&amp;B</p>
+                </div>
 
                 <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
 
-                <div style={{ fontSize: 12 }}>
-                  <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                    <span>Tạm tính:</span>
-                    <span>{formatVnd(displaySubtotal)}</span>
-                  </div>
-                  {displayPromoDiscount > 0 && (
-                    <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                      <span>Khuyến mại:</span>
-                      <span>-{formatVnd(displayPromoDiscount)}</span>
-                    </div>
-                  )}
-                  {displayDiscount > 0 && (
-                    <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                      <span>Chiết khấu:</span>
-                      <span>-{formatVnd(displayDiscount)}</span>
-                    </div>
-                  )}
-                  {displayServiceCharge > 0 && (
-                    <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                      <span>Phí phục vụ:</span>
-                      <span>{formatVnd(displayServiceCharge)}</span>
-                    </div>
-                  )}
-                  {displaySurcharge > 0 && (
-                    <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                      <span>Phụ thu:</span>
-                      <span>{formatVnd(displaySurcharge)}</span>
-                    </div>
-                  )}
-                  {displayTax > 0 && (
-                    <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                      <span>{taxInclusive ? "Thuế VAT (đã gồm):" : "Thuế VAT:"}</span>
-                      <span>{formatVnd(displayTax)}</span>
-                    </div>
-                  )}
+                <div
+                  className={`receipt-center receipt-bold ${
+                    mode === "KITCHEN_VOID" || mode === "TABLE_TRANSFER" ? "void-box" : ""
+                  }`}
+                  style={{
+                    textAlign: "center",
+                    fontWeight: "bold",
+                    fontSize: 14,
+                    marginBottom: 6,
+                    ...(mode === "KITCHEN_VOID" || mode === "TABLE_TRANSFER"
+                      ? { border: "2px solid #000", padding: "6px 8px" }
+                      : {}),
+                  }}
+                >
+                  {docHeading}
+                </div>
+
+                {printSeq !== null && (
                   <div
-                    className="receipt-row receipt-total-big"
+                    className="receipt-center receipt-bold"
+                    style={{ textAlign: "center", fontSize: 11, fontWeight: "bold", marginBottom: 4 }}
+                  >
+                    Lần in #{printSeq}
+                  </div>
+                )}
+
+                {mode === "KITCHEN_VOID" && (
+                  <div
+                    className="kds-table"
                     style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      padding: "4px 0",
+                      fontSize: 15,
                       fontWeight: "bold",
-                      fontSize: 14,
+                      border: "1px solid #000",
+                      padding: "4px 8px",
+                      margin: "6px 0",
+                      textAlign: "center",
                     }}
                   >
-                    <span>TỔNG THANH TOÁN:</span>
-                    <span>{formatVnd(displayTotal)}</span>
+                    {tableName || "Mang đi"}
                   </div>
+                )}
 
-                  {hasPaidAmount && (
-                    <>
-                      <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                        <span>Khách thanh toán:</span>
-                        <span>{formatVnd(displayPaidAmount)}</span>
-                      </div>
-                      <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-                        <span>Tiền thừa trả khách:</span>
-                        <span>{formatVnd(displayChangeAmount)}</span>
-                      </div>
-                    </>
+                {mode === "TABLE_TRANSFER" && (
+                  <div
+                    className="transfer-box"
+                    style={{
+                      border: "2px solid #000",
+                      padding: "8px",
+                      margin: "8px 0",
+                      fontSize: 13,
+                      fontWeight: "bold",
+                      textAlign: "center",
+                    }}
+                  >
+                    TỪ BÀN: {fromTableName || "—"} {"  -->  "} ĐẾN BÀN:{" "}
+                    {toTableName || tableName || "—"}
+                  </div>
+                )}
+
+                <div className="receipt-meta" style={{ fontSize: 11, marginBottom: 6 }}>
+                  <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                    <span>Số HĐ: #{shortOrderCode}</span>
+                    <span>{timeStr}</span>
+                  </div>
+                  <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                    <span>
+                      Khu vực: {mode === "TABLE_TRANSFER" ? toTableName || tableName || "—" : tableName || "Mang đi"}
+                    </span>
+                    <span>Ngày: {dateStr}</span>
+                  </div>
+                  {customerName && mode === "BILL" && (
+                    <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                      <span>Khách: {customerName}</span>
+                      {cashierName ? <span>TN: {cashierName}</span> : <span />}
+                    </div>
+                  )}
+                  {(!customerName || mode !== "BILL") && cashierName && (
+                    <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                      <span>Nhân viên: {cashierName}</span>
+                      <span />
+                    </div>
                   )}
                 </div>
 
-                {isPaid ? (
-                  <div className="receipt-center" style={{ textAlign: "center", marginTop: 8 }}>
-                    <span
-                      className="receipt-badge"
-                      style={{
-                        display: "inline-block",
-                        border: "1px solid #000",
-                        padding: "2px 10px",
-                        fontSize: 11,
-                        fontWeight: "bold",
-                      }}
-                    >
-                      ĐÃ THANH TOÁN
-                    </span>
-                  </div>
-                ) : vietQr ? (
-                  <>
-                    <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
-                    <div className="receipt-qr" style={{ textAlign: "center", marginTop: 8 }}>
-                      <p style={{ fontSize: 11, fontWeight: "bold", marginBottom: 4 }}>
-                        Quét mã VietQR để chuyển khoản
-                      </p>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={vietQr.url}
-                        alt={`Mã VietQR chuyển khoản ${formatVnd(displayTotal)}`}
+                <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
+
+                {/* Kitchen Void / Table Transfer Itemized List */}
+                {mode === "KITCHEN_VOID" || mode === "TABLE_TRANSFER" ? (
+                  <div>
+                    {normalizedItems.map((item, idx) => (
+                      <div
+                        key={`${item.name}-${idx}`}
                         style={{
-                          width: "100%",
-                          maxWidth: 200,
-                          height: "auto",
-                          margin: "6px auto",
-                          display: "block",
+                          padding: "6px 0",
+                          borderBottom: idx < normalizedItems.length - 1 ? "1px dotted #666" : "none",
                         }}
-                      />
-                      <p style={{ fontSize: 10, color: "#333" }}>
-                        Số tiền: {formatVnd(displayTotal)} · Nội dung: TT Don {shortOrderCode}
-                      </p>
+                      >
+                        <div
+                          className="receipt-row"
+                          style={{ display: "flex", justifyContent: "space-between", gap: 8 }}
+                        >
+                          <span className="kds-qty" style={{ fontSize: 14, fontWeight: "bold" }}>
+                            {mode === "KITCHEN_VOID"
+                              ? `-${formatBillQty(item.quantity)}x`
+                              : `${formatBillQty(item.quantity)}x`}{" "}
+                            {item.name}
+                          </span>
+                          {item.station && (
+                            <span style={{ fontSize: 10, fontWeight: "bold" }}>[{item.station}]</span>
+                          )}
+                        </div>
+                        {(item.course > 1 || item.holdState !== "NONE" || item.seatLabel) && (
+                          <div style={{ fontSize: 10, marginTop: 2 }}>
+                            {item.course > 1 ? `Món ${item.course} ` : ""}
+                            {item.holdState === "HELD"
+                              ? "[GIỮ MÓN] "
+                              : item.holdState === "FIRED"
+                                ? "[RA MÓN] "
+                                : ""}
+                            {item.seatLabel ? `Ghế: ${item.seatLabel}` : ""}
+                          </div>
+                        )}
+                        {item.note && (
+                          <div
+                            className="item-note"
+                            style={{ fontSize: 11, fontWeight: "bold", color: "#000", marginTop: 2 }}
+                          >
+                            * Ghi chú: {item.note}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    {mode === "KITCHEN_VOID" && voidReasonLabel && (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          padding: "6px",
+                          border: "1px dashed #000",
+                          fontSize: 11,
+                          fontWeight: "bold",
+                        }}
+                      >
+                        Lý do hủy: {voidReasonLabel}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <table
+                      className="receipt-table"
+                      style={{ width: "100%", borderCollapse: "collapse", fontSize: 11, tableLayout: "fixed" }}
+                    >
+                      <thead>
+                        <tr>
+                          <th
+                            className="col-name"
+                            style={{ textAlign: "left", padding: "4px 0", borderBottom: "1px solid #000", width: "46%" }}
+                          >
+                            Sản phẩm
+                          </th>
+                          <th
+                            className="col-qty"
+                            style={{ textAlign: "right", padding: "4px 0", borderBottom: "1px solid #000", width: "12%" }}
+                          >
+                            SL
+                          </th>
+                          <th
+                            className="col-price"
+                            style={{ textAlign: "right", padding: "4px 0", borderBottom: "1px solid #000", width: "20%" }}
+                          >
+                            Đ.Giá
+                          </th>
+                          <th
+                            className="col-total"
+                            style={{ textAlign: "right", padding: "4px 0", borderBottom: "1px solid #000", width: "22%" }}
+                          >
+                            T.Tiền
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {normalizedItems.map((item, idx) => (
+                          <tr key={`${item.name}-${idx}`}>
+                            <td
+                              className="col-name"
+                              style={{
+                                padding: "4px 4px 4px 0",
+                                verticalAlign: "top",
+                                wordBreak: "break-word",
+                                overflowWrap: "anywhere",
+                              }}
+                            >
+                              <div>{item.name}</div>
+                              {item.note && (
+                                <div className="item-note" style={{ fontSize: 10, color: "#444", marginTop: 2 }}>
+                                  ({item.note})
+                                </div>
+                              )}
+                            </td>
+                            <td className="col-qty" style={{ textAlign: "right", padding: "4px 0", verticalAlign: "top" }}>
+                              {formatBillQty(item.quantity)}
+                            </td>
+                            <td className="col-price" style={{ textAlign: "right", padding: "4px 0", verticalAlign: "top" }}>
+                              {Math.round(item.price).toLocaleString("vi-VN")}
+                            </td>
+                            <td className="col-total" style={{ textAlign: "right", padding: "4px 0", verticalAlign: "top" }}>
+                              {Math.round(item.lineTotal).toLocaleString("vi-VN")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
+
+                    <div style={{ fontSize: 12 }}>
+                      <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                        <span>Tạm tính:</span>
+                        <span>{formatVnd(displaySubtotal)}</span>
+                      </div>
+                      {displayPromoDiscount > 0 && (
+                        <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                          <span>Khuyến mại:</span>
+                          <span>-{formatVnd(displayPromoDiscount)}</span>
+                        </div>
+                      )}
+                      {displayDiscount > 0 && (
+                        <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                          <span>Chiết khấu:</span>
+                          <span>-{formatVnd(displayDiscount)}</span>
+                        </div>
+                      )}
+                      {displayPointsDiscount > 0 && (
+                        <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                          <span>Đổi điểm tích lũy:</span>
+                          <span>-{formatVnd(displayPointsDiscount)}</span>
+                        </div>
+                      )}
+                      {displayServiceCharge > 0 && (
+                        <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                          <span>Phí phục vụ:</span>
+                          <span>{formatVnd(displayServiceCharge)}</span>
+                        </div>
+                      )}
+                      {displaySurcharge > 0 && (
+                        <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                          <span>Phụ thu:</span>
+                          <span>{formatVnd(displaySurcharge)}</span>
+                        </div>
+                      )}
+                      {displayTax > 0 && (
+                        <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                          <span>{taxInclusive ? "Thuế VAT (đã gồm):" : "Thuế VAT:"}</span>
+                          <span>{formatVnd(displayTax)}</span>
+                        </div>
+                      )}
+                      <div
+                        className="receipt-row receipt-total-big"
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          padding: "4px 0",
+                          fontWeight: "bold",
+                          fontSize: 14,
+                        }}
+                      >
+                        <span>TỔNG THANH TOÁN:</span>
+                        <span>{formatVnd(displayTotal)}</span>
+                      </div>
+
+                      {hasPaidAmount && (
+                        <>
+                          <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                            <span>Khách thanh toán:</span>
+                            <span>{formatVnd(displayPaidAmount)}</span>
+                          </div>
+                          <div className="receipt-row" style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                            <span>Tiền thừa trả khách:</span>
+                            <span>{formatVnd(displayChangeAmount)}</span>
+                          </div>
+                        </>
+                      )}
                     </div>
+
+                    {isPaid ? (
+                      <div className="receipt-center" style={{ textAlign: "center", marginTop: 8 }}>
+                        <span
+                          className="receipt-badge"
+                          style={{
+                            display: "inline-block",
+                            border: "1px solid #000",
+                            padding: "2px 10px",
+                            fontSize: 11,
+                            fontWeight: "bold",
+                          }}
+                        >
+                          ĐÃ THANH TOÁN
+                        </span>
+                      </div>
+                    ) : vietQr ? (
+                      <>
+                        <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
+                        <div className="receipt-qr" style={{ textAlign: "center", marginTop: 8 }}>
+                          <p style={{ fontSize: 11, fontWeight: "bold", marginBottom: 4 }}>
+                            Quét mã VietQR để chuyển khoản
+                          </p>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={vietQr.url}
+                            alt={`Mã VietQR chuyển khoản ${formatVnd(displayTotal)}`}
+                            style={{
+                              width: "100%",
+                              maxWidth: 200,
+                              height: "auto",
+                              margin: "6px auto",
+                              display: "block",
+                            }}
+                          />
+                          <p style={{ fontSize: 10, color: "#333" }}>
+                            Số tiền: {formatVnd(displayTotal)} · Nội dung: TT Don {shortOrderCode}
+                          </p>
+                        </div>
+                      </>
+                    ) : null}
                   </>
-                ) : null}
+                )}
+
+                <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "10px 0" }} />
+
+                <div className="receipt-footer" style={{ textAlign: "center", fontSize: 10, color: "#333" }}>
+                  {mode === "BILL" ? (
+                    <>
+                      <p>Cảm ơn quý khách đã sử dụng dịch vụ!</p>
+                      <p>Hẹn gặp lại quý khách.</p>
+                    </>
+                  ) : mode === "TABLE_TRANSFER" ? (
+                    <p>Phiếu báo chuyển bàn bếp/phục vụ · POSmangement</p>
+                  ) : (
+                    <p>Phiếu nội bộ bếp/bar · POSmangement</p>
+                  )}
+                </div>
               </>
             )}
-
-            <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "10px 0" }} />
-
-            <div className="receipt-footer" style={{ textAlign: "center", fontSize: 10, color: "#333" }}>
-              {mode === "BILL" ? (
-                <>
-                  <p>Cảm ơn quý khách đã sử dụng dịch vụ!</p>
-                  <p>Hẹn gặp lại quý khách.</p>
-                </>
-              ) : (
-                <p>Phiếu nội bộ bếp/bar · KrinnT POS</p>
-              )}
-            </div>
           </div>
         </div>
 
@@ -844,7 +1111,11 @@ export function PrintBill({
         <div className="no-print border-t border-slate-200 bg-slate-50 p-4 flex gap-3">
           <button
             type="button"
-            disabled={printing || (effectivePrintType === "PRE_BILL" && hasUnsavedDraftChanges)}
+            disabled={
+              printing ||
+              (effectivePrintType === "PRE_BILL" && hasUnsavedDraftChanges) ||
+              (mode === "KITCHEN_DOCKET" && stationTicketGroups.length === 0)
+            }
             onClick={() => void runPrintFlow()}
             className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#0066cc] px-4 py-2.5 font-bold text-white text-sm hover:bg-[#0052a3] disabled:opacity-45 transition"
           >
@@ -857,7 +1128,9 @@ export function PrintBill({
                   ? "In phiếu bếp"
                   : mode === "KITCHEN_VOID"
                     ? "In phiếu hủy món"
-                    : "In hóa đơn"}
+                    : mode === "TABLE_TRANSFER"
+                      ? "In phiếu chuyển bàn"
+                      : "In hóa đơn"}
           </button>
           <button
             type="button"

@@ -41,11 +41,27 @@ type DocumentLineDto = {
   unitCost: number;
 };
 
+type SupplierOption = {
+  id: string;
+  code: string;
+  name: string;
+  phone: string;
+  debt: number;
+};
+
 type OutboundDocumentDto = {
   id: string;
   branchId: string;
   type: OutboundDocType;
   code: string;
+  supplierId?: string | null;
+  supplierRef?: {
+    id: string;
+    code: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+  } | null;
   supplier: string;
   warehouse: string;
   reason: string;
@@ -95,6 +111,7 @@ export default function PurchaseReturnsPage() {
 
   const [docs, setDocs] = useState<OutboundDocumentDto[]>([]);
   const [materials, setMaterials] = useState<MaterialStockItem[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +129,7 @@ export default function PurchaseReturnsPage() {
   const [editingDoc, setEditingDoc] = useState<OutboundDocumentDto | null>(null);
   const [docType, setDocType] = useState<OutboundDocType>("PURCHASE_RETURN");
   const [code, setCode] = useState("");
+  const [supplierId, setSupplierId] = useState("");
   const [supplier, setSupplier] = useState("");
   const [warehouse, setWarehouse] = useState("Kho trung tâm");
   const [reason, setReason] = useState("");
@@ -122,7 +140,7 @@ export default function PurchaseReturnsPage() {
 
   const loadData = useCallback(
     async (signal?: AbortSignal) => {
-      const [retRes, wasteRes, invRes] = await Promise.all([
+      const [retRes, wasteRes, invRes, supRes] = await Promise.all([
         fetch(withBranchParam("/api/admin/documents?type=PURCHASE_RETURN"), {
           signal,
           cache: "no-store",
@@ -132,6 +150,10 @@ export default function PurchaseReturnsPage() {
           cache: "no-store",
         }),
         fetch(withBranchParam("/api/admin/inventory"), { signal, cache: "no-store" }),
+        fetch(withBranchParam("/api/admin/suppliers?status=active&take=300"), {
+          signal,
+          cache: "no-store",
+        }).catch(() => null),
       ]);
 
       if (!retRes.ok) {
@@ -175,7 +197,21 @@ export default function PurchaseReturnsPage() {
         }
       }
 
-      return { mergedDocs, mats };
+      const activeSuppliers: SupplierOption[] = [];
+      if (supRes && supRes.ok) {
+        const supData = (await supRes.json()) as { rows?: SupplierOption[] };
+        for (const s of Array.isArray(supData.rows) ? supData.rows : []) {
+          activeSuppliers.push({
+            id: s.id,
+            code: s.code,
+            name: s.name,
+            phone: s.phone ?? "",
+            debt: toNumber(s.debt, 0),
+          });
+        }
+      }
+
+      return { mergedDocs, mats, activeSuppliers };
     },
     [withBranchParam],
   );
@@ -186,10 +222,11 @@ export default function PurchaseReturnsPage() {
 
     async function init() {
       try {
-        const { mergedDocs, mats } = await loadData(controller.signal);
+        const { mergedDocs, mats, activeSuppliers } = await loadData(controller.signal);
         if (!alive) return;
         setDocs(mergedDocs);
         setMaterials(mats);
+        setSuppliers(activeSuppliers);
         setError(null);
       } catch (err) {
         if (!alive || controller.signal.aborted) return;
@@ -209,9 +246,10 @@ export default function PurchaseReturnsPage() {
   async function handleRefresh() {
     setRefreshing(true);
     try {
-      const { mergedDocs, mats } = await loadData();
+      const { mergedDocs, mats, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(mats);
+      setSuppliers(activeSuppliers);
       setError(null);
       setNotice("Đã đồng bộ chứng từ trả hàng & xuất hủy.");
     } catch (err) {
@@ -234,6 +272,7 @@ export default function PurchaseReturnsPage() {
     setEditingDoc(null);
     setDocType("PURCHASE_RETURN");
     setCode(generateOutboundCode("PURCHASE_RETURN"));
+    setSupplierId("");
     setSupplier("");
     setWarehouse("Kho trung tâm");
     setReason("");
@@ -247,6 +286,7 @@ export default function PurchaseReturnsPage() {
     setEditingDoc(doc);
     setDocType(doc.type);
     setCode(doc.code);
+    setSupplierId(doc.supplierId ?? "");
     setSupplier(doc.supplier);
     setWarehouse(doc.warehouse || "Kho trung tâm");
     setReason(doc.reason || "");
@@ -325,6 +365,7 @@ export default function PurchaseReturnsPage() {
         ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
         type: docType,
         code: trimmedCode,
+        supplierId: docType === "PURCHASE_RETURN" ? supplierId || null : null,
         supplier: docType === "PURCHASE_RETURN" ? supplier.trim() || null : null,
         warehouse: warehouse.trim() || null,
         reason: trimmedReason,
@@ -345,12 +386,17 @@ export default function PurchaseReturnsPage() {
 
       setModalMode(null);
       setEditingDoc(null);
-      const { mergedDocs, mats } = await loadData();
+      const { mergedDocs, mats, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(mats);
+      setSuppliers(activeSuppliers);
       setNotice(
         targetStatus === "COMPLETED"
-          ? `Đã hoàn thành & trừ kho chứng từ "${trimmedCode}" thành công.`
+          ? `Đã hoàn thành & trừ kho chứng từ "${trimmedCode}" thành công${
+              docType === "PURCHASE_RETURN" && supplierId
+                ? " (tự động giảm trừ công nợ NCC)"
+                : ""
+            }.`
           : `Đã lưu phiếu "${trimmedCode}" ở trạng thái Chờ xử lý.`,
       );
     } catch (err) {
@@ -383,9 +429,10 @@ export default function PurchaseReturnsPage() {
         setError(await extractError(res, "Không thể hoàn thành & trừ kho"));
         return;
       }
-      const { mergedDocs, mats } = await loadData();
+      const { mergedDocs, mats, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(mats);
+      setSuppliers(activeSuppliers);
       setNotice(
         `Đã hoàn thành & trừ kho chứng từ "${doc.code}" (${doc.type === "WASTE" ? "ghi sổ WASTE" : "trả NCC"}).`,
       );
@@ -410,9 +457,10 @@ export default function PurchaseReturnsPage() {
         setError(await extractError(res, "Không thể xóa phiếu"));
         return;
       }
-      const { mergedDocs, mats } = await loadData();
+      const { mergedDocs, mats, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(mats);
+      setSuppliers(activeSuppliers);
       setNotice(`Đã xóa chứng từ "${doc.code}".`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Lỗi kết nối.");
@@ -682,8 +730,17 @@ export default function PurchaseReturnsPage() {
                           <div className="font-bold text-slate-900">
                             {doc.reason || "Không ghi lý do"}
                           </div>
-                          <div className="text-xs font-medium text-slate-500">
-                            {doc.supplier ? `NCC: ${doc.supplier}` : doc.warehouse || "Kho chi nhánh"}
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-500">
+                            <span>
+                              {doc.supplier
+                                ? `NCC: ${doc.supplier}`
+                                : doc.warehouse || "Kho chi nhánh"}
+                            </span>
+                            {doc.supplierRef?.code && (
+                              <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0066cc]">
+                                {doc.supplierRef.code}
+                              </span>
+                            )}
                           </div>
                           {expanded && (
                             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -863,17 +920,50 @@ export default function PurchaseReturnsPage() {
                 </div>
 
                 {docType === "PURCHASE_RETURN" && (
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-700">
-                      Nhà cung cấp
-                    </label>
-                    <input
-                      value={supplier}
-                      onChange={(e) => setSupplier(e.target.value)}
-                      placeholder="VD: Fresh Food VN"
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
-                    />
-                  </div>
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-slate-700">
+                        Chọn Nhà cung cấp (Danh mục)
+                      </label>
+                      <select
+                        value={supplierId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setSupplierId(nextId);
+                          const found = suppliers.find((s) => s.id === nextId);
+                          if (found) {
+                            setSupplier(found.name);
+                          }
+                        }}
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold outline-none focus:border-[#0066cc]"
+                      >
+                        <option value="">-- Nhập tay / Không liên kết danh mục --</option>
+                        {suppliers.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.code} — {s.name}
+                            {s.debt > 0 ? ` (Nợ ${formatVnd(s.debt)})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {supplierId && (
+                        <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                          Khi hoàn thành phiếu, công nợ phải trả NCC (TK 331) sẽ tự động giảm trừ.
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-slate-700">
+                        Tên nhà cung cấp
+                      </label>
+                      <input
+                        value={supplier}
+                        onChange={(e) => setSupplier(e.target.value)}
+                        placeholder="Tự điền khi chọn hoặc nhập tay..."
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
+                      />
+                    </div>
+                  </>
                 )}
 
                 <div>

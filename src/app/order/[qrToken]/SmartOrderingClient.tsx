@@ -58,6 +58,7 @@ type MenuVariant = {
 
 type MenuProduct = {
   id: string;
+  imageUrl?: string | null;
   name: string;
   description?: string | null;
   category: string;
@@ -1158,7 +1159,7 @@ export default function SmartOrderingClient({ qrToken }: { qrToken: string }) {
         <div className="mx-auto max-w-3xl h-16 px-4 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[11px] font-bold uppercase tracking-wider text-white/85 truncate">
-              {branch?.name || "KrinnT POS Enterprise"}
+              {branch?.name || "POSmangement"}
             </div>
             <h1 className="text-lg sm:text-xl font-black tracking-tight truncate">
               Order tại bàn {table?.name}
@@ -1544,45 +1545,62 @@ export default function SmartOrderingClient({ qrToken }: { qrToken: string }) {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div
-                        className={`min-w-0 flex-1 ${!isSoldOut ? "cursor-pointer" : ""}`}
+                        className={`flex min-w-0 flex-1 items-start gap-3 ${!isSoldOut ? "cursor-pointer" : ""}`}
                         onClick={() => {
                           if (!isSoldOut) openProductPicker(product);
                         }}
                       >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-slate-900 break-words">
-                            {product.name}
-                          </span>
-                          {isSoldOut && (
-                            <span className="rounded-md bg-rose-100 border border-rose-200 px-2 py-0.5 text-[11px] font-black text-rose-700">
-                              Tạm hết
-                            </span>
-                          )}
-                          {inCartCount > 0 && (
-                            <span className="rounded-full bg-[#0066cc] px-2 py-0.5 text-[11px] font-black text-white">
-                              Trong giỏ: {inCartCount}
-                            </span>
+                        <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                          {product.imageUrl ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={product.imageUrl}
+                              alt={product.name}
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-slate-400">
+                              <UtensilsCrossed size={22} />
+                            </div>
                           )}
                         </div>
-
-                        {product.description && (
-                          <p className="mt-1 text-xs text-slate-600 line-clamp-2">
-                            {product.description}
-                          </p>
-                        )}
-
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                          <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
-                            {STATION_VI[stationKey] ?? stationKey}
-                          </span>
-                          <span className="font-black text-[#0066cc] text-sm">
-                            {variants.length > 1 ? `Từ ${formatVnd(minPrice)}` : formatVnd(minPrice)}
-                          </span>
-                          {(product.modifierGroups?.length ?? 0) > 0 && (
-                            <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-[#0052a3]">
-                              Có tùy chọn
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-slate-900 break-words">
+                              {product.name}
                             </span>
+                            {isSoldOut && (
+                              <span className="rounded-md bg-rose-100 border border-rose-200 px-2 py-0.5 text-[11px] font-black text-rose-700">
+                                Tạm hết
+                              </span>
+                            )}
+                            {inCartCount > 0 && (
+                              <span className="rounded-full bg-[#0066cc] px-2 py-0.5 text-[11px] font-black text-white">
+                                Trong giỏ: {inCartCount}
+                              </span>
+                            )}
+                          </div>
+
+                          {product.description && (
+                            <p className="mt-1 text-xs text-slate-600 line-clamp-2">
+                              {product.description}
+                            </p>
                           )}
+
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                              {STATION_VI[stationKey] ?? stationKey}
+                            </span>
+                            <span className="font-black text-[#0066cc] text-sm">
+                              {variants.length > 1 ? `Từ ${formatVnd(minPrice)}` : formatVnd(minPrice)}
+                            </span>
+                            {(product.modifierGroups?.length ?? 0) > 0 && (
+                              <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-[#0052a3]">
+                                Có tùy chọn
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -1819,13 +1837,23 @@ export default function SmartOrderingClient({ qrToken }: { qrToken: string }) {
           <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl overflow-hidden">
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-              <div className="min-w-0">
-                <h3 className="text-base font-black text-slate-900 break-words">
-                  {pickerProduct.name}
-                </h3>
-                {pickerProduct.description && (
-                  <p className="mt-1 text-xs text-slate-600">{pickerProduct.description}</p>
+              <div className="flex min-w-0 items-center gap-3">
+                {pickerProduct.imageUrl && (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={pickerProduct.imageUrl}
+                    alt={pickerProduct.name}
+                    className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 object-cover"
+                  />
                 )}
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-slate-900 break-words">
+                    {pickerProduct.name}
+                  </h3>
+                  {pickerProduct.description && (
+                    <p className="mt-1 text-xs text-slate-600">{pickerProduct.description}</p>
+                  )}
+                </div>
               </div>
               <button
                 type="button"

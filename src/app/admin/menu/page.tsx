@@ -5,6 +5,8 @@ import { AppShell } from "@/components/AppShell";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Ban,
   CheckCircle2,
   ChevronDown,
@@ -13,25 +15,45 @@ import {
   ChevronUp,
   Download,
   FlaskConical,
+  ImagePlus,
   Layers,
   Loader2,
   Lock,
+  MessageSquareText,
   Package,
   Pencil,
   Plus,
   RefreshCw,
   Save,
+  Scale,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Tag,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { buildCsv } from "@/lib/csv";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 
 type KitchenStation = "HOT" | "COLD" | "BAR";
+type MenuSection = "menu" | "quick-notes";
 type MenuTab = "products" | "modifiers" | "bom" | "pricing";
+
+type QuickNoteDto = {
+  id: string;
+  branchId: string | null;
+  categoryId: string | null;
+  label: string;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  category: { id: string; name: string } | null;
+  branch: { id: string; name: string } | null;
+};
+
+const UNIT_PRESETS = ["Phần", "Đĩa", "Nồi", "Kg", "Ly", "Chai"] as const;
 
 type CategoryOption = { id: string; name: string };
 type TaxCategoryOption = { id: string; name: string; productsCount?: number };
@@ -98,6 +120,10 @@ type ProductDto = {
   id: string;
   name: string;
   description: string | null;
+  imageUrl?: string | null;
+  unit?: string;
+  allowDecimalQty?: boolean;
+  isOpenPrice?: boolean;
   categoryId: string;
   category: CategoryOption;
   taxCategoryId: string;
@@ -187,10 +213,29 @@ export default function EnterpriseMenuPage() {
   const isHqAdmin = user?.role === "ADMIN";
   const isBranchManager = Boolean(user && user.role !== "ADMIN");
 
+  const [menuSection, setMenuSection] = useState<MenuSection>("menu");
   const [activeTab, setActiveTab] = useState<MenuTab>("products");
   const [notice, setNotice] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  // --- SECTION 2: QUICK NOTES (G8) ---
+  const [quickNotes, setQuickNotes] = useState<QuickNoteDto[]>([]);
+  const [quickNotesLoading, setQuickNotesLoading] = useState(false);
+  const [qnSearch, setQnSearch] = useState("");
+  const [qnCategoryFilter, setQnCategoryFilter] = useState("");
+  const [qnStatusFilter, setQnStatusFilter] = useState<"" | "active" | "inactive">("");
+  const [qnModalMode, setQnModalMode] = useState<"create" | "edit" | null>(null);
+  const [editingQuickNote, setEditingQuickNote] = useState<QuickNoteDto | null>(null);
+  const [qnLabel, setQnLabel] = useState("");
+  const [qnCategoryId, setQnCategoryId] = useState("");
+  const [qnSortOrder, setQnSortOrder] = useState("0");
+  const [qnIsActive, setQnIsActive] = useState(true);
+  const [qnIsGlobalScope, setQnIsGlobalScope] = useState(true);
+  const [qnSaving, setQnSaving] = useState(false);
+  const [qnBusyId, setQnBusyId] = useState<string | null>(null);
+  const [qnFormError, setQnFormError] = useState<string | null>(null);
+  const [deletingQuickNote, setDeletingQuickNote] = useState<QuickNoteDto | null>(null);
 
   // --- TAB 1: PRODUCTS & VARIANTS ---
   const [products, setProducts] = useState<ProductDto[]>([]);
@@ -233,10 +278,15 @@ export default function EnterpriseMenuPage() {
   const [editingProduct, setEditingProduct] = useState<ProductDto | null>(null);
   const [prodName, setProdName] = useState("");
   const [prodDesc, setProdDesc] = useState("");
+  const [prodImageUrl, setProdImageUrl] = useState<string | null>(null);
+  const [uploadingProdImage, setUploadingProdImage] = useState(false);
   const [prodCategoryId, setProdCategoryId] = useState("");
   const [prodNewCategory, setProdNewCategory] = useState("");
   const [prodTaxCategoryId, setProdTaxCategoryId] = useState("");
   const [prodStation, setProdStation] = useState<KitchenStation>("HOT");
+  const [prodUnit, setProdUnit] = useState("Phần");
+  const [prodAllowDecimalQty, setProdAllowDecimalQty] = useState(false);
+  const [prodIsOpenPrice, setProdIsOpenPrice] = useState(false);
   const [prodActive, setProdActive] = useState(true);
   const [draftVariants, setDraftVariants] = useState<VariantDraftRow[]>([
     { key: "v1", name: "Size M", sku: "", price: "0" },
@@ -419,6 +469,19 @@ export default function EnterpriseMenuPage() {
     [withBranchParam],
   );
 
+  const loadQuickNotes = useCallback(
+    async (signal?: AbortSignal) => {
+      const url = withBranchParam("/api/admin/quick-notes?includeInactive=true");
+      const res = await fetch(url, { signal, cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await extractError(res, "Không thể tải danh sách ghi chú nhanh"));
+      }
+      const data = (await res.json()) as { quickNotes?: QuickNoteDto[] };
+      return Array.isArray(data.quickNotes) ? data.quickNotes : [];
+    },
+    [withBranchParam],
+  );
+
   // Sync Tab 1 products
   useEffect(() => {
     const controller = new AbortController();
@@ -577,9 +640,42 @@ export default function EnterpriseMenuPage() {
     };
   }, [activeTab, loadPricingConfig, effectiveBranchId]);
 
+  // Sync Quick Notes section (G8)
+  useEffect(() => {
+    if (menuSection !== "quick-notes") return;
+    const controller = new AbortController();
+    let alive = true;
+    async function run() {
+      setQuickNotesLoading(true);
+      try {
+        const list = await loadQuickNotes(controller.signal);
+        if (!alive) return;
+        setQuickNotes(list);
+        setGlobalError(null);
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        setGlobalError(err instanceof Error ? err.message : "Lỗi tải ghi chú nhanh.");
+      } finally {
+        if (alive) setQuickNotesLoading(false);
+      }
+    }
+    void run();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [menuSection, loadQuickNotes, effectiveBranchId]);
+
   const reloadActiveTab = useCallback(async () => {
     setRefreshing(true);
     try {
+      if (menuSection === "quick-notes") {
+        const list = await loadQuickNotes();
+        setQuickNotes(list);
+        setGlobalError(null);
+        return;
+      }
+
       const prodRes = await loadProducts();
       setProducts(prodRes.products);
       setCategories(prodRes.categories);
@@ -617,7 +713,16 @@ export default function EnterpriseMenuPage() {
     } finally {
       setRefreshing(false);
     }
-  }, [activeTab, loadProducts, loadModifiers, loadAllCatalogProducts, loadBom, loadPricingConfig]);
+  }, [
+    menuSection,
+    activeTab,
+    loadQuickNotes,
+    loadProducts,
+    loadModifiers,
+    loadAllCatalogProducts,
+    loadBom,
+    loadPricingConfig,
+  ]);
 
   // --- TAB 1 HANDLERS ---
   async function handleToggle86(
@@ -661,10 +766,14 @@ export default function EnterpriseMenuPage() {
     setEditingProduct(null);
     setProdName("");
     setProdDesc("");
+    setProdImageUrl(null);
     setProdCategoryId(categories[0]?.id ?? "__NEW__");
     setProdNewCategory("");
     setProdTaxCategoryId(taxCategories[0]?.id ?? "");
     setProdStation("HOT");
+    setProdUnit("Phần");
+    setProdAllowDecimalQty(false);
+    setProdIsOpenPrice(false);
     setProdActive(true);
     setDraftVariants([{ key: `v-${Date.now()}`, name: "Size M", sku: "", price: "35000" }]);
     setProdFormError(null);
@@ -675,13 +784,50 @@ export default function EnterpriseMenuPage() {
     setEditingProduct(product);
     setProdName(product.name);
     setProdDesc(product.description ?? "");
+    setProdImageUrl(product.imageUrl ?? null);
     setProdCategoryId(product.categoryId || categories[0]?.id || "__NEW__");
     setProdNewCategory("");
     setProdTaxCategoryId(product.taxCategoryId || taxCategories[0]?.id || "");
     setProdStation(product.kitchenStation);
+    setProdUnit(product.unit?.trim() || "Phần");
+    setProdAllowDecimalQty(Boolean(product.allowDecimalQty));
+    setProdIsOpenPrice(Boolean(product.isOpenPrice));
     setProdActive(product.isActive);
     setProdFormError(null);
     setProductModalMode("edit");
+  }
+
+  async function handleProductImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setProdFormError("Ảnh tối đa 2 MB. Vui lòng chọn ảnh nhẹ hơn.");
+      return;
+    }
+    setUploadingProdImage(true);
+    setProdFormError(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/admin/uploads/menu", {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+      });
+      if (!res.ok) {
+        setProdFormError(await extractError(res, "Không thể tải ảnh món ăn lên máy chủ"));
+        return;
+      }
+      const data = (await res.json()) as { imageUrl?: string };
+      if (data.imageUrl) {
+        setProdImageUrl(data.imageUrl);
+      }
+    } catch (err) {
+      setProdFormError(err instanceof Error ? err.message : "Lỗi kết nối khi tải ảnh.");
+    } finally {
+      setUploadingProdImage(false);
+    }
   }
 
   async function handleSaveProduct(event: React.FormEvent<HTMLFormElement>) {
@@ -728,6 +874,10 @@ export default function EnterpriseMenuPage() {
         const payload: Record<string, unknown> = {
           name: trimmedName,
           description: prodDesc.trim() || null,
+          imageUrl: prodImageUrl,
+          unit: prodUnit.trim() || "Phần",
+          allowDecimalQty: prodAllowDecimalQty,
+          isOpenPrice: prodIsOpenPrice,
           station: prodStation,
           isActive: prodActive,
           variants: parsedVariants,
@@ -754,6 +904,10 @@ export default function EnterpriseMenuPage() {
           id: editingProduct.id,
           productName: trimmedName,
           description: prodDesc.trim() || null,
+          imageUrl: prodImageUrl,
+          unit: prodUnit.trim() || "Phần",
+          allowDecimalQty: prodAllowDecimalQty,
+          isOpenPrice: prodIsOpenPrice,
           station: prodStation,
           isActive: prodActive,
           ...(creatingNewCat && prodNewCategory.trim()
@@ -1504,6 +1658,227 @@ export default function EnterpriseMenuPage() {
     }
   }
 
+  // --- SECTION 2 HANDLERS (QUICK NOTES - G8) ---
+  const filteredQuickNotes = useMemo(() => {
+    const q = qnSearch.trim().toLowerCase();
+    return quickNotes.filter((item) => {
+      if (qnStatusFilter === "active" && !item.isActive) return false;
+      if (qnStatusFilter === "inactive" && item.isActive) return false;
+      if (qnCategoryFilter === "GLOBAL" && item.categoryId !== null) return false;
+      if (qnCategoryFilter && qnCategoryFilter !== "GLOBAL" && item.categoryId !== qnCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return `${item.label} ${item.category?.name ?? "Tất cả danh mục"} ${item.branch?.name ?? "Toàn hệ thống"}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [quickNotes, qnSearch, qnCategoryFilter, qnStatusFilter]);
+
+  function openCreateQuickNoteModal() {
+    setEditingQuickNote(null);
+    setQnLabel("");
+    setQnCategoryId(
+      qnCategoryFilter && qnCategoryFilter !== "GLOBAL" ? qnCategoryFilter : "",
+    );
+    const maxSort = quickNotes.reduce((max, n) => Math.max(max, n.sortOrder), -1);
+    setQnSortOrder(String(Math.min(10000, maxSort + 1)));
+    setQnIsActive(true);
+    setQnIsGlobalScope(isHqAdmin);
+    setQnFormError(null);
+    setQnModalMode("create");
+  }
+
+  function openEditQuickNoteModal(item: QuickNoteDto) {
+    setEditingQuickNote(item);
+    setQnLabel(item.label);
+    setQnCategoryId(item.categoryId ?? "");
+    setQnSortOrder(String(item.sortOrder));
+    setQnIsActive(item.isActive);
+    setQnIsGlobalScope(item.branchId === null);
+    setQnFormError(null);
+    setQnModalMode("edit");
+  }
+
+  async function handleSaveQuickNote(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!qnModalMode || qnSaving) return;
+
+    const cleanLabel = qnLabel.trim();
+    const parsedSort = Number.parseInt(qnSortOrder, 10);
+    if (!cleanLabel) {
+      setQnFormError("Nội dung ghi chú nhanh không được để trống.");
+      return;
+    }
+    if (!Number.isFinite(parsedSort) || parsedSort < 0 || parsedSort > 10000) {
+      setQnFormError("Thứ tự hiển thị phải là số nguyên từ 0 đến 10.000.");
+      return;
+    }
+
+    setQnSaving(true);
+    setQnFormError(null);
+    try {
+      if (qnModalMode === "create") {
+        const targetBranchId = isHqAdmin
+          ? qnIsGlobalScope
+            ? null
+            : effectiveBranchId
+          : (user?.branchId ?? effectiveBranchId ?? null);
+
+        const res = await fetch("/api/admin/quick-notes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            branchId: targetBranchId,
+            categoryId: qnCategoryId || null,
+            label: cleanLabel,
+            sortOrder: parsedSort,
+            isActive: qnIsActive,
+          }),
+        });
+        if (!res.ok) {
+          setQnFormError(await extractError(res, "Không thể tạo ghi chú nhanh"));
+          return;
+        }
+        setQnModalMode(null);
+        const list = await loadQuickNotes();
+        setQuickNotes(list);
+        setNotice(`Đã thêm ghi chú nhanh "${cleanLabel}".`);
+      } else if (editingQuickNote) {
+        const res = await fetch("/api/admin/quick-notes", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: editingQuickNote.id,
+            categoryId: qnCategoryId || null,
+            label: cleanLabel,
+            sortOrder: parsedSort,
+            isActive: qnIsActive,
+          }),
+        });
+        if (!res.ok) {
+          setQnFormError(await extractError(res, "Không thể cập nhật ghi chú nhanh"));
+          return;
+        }
+        setQnModalMode(null);
+        setEditingQuickNote(null);
+        const list = await loadQuickNotes();
+        setQuickNotes(list);
+        setNotice(`Đã cập nhật ghi chú nhanh "${cleanLabel}".`);
+      }
+    } catch (err) {
+      setQnFormError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setQnSaving(false);
+    }
+  }
+
+  async function handleToggleQuickNoteActive(item: QuickNoteDto) {
+    if (qnBusyId) return;
+    setQnBusyId(item.id);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/quick-notes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, isActive: !item.isActive }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể thay đổi trạng thái ghi chú nhanh"));
+        return;
+      }
+      const list = await loadQuickNotes();
+      setQuickNotes(list);
+      setNotice(
+        !item.isActive
+          ? `Đã bật ghi chú nhanh "${item.label}".`
+          : `Đã ẩn ghi chú nhanh "${item.label}".`,
+      );
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setQnBusyId(null);
+    }
+  }
+
+  async function handleMoveQuickNote(item: QuickNoteDto, direction: "up" | "down") {
+    if (qnBusyId) return;
+    const idx = filteredQuickNotes.findIndex((n) => n.id === item.id);
+    const neighborIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (idx < 0 || neighborIdx < 0 || neighborIdx >= filteredQuickNotes.length) return;
+
+    const neighbor = filteredQuickNotes[neighborIdx]!;
+    const canEditNeighbor = isHqAdmin || neighbor.branchId !== null;
+    const nextItemSort =
+      item.sortOrder === neighbor.sortOrder
+        ? direction === "up"
+          ? Math.max(0, item.sortOrder - 1)
+          : Math.min(10000, item.sortOrder + 1)
+        : neighbor.sortOrder;
+    const nextNeighborSort =
+      item.sortOrder === neighbor.sortOrder ? item.sortOrder : item.sortOrder;
+
+    setQnBusyId(item.id);
+    setGlobalError(null);
+    try {
+      const updates: Array<Promise<Response>> = [
+        fetch("/api/admin/quick-notes", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: item.id, sortOrder: nextItemSort }),
+        }),
+      ];
+      if (canEditNeighbor && item.sortOrder !== neighbor.sortOrder) {
+        updates.push(
+          fetch("/api/admin/quick-notes", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: neighbor.id, sortOrder: nextNeighborSort }),
+          }),
+        );
+      }
+
+      const responses = await Promise.all(updates);
+      const failed = responses.find((r) => !r.ok);
+      if (failed) {
+        setGlobalError(await extractError(failed, "Không thể sắp xếp thứ tự ghi chú nhanh"));
+        return;
+      }
+      const list = await loadQuickNotes();
+      setQuickNotes(list);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setQnBusyId(null);
+    }
+  }
+
+  async function handleConfirmDeleteQuickNote() {
+    if (!deletingQuickNote || qnBusyId) return;
+    setQnBusyId(deletingQuickNote.id);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/quick-notes", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: deletingQuickNote.id }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể xóa ghi chú nhanh"));
+        return;
+      }
+      const removedLabel = deletingQuickNote.label;
+      setDeletingQuickNote(null);
+      const list = await loadQuickNotes();
+      setQuickNotes(list);
+      setNotice(`Đã xóa ghi chú nhanh "${removedLabel}".`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setQnBusyId(null);
+    }
+  }
+
   const totalVariantsOnPage = useMemo(
     () => products.reduce((sum, p) => sum + p.variants.length, 0),
     [products],
@@ -1516,7 +1891,7 @@ export default function EnterpriseMenuPage() {
   return (
     <AppShell
       title="Trung tâm Thực đơn & Master Data"
-      subtitle="Quản lý danh mục món ăn đa biến thể, nhóm Topping, định lượng NVL (BOM), bảng giá chi nhánh và biểu thuế."
+      subtitle="Quản lý danh mục món ăn đa biến thể, nhóm Topping, định lượng NVL (BOM), bảng giá, biểu thuế và ghi chú nhanh 1 chạm."
       right={
         <div className="flex items-center gap-2">
           <button
@@ -1529,75 +1904,137 @@ export default function EnterpriseMenuPage() {
           >
             <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
           </button>
-          {activeTab === "products" && (
-            <>
-              <button
-                type="button"
-                onClick={exportProductsCsv}
-                disabled={products.length === 0}
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-              >
-                <Download size={15} />
-                Xuất CSV
-              </button>
-              <button
-                type="button"
-                onClick={openCreateProductModal}
-                disabled={!isHqAdmin}
-                title={
-                  isHqAdmin
-                    ? "Thêm sản phẩm mới"
-                    : "Chỉ Quản trị HQ (ADMIN) mới được thêm sản phẩm toàn hệ thống"
-                }
-                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Plus size={18} />
-                Thêm sản phẩm
-              </button>
-            </>
+          {menuSection === "quick-notes" ? (
+            <button
+              type="button"
+              onClick={openCreateQuickNoteModal}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3]"
+            >
+              <Plus size={18} />
+              Thêm ghi chú nhanh
+            </button>
+          ) : (
+            activeTab === "products" && (
+              <>
+                <button
+                  type="button"
+                  onClick={exportProductsCsv}
+                  disabled={products.length === 0}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                >
+                  <Download size={15} />
+                  Xuất CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateProductModal}
+                  disabled={!isHqAdmin}
+                  title={
+                    isHqAdmin
+                      ? "Thêm sản phẩm mới"
+                      : "Chỉ Quản trị HQ (ADMIN) mới được thêm sản phẩm toàn hệ thống"
+                  }
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus size={18} />
+                  Thêm sản phẩm
+                </button>
+              </>
+            )
           )}
         </div>
       }
     >
       <div className="space-y-4">
-        {/* 4-Tab Navigation Bar */}
-        <div
-          role="tablist"
-          aria-label="Phân hệ dữ liệu gốc thực đơn"
-          className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm"
-        >
-          {(
-            [
-              { id: "products", label: "Sản phẩm & Biến thể", icon: Package },
-              { id: "modifiers", label: "Nhóm Topping / Modifiers", icon: SlidersHorizontal },
-              { id: "bom", label: "Định lượng NVL (BOM)", icon: FlaskConical },
-              { id: "pricing", label: "Bảng giá & Thuế", icon: Tag },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-bold transition ${
-                  active
-                    ? "bg-[#0066cc] text-white shadow-sm"
-                    : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
-                }`}
-              >
-                <Icon size={16} />
-                {tab.label}
-              </button>
-            );
-          })}
+        {/* Top Sub-Tab Toggle: Thực đơn món ăn | Ghi chú nhanh 1 chạm */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Chế độ quản lý thực đơn"
+            className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={menuSection === "menu"}
+              onClick={() => setMenuSection("menu")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-black transition ${
+                menuSection === "menu"
+                  ? "bg-[#0066cc] text-white shadow-xs"
+                  : "text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              <Package size={16} />
+              Thực đơn món ăn
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={menuSection === "quick-notes"}
+              onClick={() => setMenuSection("quick-notes")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-black transition ${
+                menuSection === "quick-notes"
+                  ? "bg-[#0066cc] text-white shadow-xs"
+                  : "text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              <MessageSquareText size={16} />
+              Ghi chú nhanh 1 chạm
+              {quickNotes.length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                    menuSection === "quick-notes"
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  {quickNotes.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
+        {/* 4-Tab Navigation Bar (visible on Thực đơn món ăn section) */}
+        {menuSection === "menu" && (
+          <div
+            role="tablist"
+            aria-label="Phân hệ dữ liệu gốc thực đơn"
+            className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm"
+          >
+            {(
+              [
+                { id: "products", label: "Sản phẩm & Biến thể", icon: Package },
+                { id: "modifiers", label: "Nhóm Topping / Modifiers", icon: SlidersHorizontal },
+                { id: "bom", label: "Định lượng NVL (BOM)", icon: FlaskConical },
+                { id: "pricing", label: "Bảng giá & Thuế", icon: Tag },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-bold transition ${
+                    active
+                      ? "bg-[#0066cc] text-white shadow-sm"
+                      : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon size={16} />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Single-Branch Manager Read-Only Notice */}
-        {isBranchManager && activeTab !== "pricing" && (
+        {menuSection === "menu" && isBranchManager && activeTab !== "pricing" && (
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
             <Lock size={16} className="mt-0.5 shrink-0 text-amber-700" />
             <div>
@@ -1654,8 +2091,247 @@ export default function EnterpriseMenuPage() {
           </div>
         )}
 
+        {/* ==================== SECTION 2: QUICK NOTES (G8) ==================== */}
+        {menuSection === "quick-notes" && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Tổng ghi chú nhanh
+                </div>
+                <div className="mt-2 text-2xl font-black tabular-nums text-slate-900">
+                  {quickNotes.length}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                  Đang hiển thị trên POS & QR
+                </div>
+                <div className="mt-2 text-2xl font-black tabular-nums text-emerald-700">
+                  {quickNotes.filter((n) => n.isActive).length}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Áp dụng mọi danh mục
+                </div>
+                <div className="mt-2 text-2xl font-black tabular-nums text-[#0066cc]">
+                  {quickNotes.filter((n) => n.categoryId === null).length}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                <div className="relative flex-1">
+                  <Search
+                    size={16}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                  />
+                  <input
+                    type="search"
+                    value={qnSearch}
+                    onChange={(e) => setQnSearch(e.target.value)}
+                    placeholder="Tìm nội dung ghi chú nhanh (VD: Không hành, Ít đá, Ít cay...)"
+                    className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    aria-label="Lọc theo danh mục áp dụng"
+                    value={qnCategoryFilter}
+                    onChange={(e) => setQnCategoryFilter(e.target.value)}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả danh mục</option>
+                    <option value="GLOBAL">Chỉ ghi chú dùng chung mọi danh mục</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        Danh mục: {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Lọc theo trạng thái bật/tắt"
+                    value={qnStatusFilter}
+                    onChange={(e) =>
+                      setQnStatusFilter(e.target.value as "" | "active" | "inactive")
+                    }
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả trạng thái</option>
+                    <option value="active">Đang bật</option>
+                    <option value="inactive">Đang ẩn</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+                    <tr>
+                      <th className="whitespace-nowrap px-4 py-3 font-black">Thứ tự</th>
+                      <th className="whitespace-nowrap px-4 py-3 font-black">
+                        Nội dung ghi chú (Chip 1 chạm)
+                      </th>
+                      <th className="whitespace-nowrap px-4 py-3 font-black">Danh mục áp dụng</th>
+                      <th className="whitespace-nowrap px-4 py-3 font-black">Phạm vi</th>
+                      <th className="whitespace-nowrap px-4 py-3 font-black">Trạng thái</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-black">
+                        Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {quickNotesLoading ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-12 text-center text-slate-600">
+                          <span className="inline-flex items-center gap-2 font-semibold">
+                            <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                            Đang tải danh sách ghi chú nhanh...
+                          </span>
+                        </td>
+                      </tr>
+                    ) : filteredQuickNotes.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="px-4 py-12 text-center text-sm font-semibold text-slate-600"
+                        >
+                          Chưa có ghi chú nhanh nào. Nhấn &quot;Thêm ghi chú nhanh&quot; để tạo
+                          phím bấm 1 chạm cho thu ngân & bếp.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredQuickNotes.map((item, idx) => {
+                        const canEdit = isHqAdmin || item.branchId !== null;
+                        const isBusy = qnBusyId === item.id;
+                        return (
+                          <tr key={item.id} className="hover:bg-blue-50/30">
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <div className="inline-flex items-center gap-1">
+                                <span className="inline-flex h-7 min-w-8 items-center justify-center rounded bg-slate-100 px-2 font-mono text-xs font-black text-slate-700">
+                                  {item.sortOrder}
+                                </span>
+                                {canEdit && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy || idx === 0}
+                                      onClick={() => void handleMoveQuickNote(item, "up")}
+                                      title="Đưa lên trước"
+                                      aria-label="Đưa lên trước"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-35"
+                                    >
+                                      <ArrowUp size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy || idx === filteredQuickNotes.length - 1}
+                                      onClick={() => void handleMoveQuickNote(item, "down")}
+                                      title="Đưa xuống sau"
+                                      aria-label="Đưa xuống sau"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-35"
+                                    >
+                                      <ArrowDown size={12} />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3">
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-[#0066cc]">
+                                <MessageSquareText size={12} />
+                                {item.label}
+                              </span>
+                            </td>
+
+                            <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-slate-700">
+                              {item.category ? (
+                                <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-800">
+                                  {item.category.name}
+                                </span>
+                              ) : (
+                                <span className="rounded bg-indigo-50 px-2 py-0.5 text-indigo-700">
+                                  Tất cả danh mục
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-slate-600">
+                              {item.branch ? item.branch.name : "Toàn hệ thống (HQ)"}
+                            </td>
+
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <button
+                                type="button"
+                                disabled={!canEdit || isBusy}
+                                onClick={() => void handleToggleQuickNoteActive(item)}
+                                title={
+                                  canEdit
+                                    ? "Nhấn để bật/ẩn ghi chú nhanh"
+                                    : "Chỉ ADMIN mới chỉnh sửa ghi chú toàn hệ thống"
+                                }
+                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold transition disabled:opacity-50 ${
+                                  item.isActive
+                                    ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                    : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                                }`}
+                              >
+                                {isBusy ? (
+                                  <Loader2 size={12} className="animate-spin" />
+                                ) : item.isActive ? (
+                                  <CheckCircle2 size={12} />
+                                ) : (
+                                  <Ban size={12} />
+                                )}
+                                {item.isActive ? "Đang bật" : "Đang ẩn"}
+                              </button>
+                            </td>
+
+                            <td className="whitespace-nowrap px-4 py-3 text-right">
+                              {canEdit ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditQuickNoteModal(item)}
+                                    title="Sửa ghi chú nhanh"
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeletingQuickNote(item)}
+                                    title="Xóa ghi chú nhanh"
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400">
+                                  <Lock size={12} />
+                                  Chỉ HQ
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ==================== TAB 1: PRODUCTS & VARIANTS ==================== */}
-        {activeTab === "products" && (
+        {menuSection === "menu" && activeTab === "products" && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
@@ -1784,6 +2460,21 @@ export default function EnterpriseMenuPage() {
                           >
                             {isCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
                           </button>
+                          <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                            {product.imageUrl ? (
+                              /* eslint-disable-next-line @next/next/no-img-element */
+                              <img
+                                src={product.imageUrl}
+                                alt={product.name}
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center bg-slate-100 text-slate-400">
+                                <ImagePlus size={16} />
+                              </div>
+                            )}
+                          </div>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-base font-black text-slate-900">
@@ -1798,6 +2489,21 @@ export default function EnterpriseMenuPage() {
                               <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
                                 Thuế: {product.taxCategory.name}
                               </span>
+                              <span className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                                ĐVT: {product.unit || "Phần"}
+                              </span>
+                              {product.allowDecimalQty && (
+                                <span className="inline-flex items-center gap-1 rounded bg-cyan-100 px-2 py-0.5 text-xs font-bold text-cyan-900">
+                                  <Scale size={11} />
+                                  Kg / Thập phân
+                                </span>
+                              )}
+                              {product.isOpenPrice && (
+                                <span className="inline-flex items-center gap-1 rounded bg-purple-100 px-2 py-0.5 text-xs font-bold text-purple-800">
+                                  <Sparkles size={11} />
+                                  Thời giá
+                                </span>
+                              )}
                               <span
                                 className={`rounded px-2 py-0.5 text-xs font-bold ${
                                   product.isActive
@@ -2095,7 +2801,7 @@ export default function EnterpriseMenuPage() {
         )}
 
         {/* ==================== TAB 2: MODIFIERS / TOPPINGS ==================== */}
-        {activeTab === "modifiers" && (
+        {menuSection === "menu" && activeTab === "modifiers" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex flex-wrap items-center gap-2">
@@ -2293,7 +2999,7 @@ export default function EnterpriseMenuPage() {
         )}
 
         {/* ==================== TAB 3: BOM RECIPES ==================== */}
-        {activeTab === "bom" && (
+        {menuSection === "menu" && activeTab === "bom" && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_1fr]">
             {/* Variant Picker */}
             <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
@@ -2554,7 +3260,7 @@ export default function EnterpriseMenuPage() {
         )}
 
         {/* ==================== TAB 4: PRICEBOOK & TAX RULES ==================== */}
-        {activeTab === "pricing" && (
+        {menuSection === "menu" && activeTab === "pricing" && (
           <div className="space-y-6">
             {pricingLoading ? (
               <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-slate-600">
@@ -3115,6 +3821,66 @@ export default function EnterpriseMenuPage() {
                     </select>
                   </div>
 
+                  <div>
+                    <label
+                      htmlFor="prod-unit"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Đơn vị tính (ĐVT)
+                    </label>
+                    <input
+                      id="prod-unit"
+                      list="product-unit-options"
+                      value={prodUnit}
+                      onChange={(e) => setProdUnit(e.target.value)}
+                      placeholder="VD: Phần, Đĩa, Nồi, Kg, Ly, Chai..."
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                    />
+                    <datalist id="product-unit-options">
+                      {UNIT_PRESETS.map((u) => (
+                        <option key={u} value={u} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div className="sm:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 cursor-pointer hover:border-cyan-300">
+                      <input
+                        type="checkbox"
+                        checked={prodAllowDecimalQty}
+                        onChange={(e) => setProdAllowDecimalQty(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#0066cc]"
+                      />
+                      <div>
+                        <div className="flex items-center gap-1.5 text-xs font-black text-slate-900">
+                          <Scale size={13} className="text-cyan-700" />
+                          Bán theo cân / số thập phân
+                        </div>
+                        <p className="mt-0.5 text-[11px] font-medium text-slate-600">
+                          Cho phép nhập số lượng lẻ trên POS (VD: 1.25 kg hải sản, lẩu theo cân).
+                        </p>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 cursor-pointer hover:border-purple-300">
+                      <input
+                        type="checkbox"
+                        checked={prodIsOpenPrice}
+                        onChange={(e) => setProdIsOpenPrice(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#0066cc]"
+                      />
+                      <div>
+                        <div className="flex items-center gap-1.5 text-xs font-black text-slate-900">
+                          <Sparkles size={13} className="text-purple-700" />
+                          Món thời giá (Open Price)
+                        </div>
+                        <p className="mt-0.5 text-[11px] font-medium text-slate-600">
+                          Thu ngân nhập giá bán trực tiếp theo ngày ngay trên POS không cần mã PIN.
+                        </p>
+                      </div>
+                    </label>
+                  </div>
+
                   <div className="sm:col-span-2">
                     <label
                       htmlFor="prod-desc"
@@ -3129,6 +3895,69 @@ export default function EnterpriseMenuPage() {
                       placeholder="Ghi chú hương vị, thành phần hiển thị trên QR..."
                       className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
                     />
+                  </div>
+
+                  {/* Dish Image Upload & Preview */}
+                  <div className="sm:col-span-2">
+                    <span className="block text-xs font-bold uppercase text-slate-700">
+                      Hình ảnh món ăn (JPG / PNG / WebP · tối đa 2 MB)
+                    </span>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="h-16 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                        {prodImageUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={prodImageUrl}
+                            alt={prodName || "Ảnh món ăn"}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-slate-400">
+                            <ImagePlus size={20} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <label
+                          htmlFor="prod-image-upload"
+                          className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 text-xs font-bold text-[#0066cc] hover:bg-blue-50 ${
+                            uploadingProdImage ? "pointer-events-none opacity-60" : ""
+                          }`}
+                        >
+                          {uploadingProdImage ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Upload size={14} />
+                          )}
+                          {uploadingProdImage
+                            ? "Đang tải lên..."
+                            : prodImageUrl
+                              ? "Đổi ảnh món"
+                              : "Tải ảnh lên"}
+                        </label>
+                        <input
+                          id="prod-image-upload"
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={uploadingProdImage}
+                          onChange={(e) => void handleProductImageUpload(e)}
+                          className="sr-only"
+                        />
+                        {prodImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setProdImageUrl(null)}
+                            className="inline-flex h-9 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 size={13} />
+                            Xóa ảnh
+                          </button>
+                        )}
+                        <p className="w-full text-[11px] font-medium text-slate-500">
+                          Ảnh hiển thị trực tiếp trên màn hình POS, QR gọi món tại bàn và quản lý thực đơn.
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -3613,6 +4442,184 @@ export default function EnterpriseMenuPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: CREATE / EDIT QUICK NOTE (G8) ==================== */}
+      {qnModalMode && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !qnSaving) setQnModalMode(null);
+          }}
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="text-xs font-bold uppercase text-[#0066cc]">
+                  Ghi chú nhanh 1 chạm (POS & QR)
+                </div>
+                <h2 className="text-base font-black text-slate-900">
+                  {qnModalMode === "create"
+                    ? "Thêm ghi chú nhanh mới"
+                    : "Cập nhật ghi chú nhanh"}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={qnSaving}
+                onClick={() => setQnModalMode(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded bg-slate-100 text-slate-700"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveQuickNote(e)} className="space-y-4 p-5">
+              {qnFormError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                >
+                  {qnFormError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700">
+                  Nội dung ghi chú <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  required
+                  maxLength={120}
+                  value={qnLabel}
+                  onChange={(e) => setQnLabel(e.target.value)}
+                  placeholder="VD: Không hành, Ít đá, Mang về, Ít cay..."
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Danh mục áp dụng
+                  </label>
+                  <select
+                    value={qnCategoryId}
+                    onChange={(e) => setQnCategoryId(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả danh mục</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Thứ tự hiển thị
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={qnSortOrder}
+                    onChange={(e) => setQnSortOrder(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-bold outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+              </div>
+
+              {qnModalMode === "create" && isHqAdmin && (
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={qnIsGlobalScope}
+                    onChange={(e) => setQnIsGlobalScope(e.target.checked)}
+                  />
+                  Áp dụng toàn hệ thống (bỏ chọn để chỉ áp dụng chi nhánh đang chọn)
+                </label>
+              )}
+
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={qnIsActive}
+                  onChange={(e) => setQnIsActive(e.target.checked)}
+                />
+                Hiển thị trên màn hình gọi món POS & QR
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={qnSaving}
+                  onClick={() => setQnModalMode(null)}
+                  className="h-9 rounded-lg border border-slate-300 px-4 text-xs font-bold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={qnSaving}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {qnSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                  {qnModalMode === "create" ? "Thêm ghi chú" : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: DELETE QUICK NOTE ==================== */}
+      {deletingQuickNote && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="border-b border-slate-200 px-5 py-4">
+              <h2 className="text-base font-black text-slate-900">Xác nhận xóa ghi chú nhanh</h2>
+            </div>
+            <div className="p-5 text-sm text-slate-700">
+              Bạn có chắc chắn muốn xóa ghi chú nhanh{" "}
+              <strong className="font-black text-slate-900">
+                &quot;{deletingQuickNote.label}&quot;
+              </strong>
+              ?
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={qnBusyId === deletingQuickNote.id}
+                onClick={() => setDeletingQuickNote(null)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={qnBusyId === deletingQuickNote.id}
+                onClick={() => void handleConfirmDeleteQuickNote()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {qnBusyId === deletingQuickNote.id ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Trash2 size={14} />
+                )}
+                Xóa ghi chú
+              </button>
+            </div>
           </div>
         </div>
       )}

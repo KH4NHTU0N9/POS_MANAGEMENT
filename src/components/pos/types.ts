@@ -78,7 +78,11 @@ export type PosModifierGroup = {
 export type PosProduct = {
   id: string;
   name: string;
+  imageUrl?: string | null;
   description?: string | null;
+  unit?: string;
+  allowDecimalQty?: boolean;
+  isOpenPrice?: boolean;
   category: string;
   categoryId?: string;
   taxCategoryId?: string;
@@ -88,6 +92,106 @@ export type PosProduct = {
   kitchenStation?: "HOT" | "COLD" | "BAR";
   variants: PosVariant[];
   modifierGroups?: PosModifierGroup[];
+};
+
+export type QuickNoteItem = {
+  id: string;
+  branchId: string | null;
+  categoryId: string | null;
+  label: string;
+  sortOrder: number;
+  isActive: boolean;
+  category?: { id: string; name: string } | null;
+};
+
+export type PosLinkedTable = {
+  id: string;
+  name: string;
+  group: string;
+  capacity: number;
+  isPrimary: boolean;
+};
+
+export type ReservationStatus = "PENDING" | "CONFIRMED" | "SEATED" | "CANCELLED" | "NO_SHOW";
+
+export type PosReservation = {
+  id: string;
+  branchId: string;
+  code: string;
+  customerId: string | null;
+  customerName: string;
+  customerPhone: string;
+  guestCount: number;
+  reservedAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  tableId: string | null;
+  status: ReservationStatus;
+  depositAmount: number;
+  depositMethod: PaymentMethod | null;
+  preOrderItems: Array<{ variantId: string; qty: number; note: string | null }>;
+  note: string | null;
+  orderId: string | null;
+  createdByUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  isOverdue: boolean;
+  isAlerting: boolean;
+  table: {
+    id: string;
+    name: string;
+    group: string;
+    capacity: number;
+    status: "AVAILABLE" | "OCCUPIED";
+  } | null;
+  customer: {
+    id: string;
+    code: string | null;
+    name: string;
+    phone: string | null;
+    group: string;
+    points: number;
+  } | null;
+  order: {
+    id: string;
+    status: string;
+    paymentStatus: string;
+    totalAmount: number;
+    tableId: string | null;
+    createdAt: string;
+  } | null;
+  createdBy: { id: string; name: string } | null;
+};
+
+export type DisplayItemPayload = {
+  name: string;
+  variantName?: string | null;
+  quantity: number;
+  unit?: string;
+  unitPrice: number;
+  lineTotal: number;
+  note?: string | null;
+};
+
+export type DisplayStateClientPayload = {
+  mode: "IDLE" | "CART" | "PAYMENT" | "PAID";
+  branchName?: string;
+  tableName?: string | null;
+  orderCode?: string | null;
+  customerName?: string | null;
+  items: DisplayItemPayload[];
+  subtotal: number;
+  discount: number;
+  pointsDiscount: number;
+  serviceCharge: number;
+  tax: number;
+  totalAmount: number;
+  paidAmount?: number;
+  changeAmount?: number;
+  qrUrl?: string | null;
+  bankAccountLabel?: string | null;
+  paymentRef?: string | null;
+  updatedAt?: string;
 };
 
 export type OrderItemModifierSnapshot = {
@@ -118,6 +222,9 @@ export type PosOrderItem = {
     product: {
       id: string;
       name: string;
+      unit?: string;
+      allowDecimalQty?: boolean;
+      isOpenPrice?: boolean;
       categoryId?: string;
       taxCategoryId?: string;
       kitchenStation?: "HOT" | "COLD" | "BAR";
@@ -173,6 +280,8 @@ export type PosOrder = {
   paymentMethod?: string | null;
   totalAmount: number;
   debtAmount?: number;
+  pointsRedeemed?: number;
+  pointsDiscount?: number;
   guestCount?: number;
   note?: string | null;
   version?: number;
@@ -184,6 +293,8 @@ export type PosOrder = {
   createdAt: string;
   items: PosOrderItem[];
   table: PosTable | null;
+  linkedTables?: PosLinkedTable[];
+  displayTableName?: string | null;
   customer?: {
     id: string;
     name: string;
@@ -339,6 +450,7 @@ export type DraftLine = {
   lineKey: string;
   variantId: string;
   quantity: number;
+  customUnitPrice?: number;
   note: string;
   discount: number;
   course: number;
@@ -407,6 +519,7 @@ export type OfflineQueuedOrder = {
     items: Array<{
       variantId: string;
       quantity: number;
+      unitPrice?: number;
       discount?: DiscountInput;
       note?: string;
       course?: number;
@@ -439,12 +552,13 @@ export type OverridePromptRequest = {
 
 export type PrintBillMeta = {
   orderId: string;
-  mode?: "BILL" | "KITCHEN_DOCKET" | "KITCHEN_VOID";
+  mode?: "BILL" | "KITCHEN_DOCKET" | "KITCHEN_VOID" | "TABLE_TRANSFER";
   printType?: BillPrintType;
   paidAmount?: number;
   changeAmount?: number;
   subtotal?: number;
   promotionDiscount?: number;
+  pointsDiscount?: number;
   discount?: number;
   serviceCharge?: number;
   surcharge?: number;
@@ -452,6 +566,8 @@ export type PrintBillMeta = {
   taxInclusive?: boolean;
   hasUnsavedDraftChanges?: boolean;
   voidReasonLabel?: string;
+  fromTableName?: string;
+  toTableName?: string;
   customItems?: Array<{
     name: string;
     quantity: number;
@@ -509,6 +625,18 @@ export function createInitialDraft(id: string, index: number): DraftSale {
   };
 }
 
+export function formatQty(qty: number): string {
+  const safe = toNumber(qty, 0);
+  if (!Number.isFinite(safe)) return "0";
+  if (Number.isInteger(safe)) return String(safe);
+  return Number(safe.toFixed(3)).toString();
+}
+
+export function orderHasTable(order: PosOrder, tableId: string): boolean {
+  if (order.tableId === tableId) return true;
+  return Boolean(order.linkedTables?.some((lt) => lt.id === tableId));
+}
+
 export function makeLineKey(
   variantId: string,
   modifierOptionIds: string[],
@@ -517,6 +645,7 @@ export function makeLineKey(
     course?: number;
     holdState?: CourseHoldState;
     seatLabel?: string;
+    customUnitPrice?: number;
     uniqueSuffix?: string;
   },
 ): string {
@@ -525,8 +654,12 @@ export function makeLineKey(
   const course = options?.course ?? 1;
   const hold = options?.holdState ?? "NONE";
   const seat = (options?.seatLabel ?? "").trim().toLowerCase();
+  const priceTag =
+    options?.customUnitPrice !== undefined && Number.isFinite(options.customUnitPrice)
+      ? `::p${Math.round(options.customUnitPrice)}`
+      : "";
   const suffix = options?.uniqueSuffix ? `::${options.uniqueSuffix}` : "";
-  return `${variantId}::m[${mods}]::c${course}::h${hold}::s[${seat}]::n[${note}]${suffix}`;
+  return `${variantId}::m[${mods}]::c${course}::h${hold}::s[${seat}]::n[${note}]${priceTag}${suffix}`;
 }
 
 export function parseNonNegativeNumber(raw: string): number {
@@ -563,6 +696,7 @@ export function getOrderLocationLabel(
   order: PosOrder | null | undefined,
   draftMode?: SaleMode,
 ): string {
+  if (order?.displayTableName) return order.displayTableName;
   if (order?.table?.name) return order.table.name;
   const channel = order?.channel ?? draftMode;
   if (channel === "TAKE_AWAY") return "Mang đi";
@@ -776,9 +910,11 @@ export function buildOrderPricingPreview(params: {
   for (const line of draftLines) {
     const qty = sanitizeQty(line.quantity);
     if (qty <= 0) continue;
-    const unitPrice =
-      Math.max(0, toNumber(line.variant.price, 0)) +
-      Math.max(0, toNumber(line.modifierExtraPrice, 0));
+    const baseUnitPrice =
+      line.customUnitPrice !== undefined && Number.isFinite(line.customUnitPrice)
+        ? Math.max(0, line.customUnitPrice)
+        : Math.max(0, toNumber(line.variant.price, 0));
+    const unitPrice = baseUnitPrice + Math.max(0, toNumber(line.modifierExtraPrice, 0));
     const discount: DiscountInput =
       line.discount > 0
         ? { type: "AMOUNT", value: Math.round(line.discount * qty) }

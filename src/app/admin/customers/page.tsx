@@ -1,19 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  Award,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Download,
   Filter,
   HandCoins,
   Loader2,
+  Medal,
   Pencil,
   Plus,
   RefreshCw,
   Save,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,6 +25,11 @@ import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
 import { buildCsv } from "@/lib/csv";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
+import {
+  DEFAULT_LOYALTY_CONFIG,
+  resolveLoyaltyConfigFromSettings,
+  type LoyaltyConfig,
+} from "@/lib/pos/loyalty";
 
 type CustomerRow = {
   id: string;
@@ -40,9 +49,84 @@ type CustomerSummary = {
   totalDebt: number;
 };
 
-const GROUPS = ["Thường", "VIP", "Đối tác"] as const;
+type TierFilter = "Tất cả" | "Thường" | "Bạc" | "Vàng" | "VIP";
+
+const TIER_FILTERS: readonly TierFilter[] = ["Tất cả", "Thường", "Bạc", "Vàng", "VIP"];
+const GROUPS = ["Thường", "Bạc", "Vàng", "VIP", "Đối tác"] as const;
 const STATUSES = ["Đang phục vụ", "Tạm ngừng"] as const;
 const PAGE_SIZE = 50;
+const TIER_FETCH_LIMIT = 200;
+
+function normalizeGroup(group: string): string {
+  return group.trim().toLowerCase();
+}
+
+function getTierBadgeMeta(group: string): {
+  className: string;
+  icon: "crown" | "award" | "medal" | null;
+} {
+  const norm = normalizeGroup(group);
+  if (norm === "vip") {
+    return {
+      className:
+        "border border-purple-200 bg-gradient-to-r from-purple-100 to-amber-100 text-purple-900",
+      icon: "crown",
+    };
+  }
+  if (norm === "vàng" || norm === "vang") {
+    return {
+      className: "border border-amber-300 bg-amber-100 text-amber-900",
+      icon: "award",
+    };
+  }
+  if (norm === "bạc" || norm === "bac") {
+    return {
+      className: "border border-slate-300 bg-slate-200 text-slate-800",
+      icon: "medal",
+    };
+  }
+  if (norm === "thường" || norm === "thuong") {
+    return {
+      className: "border border-sky-200 bg-sky-50 text-sky-800",
+      icon: null,
+    };
+  }
+  if (norm === "đối tác" || norm === "doi tac") {
+    return {
+      className: "border border-indigo-200 bg-indigo-50 text-indigo-800",
+      icon: null,
+    };
+  }
+  return {
+    className: "border border-slate-200 bg-slate-100 text-slate-700",
+    icon: null,
+  };
+}
+
+function getTierPillActiveClass(tier: TierFilter): string {
+  switch (tier) {
+    case "VIP":
+      return "bg-purple-700 text-white shadow-sm";
+    case "Vàng":
+      return "bg-amber-600 text-white shadow-sm";
+    case "Bạc":
+      return "bg-slate-700 text-white shadow-sm";
+    case "Thường":
+      return "bg-sky-600 text-white shadow-sm";
+    default:
+      return "bg-[#0066cc] text-white shadow-sm";
+  }
+}
+
+function formatShortThreshold(vnd: number): string {
+  if (vnd >= 1_000_000) {
+    return `${(vnd / 1_000_000).toFixed(1).replace(/\.0$/, "")}tr`;
+  }
+  if (vnd >= 1_000) {
+    return `${Math.round(vnd / 1_000)}k`;
+  }
+  return `${vnd}đ`;
+}
 
 async function extractError(res: Response, fallback: string): Promise<string> {
   try {
@@ -66,6 +150,7 @@ export default function CustomersPage() {
     totalPoints: 0,
     totalDebt: 0,
   });
+  const [loyaltyConfig, setLoyaltyConfig] = useState<LoyaltyConfig>(DEFAULT_LOYALTY_CONFIG);
   const [pageState, setPageState] = useState<{ scope: string; page: number }>({
     scope: "",
     page: 1,
@@ -78,10 +163,11 @@ export default function CustomersPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [tierFilter, setTierFilter] = useState<TierFilter>("Tất cả");
   const [statusFilter, setStatusFilter] = useState("Tất cả");
   const [onlyDebt, setOnlyDebt] = useState(false);
 
-  const pageScope = `${effectiveBranchId ?? ""}|${statusFilter}|${onlyDebt ? "1" : "0"}|${query.trim()}`;
+  const pageScope = `${effectiveBranchId ?? ""}|${tierFilter}|${statusFilter}|${onlyDebt ? "1" : "0"}|${query.trim()}`;
   const page = pageState.scope === pageScope ? pageState.page : 1;
   const setPage = useCallback(
     (updater: number | ((prev: number) => number)) => {
@@ -121,11 +207,51 @@ export default function CustomersPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // Fetch branch loyalty config from /api/admin/settings (falls back cleanly to DEFAULT_LOYALTY_CONFIG)
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+
+    async function loadLoyaltySettings() {
+      try {
+        const url = withBranchParam(
+          `/api/admin/settings?group=${encodeURIComponent("Tích điểm")}&pageSize=50`,
+        );
+        const res = await fetch(url, { signal: controller.signal, cache: "no-store" });
+        if (!res.ok) {
+          if (alive) setLoyaltyConfig(DEFAULT_LOYALTY_CONFIG);
+          return;
+        }
+        const data = (await res.json()) as {
+          rows?: Array<{ key?: string; value?: string; enabled?: boolean }>;
+        };
+        if (!alive) return;
+        const normalized = (Array.isArray(data.rows) ? data.rows : []).map((row) => ({
+          key: String(row.key ?? ""),
+          value: String(row.value ?? ""),
+          enabled: Boolean(row.enabled),
+        }));
+        setLoyaltyConfig(resolveLoyaltyConfigFromSettings(normalized));
+      } catch {
+        if (alive && !controller.signal.aborted) {
+          setLoyaltyConfig(DEFAULT_LOYALTY_CONFIG);
+        }
+      }
+    }
+
+    void loadLoyaltySettings();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [effectiveBranchId, withBranchParam]);
+
   const fetchCustomers = useCallback(
     async (targetPage: number, signal?: AbortSignal) => {
+      const isTierFiltered = tierFilter !== "Tất cả";
       const params = new URLSearchParams({
-        page: String(targetPage),
-        pageSize: String(PAGE_SIZE),
+        page: isTierFiltered ? "1" : String(targetPage),
+        pageSize: isTierFiltered ? String(TIER_FETCH_LIMIT) : String(PAGE_SIZE),
       });
       if (statusFilter !== "Tất cả") params.set("status", statusFilter);
       if (onlyDebt) params.set("hasDebt", "true");
@@ -167,8 +293,11 @@ export default function CustomersPage() {
         },
       };
     },
-    [onlyDebt, query, statusFilter, withBranchParam],
+    [onlyDebt, query, statusFilter, tierFilter, withBranchParam],
   );
+
+  const isTierFiltered = tierFilter !== "Tất cả";
+  const apiPage = isTierFiltered ? 1 : page;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -176,7 +305,7 @@ export default function CustomersPage() {
 
     async function load() {
       try {
-        const result = await fetchCustomers(page, controller.signal);
+        const result = await fetchCustomers(apiPage, controller.signal);
         if (!alive) return;
         setRows(result.rows);
         setTotal(result.total);
@@ -198,7 +327,7 @@ export default function CustomersPage() {
       alive = false;
       controller.abort();
     };
-  }, [effectiveBranchId, fetchCustomers, page]);
+  }, [apiPage, effectiveBranchId, fetchCustomers]);
 
   useEffect(() => {
     if (!modalMode && !settlingRow && !deletingRow) return;
@@ -219,7 +348,58 @@ export default function CustomersPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [modalMode, settlingRow, deletingRow, saving, settling, deleting]);
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const tierFilteredRows = useMemo(() => {
+    if (!isTierFiltered) return rows;
+    const target = normalizeGroup(tierFilter);
+    return rows.filter((row) => normalizeGroup(row.group) === target);
+  }, [isTierFiltered, rows, tierFilter]);
+
+  const visibleRows = useMemo(() => {
+    if (!isTierFiltered) return rows;
+    const start = (page - 1) * PAGE_SIZE;
+    return tierFilteredRows.slice(start, start + PAGE_SIZE);
+  }, [isTierFiltered, page, rows, tierFilteredRows]);
+
+  const effectiveTotal = isTierFiltered ? tierFilteredRows.length : total;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / PAGE_SIZE));
+
+  const displaySummary = useMemo(() => {
+    if (!isTierFiltered) {
+      return summary;
+    }
+    return {
+      totalCount: tierFilteredRows.length,
+      totalPoints: tierFilteredRows.reduce((sum, r) => sum + r.points, 0),
+      totalDebt: tierFilteredRows.reduce((sum, r) => sum + r.debt, 0),
+    };
+  }, [isTierFiltered, summary, tierFilteredRows]);
+
+  const vipGoldStats = useMemo(() => {
+    const source = isTierFiltered ? tierFilteredRows : rows;
+    let vipCount = 0;
+    let goldCount = 0;
+    for (const row of source) {
+      const norm = normalizeGroup(row.group);
+      if (norm === "vip") vipCount += 1;
+      else if (norm === "vàng" || norm === "vang") goldCount += 1;
+    }
+    return {
+      vipCount,
+      goldCount,
+      vipGoldCount: vipCount + goldCount,
+      isPartialPage: !isTierFiltered && total > rows.length,
+    };
+  }, [isTierFiltered, rows, tierFilteredRows, total]);
+
+  const redeemRate = loyaltyConfig.redeemVndPerPoint;
+
+  const modalGroupOptions = useMemo(() => {
+    const base: string[] = [...GROUPS];
+    if (formGroup && !base.includes(formGroup)) {
+      base.push(formGroup);
+    }
+    return base;
+  }, [formGroup]);
 
   const editFinancialChanged =
     modalMode === "edit" &&
@@ -368,7 +548,9 @@ export default function CustomersPage() {
       return;
     }
     if (amount > settlingRow.debt) {
-      setSettleError(`Số tiền thu không được vượt quá dư nợ hiện tại (${formatVnd(settlingRow.debt)}).`);
+      setSettleError(
+        `Số tiền thu không được vượt quá dư nợ hiện tại (${formatVnd(settlingRow.debt)}).`,
+      );
       return;
     }
     if (reason.length < 3) {
@@ -443,8 +625,27 @@ export default function CustomersPage() {
   }
 
   function exportCsv() {
-    const headers = ["Mã khách", "Tên khách", "Số điện thoại", "Nhóm khách", "Điểm tích lũy", "Công nợ (VND)", "Trạng thái"];
-    const dataRows = rows.map((r) => [r.code, r.name, r.phone, r.group, r.points, r.debt, r.status]);
+    const exportList = isTierFiltered ? tierFilteredRows : rows;
+    const headers = [
+      "Mã khách",
+      "Tên khách",
+      "Số điện thoại",
+      "Hạng / Nhóm khách",
+      "Điểm tích lũy",
+      "Giá trị điểm ước tính (VND)",
+      "Công nợ (VND)",
+      "Trạng thái",
+    ];
+    const dataRows = exportList.map((r) => [
+      r.code,
+      r.name,
+      r.phone,
+      r.group,
+      r.points,
+      r.points * redeemRate,
+      r.debt,
+      r.status,
+    ]);
     const csv = buildCsv(headers, dataRows);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -453,13 +654,15 @@ export default function CustomersPage() {
     anchor.download = `khach-hang-${getVnDateKey()}.csv`;
     anchor.click();
     URL.revokeObjectURL(url);
-    setNotice(`Đã xuất ${rows.length} khách hàng ra CSV.`);
+    setNotice(`Đã xuất ${exportList.length} khách hàng ra CSV.`);
   }
+
+  const parsedFormPoints = Math.max(0, Math.floor(Number(formPoints) || 0));
 
   return (
     <AppShell
       title="Khách hàng"
-      subtitle="Quản lý hồ sơ khách hàng, hạng thành viên, điểm tích lũy và thu hồi công nợ có hạch toán sổ quỹ."
+      subtitle="Quản lý hồ sơ khách hàng, phân hạng thành viên Loyalty, giá trị điểm quy đổi và thu hồi công nợ có hạch toán sổ quỹ."
       right={
         <div className="flex items-center gap-2">
           <button
@@ -475,7 +678,7 @@ export default function CustomersPage() {
           <button
             type="button"
             onClick={exportCsv}
-            disabled={rows.length === 0}
+            disabled={visibleRows.length === 0}
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
           >
             <Download size={15} />
@@ -529,68 +732,171 @@ export default function CustomersPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng khách hàng</div>
-            <div className="mt-2 text-2xl font-black text-slate-900">
-              {summary.totalCount.toLocaleString("vi-VN")}
-            </div>
+        {/* Active Loyalty Policy Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-purple-200 bg-gradient-to-r from-purple-50/80 via-white to-amber-50/80 px-4 py-2.5 text-xs font-semibold text-slate-700">
+          <div className="flex flex-wrap items-center gap-2">
+            <Sparkles size={15} className="shrink-0 text-purple-600" />
+            <span className="font-black text-purple-900">Chính sách tích điểm chi nhánh:</span>
+            <span>
+              Tích <strong>1 điểm / {formatVnd(loyaltyConfig.earnVndPerPoint)}</strong>
+            </span>
+            <span className="text-slate-300">·</span>
+            <span>
+              Quy đổi <strong>1 điểm = {formatVnd(redeemRate)}</strong> (tối đa{" "}
+              <strong>{loyaltyConfig.maxRedeemPct}%</strong> hóa đơn)
+            </span>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng điểm tích lũy</div>
-            <div className="mt-2 text-2xl font-black text-[#0066cc]">
-              {summary.totalPoints.toLocaleString("vi-VN")} điểm
-            </div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng công nợ phải thu</div>
-            <div className="mt-2 text-2xl font-black text-amber-700">{formatVnd(summary.totalDebt)}</div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-600">
+            {loyaltyConfig.tierRules.map((rule) => (
+              <span
+                key={rule.name}
+                className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200"
+              >
+                {rule.name}: ≥ {formatShortThreshold(rule.minSpent)}
+              </span>
+            ))}
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4 lg:flex-row lg:items-center">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={17} />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Tìm mã khách, họ tên, số điện thoại, nhóm..."
-              aria-label="Tìm kiếm khách hàng"
-              className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
-            />
+        {/* 4 KPI Cards */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Tổng khách hàng
+            </div>
+            <div className="mt-2 text-2xl font-black text-slate-900">
+              {displaySummary.totalCount.toLocaleString("vi-VN")}
+            </div>
+            <div className="mt-1 text-xs font-semibold text-slate-500">
+              {isTierFiltered ? `Đang lọc hạng: ${tierFilter}` : "Toàn bộ khách hàng chi nhánh"}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Filter size={16} className="text-slate-600" aria-hidden="true" />
-            {["Tất cả", ...STATUSES].map((opt) => (
+
+          <div className="rounded-lg border border-purple-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                Khách VIP / Vàng
+              </span>
+              <Crown size={15} className="text-purple-600" />
+            </div>
+            <div className="mt-2 text-2xl font-black text-purple-800">
+              {vipGoldStats.vipGoldCount.toLocaleString("vi-VN")}
+            </div>
+            <div className="mt-1 text-xs font-semibold text-slate-600">
+              <span className="font-bold text-purple-700">{vipGoldStats.vipCount} VIP</span> ·{" "}
+              <span className="font-bold text-amber-700">{vipGoldStats.goldCount} Vàng</span>
+              {vipGoldStats.isPartialPage ? " (trang hiện tại)" : ""}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Tổng điểm đang lưu hành
+            </div>
+            <div className="mt-2 text-2xl font-black text-[#0066cc]">
+              {displaySummary.totalPoints.toLocaleString("vi-VN")} điểm
+            </div>
+            <div className="mt-1 text-xs font-bold text-emerald-700">
+              ≈ {formatVnd(displaySummary.totalPoints * redeemRate)}{" "}
+              <span className="font-semibold text-slate-500">
+                ({formatVnd(redeemRate)}/điểm)
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Tổng công nợ khách
+            </div>
+            <div className="mt-2 text-2xl font-black text-amber-700">
+              {formatVnd(displaySummary.totalDebt)}
+            </div>
+            <div className="mt-1 text-xs font-semibold text-slate-500">
+              Công nợ phải thu TK 131
+            </div>
+          </div>
+        </div>
+
+        {/* Search + Tier Filter Pills + Status/Debt Filters */}
+        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                size={17}
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Tìm mã khách, họ tên, số điện thoại, nhóm..."
+                aria-label="Tìm kiếm khách hàng"
+                className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Filter size={16} className="text-slate-600" aria-hidden="true" />
+              {["Tất cả", ...STATUSES].map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setStatusFilter(opt)}
+                  className={`h-9 rounded-lg px-3 text-xs font-bold transition-colors ${
+                    statusFilter === opt
+                      ? "bg-[#0066cc] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
               <button
-                key={opt}
                 type="button"
-                onClick={() => setStatusFilter(opt)}
+                onClick={() => setOnlyDebt((v) => !v)}
+                aria-pressed={onlyDebt}
                 className={`h-9 rounded-lg px-3 text-xs font-bold transition-colors ${
-                  statusFilter === opt
-                    ? "bg-[#0066cc] text-white"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  onlyDebt
+                    ? "bg-amber-600 text-white"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-amber-50"
                 }`}
               >
-                {opt}
+                Chỉ khách còn nợ
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setOnlyDebt((v) => !v)}
-              aria-pressed={onlyDebt}
-              className={`h-9 rounded-lg px-3 text-xs font-bold transition-colors ${
-                onlyDebt
-                  ? "bg-amber-600 text-white"
-                  : "border border-slate-200 bg-white text-slate-700 hover:bg-amber-50"
-              }`}
-            >
-              Chỉ khách còn nợ
-            </button>
+            </div>
+          </div>
+
+          {/* Tier Filter Pills */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <span className="text-xs font-black uppercase tracking-wider text-slate-500">
+              Hạng thành viên:
+            </span>
+            {TIER_FILTERS.map((tier) => {
+              const active = tierFilter === tier;
+              return (
+                <button
+                  key={tier}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setTierFilter(tier);
+                    setPage(1);
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-black transition-colors ${
+                    active
+                      ? getTierPillActiveClass(tier)
+                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {tier === "VIP" && <Crown size={12} />}
+                  {tier === "Vàng" && <Award size={12} />}
+                  {tier === "Bạc" && <Medal size={12} />}
+                  <span>{tier}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -602,8 +908,10 @@ export default function CustomersPage() {
                   <th className="whitespace-nowrap px-4 py-3 font-black">Mã khách</th>
                   <th className="whitespace-nowrap px-4 py-3 font-black">Tên khách hàng</th>
                   <th className="whitespace-nowrap px-4 py-3 font-black">SĐT</th>
-                  <th className="whitespace-nowrap px-4 py-3 font-black">Nhóm</th>
-                  <th className="whitespace-nowrap px-4 py-3 text-right font-black">Điểm</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-black">Hạng thành viên</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right font-black">
+                    Điểm &amp; Quy đổi VNĐ
+                  </th>
                   <th className="whitespace-nowrap px-4 py-3 text-right font-black">Công nợ</th>
                   <th className="whitespace-nowrap px-4 py-3 font-black">Trạng thái</th>
                   <th className="whitespace-nowrap px-4 py-3 text-right font-black">Thao tác</th>
@@ -619,87 +927,98 @@ export default function CustomersPage() {
                       </span>
                     </td>
                   </tr>
-                ) : rows.length === 0 ? (
+                ) : visibleRows.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="px-4 py-12 text-center text-sm font-semibold text-slate-600">
                       Chưa có khách hàng nào phù hợp.
                     </td>
                   </tr>
                 ) : (
-                  rows.map((row) => (
-                    <tr key={row.id} className="hover:bg-blue-50/40">
-                      <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-bold text-slate-800">
-                        {row.code}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 font-bold text-slate-900">{row.name}</td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-slate-700">{row.phone || "—"}</td>
-                      <td className="whitespace-nowrap px-4 py-3.5">
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-xs font-bold ${
-                            row.group === "VIP"
-                              ? "bg-purple-100 text-purple-800"
-                              : row.group === "Đối tác"
-                                ? "bg-blue-100 text-[#0066cc]"
-                                : "bg-slate-100 text-slate-700"
-                          }`}
-                        >
-                          {row.group}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-slate-800">
-                        {row.points.toLocaleString("vi-VN")}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right font-black tabular-nums text-amber-700">
-                        {formatVnd(row.debt)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5">
-                        <span
-                          className={`inline-flex rounded-md px-2.5 py-1 text-xs font-bold ${
-                            row.status === "Đang phục vụ"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-rose-100 text-rose-800"
-                          }`}
-                        >
-                          {row.status}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5">
-                        <div className="flex justify-end gap-1.5">
-                          {row.debt > 0 && (
+                  visibleRows.map((row) => {
+                    const badge = getTierBadgeMeta(row.group);
+                    const pointsVnd = row.points * redeemRate;
+                    return (
+                      <tr key={row.id} className="hover:bg-blue-50/40">
+                        <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-bold text-slate-800">
+                          {row.code}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 font-bold text-slate-900">
+                          {row.name}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-slate-700">
+                          {row.phone || "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-black ${badge.className}`}
+                          >
+                            {badge.icon === "crown" && <Crown size={12} />}
+                            {badge.icon === "award" && <Award size={12} />}
+                            {badge.icon === "medal" && <Medal size={12} />}
+                            <span>{row.group}</span>
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">
+                          <div className="font-black text-slate-900">
+                            {row.points.toLocaleString("vi-VN")}{" "}
+                            <span className="text-xs font-semibold text-slate-500">điểm</span>
+                          </div>
+                          <div className="text-xs font-bold text-emerald-700">
+                            ≈ {formatVnd(pointsVnd)}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right font-black tabular-nums text-amber-700">
+                          {formatVnd(row.debt)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <span
+                            className={`inline-flex rounded-md px-2.5 py-1 text-xs font-bold ${
+                              row.status === "Đang phục vụ"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <div className="flex justify-end gap-1.5">
+                            {row.debt > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => openSettle(row)}
+                                className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-100 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-200"
+                              >
+                                <HandCoins size={13} />
+                                Thu nợ
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => openSettle(row)}
-                              className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-100 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-200"
+                              onClick={() => openEdit(row)}
+                              title="Chỉnh sửa"
+                              aria-label={`Chỉnh sửa ${row.name}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
                             >
-                              <HandCoins size={13} />
-                              Thu nợ
+                              <Pencil size={14} />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openEdit(row)}
-                            title="Chỉnh sửa"
-                            aria-label={`Chỉnh sửa ${row.name}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
-                          >
-                            <Pencil size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDeleteError(null);
-                              setDeletingRow(row);
-                            }}
-                            title="Xóa"
-                            aria-label={`Xóa ${row.name}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeletingRow(row);
+                              }}
+                              title="Xóa"
+                              aria-label={`Xóa ${row.name}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -707,14 +1026,14 @@ export default function CustomersPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700">
             <span>
-              Trang {page} / {totalPages} · Tổng {total.toLocaleString("vi-VN")} khách hàng
+              Trang {page} / {totalPages} · Tổng {effectiveTotal.toLocaleString("vi-VN")} khách hàng
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={page <= 1 || loading || refreshing}
                 onClick={() => {
-                  setRefreshing(true);
+                  if (!isTierFiltered) setRefreshing(true);
                   setPage((p) => Math.max(1, p - 1));
                 }}
                 className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
@@ -726,7 +1045,7 @@ export default function CustomersPage() {
                 type="button"
                 disabled={page >= totalPages || loading || refreshing}
                 onClick={() => {
-                  setRefreshing(true);
+                  if (!isTierFiltered) setRefreshing(true);
                   setPage((p) => Math.min(totalPages, p + 1));
                 }}
                 className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
@@ -755,9 +1074,13 @@ export default function CustomersPage() {
           <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
               <div>
-                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">Khách hàng</div>
+                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">
+                  Khách hàng
+                </div>
                 <h2 id="customer-modal-title" className="text-xl font-black text-slate-900">
-                  {modalMode === "create" ? "Thêm khách hàng mới" : `Cập nhật: ${editingRow?.name ?? ""}`}
+                  {modalMode === "create"
+                    ? "Thêm khách hàng mới"
+                    : `Cập nhật: ${editingRow?.name ?? ""}`}
                 </h2>
               </div>
               <button
@@ -774,7 +1097,11 @@ export default function CustomersPage() {
               </button>
             </div>
 
-            <form onSubmit={(event) => void handleSubmit(event)} noValidate className="flex flex-col overflow-y-auto">
+            <form
+              onSubmit={(event) => void handleSubmit(event)}
+              noValidate
+              className="flex flex-col overflow-y-auto"
+            >
               <div className="space-y-4 p-6">
                 {formError && (
                   <div
@@ -788,7 +1115,10 @@ export default function CustomersPage() {
 
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
-                    <label htmlFor="cust-code" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="cust-code"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Mã khách <span className="text-rose-600">*</span>
                     </label>
                     <input
@@ -801,7 +1131,10 @@ export default function CustomersPage() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="cust-name" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="cust-name"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Tên khách hàng <span className="text-rose-600">*</span>
                     </label>
                     <input
@@ -814,7 +1147,10 @@ export default function CustomersPage() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="cust-phone" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="cust-phone"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Số điện thoại
                     </label>
                     <input
@@ -826,8 +1162,11 @@ export default function CustomersPage() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="cust-group" className="block text-xs font-bold uppercase text-slate-700">
-                      Nhóm khách
+                    <label
+                      htmlFor="cust-group"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Hạng / Nhóm khách
                     </label>
                     <select
                       id="cust-group"
@@ -835,7 +1174,7 @@ export default function CustomersPage() {
                       onChange={(e) => setFormGroup(e.target.value)}
                       className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                     >
-                      {GROUPS.map((g) => (
+                      {modalGroupOptions.map((g) => (
                         <option key={g} value={g}>
                           {g}
                         </option>
@@ -843,7 +1182,10 @@ export default function CustomersPage() {
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="cust-points" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="cust-points"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Điểm tích lũy
                     </label>
                     <input
@@ -855,9 +1197,15 @@ export default function CustomersPage() {
                       onChange={(e) => setFormPoints(e.target.value)}
                       className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                     />
+                    <p className="mt-1 text-[11px] font-bold text-emerald-700">
+                      Giá trị quy đổi ước tính: ≈ {formatVnd(parsedFormPoints * redeemRate)}
+                    </p>
                   </div>
                   <div>
-                    <label htmlFor="cust-debt" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="cust-debt"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Công nợ (VND)
                     </label>
                     <input
@@ -871,7 +1219,10 @@ export default function CustomersPage() {
                     />
                   </div>
                   <div className="md:col-span-2">
-                    <label htmlFor="cust-status" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="cust-status"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Trạng thái
                     </label>
                     <select
@@ -891,11 +1242,16 @@ export default function CustomersPage() {
 
                 {editFinancialChanged && (
                   <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5">
-                    <label htmlFor="cust-reason" className="block text-xs font-black uppercase text-amber-900">
-                      Lý do điều chỉnh điểm / công nợ <span className="text-rose-600">* (Bắt buộc)</span>
+                    <label
+                      htmlFor="cust-reason"
+                      className="block text-xs font-black uppercase text-amber-900"
+                    >
+                      Lý do điều chỉnh điểm / công nợ{" "}
+                      <span className="text-rose-600">* (Bắt buộc)</span>
                     </label>
                     <p className="mt-0.5 text-xs font-medium text-amber-800">
-                      Hệ thống ghi nhận nhật ký kiểm toán. Nếu giảm công nợ, phiếu thu &amp; bút toán TK 1111/131 sẽ được tạo tự động.
+                      Hệ thống ghi nhận nhật ký kiểm toán. Nếu giảm công nợ, phiếu thu &amp; bút
+                      toán TK 1111/131 sẽ được tạo tự động.
                     </p>
                     <input
                       id="cust-reason"
@@ -972,17 +1328,24 @@ export default function CustomersPage() {
             <form onSubmit={(event) => void handleSettleDebt(event)} noValidate>
               <div className="space-y-3.5 p-5">
                 <div className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
-                  Dư nợ hiện tại: <strong className="text-sm font-black">{formatVnd(settlingRow.debt)}</strong>
+                  Dư nợ hiện tại:{" "}
+                  <strong className="text-sm font-black">{formatVnd(settlingRow.debt)}</strong>
                 </div>
 
                 {settleError && (
-                  <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                  >
                     {settleError}
                   </div>
                 )}
 
                 <div>
-                  <label htmlFor="settle-amount" className="block text-xs font-bold uppercase text-slate-700">
+                  <label
+                    htmlFor="settle-amount"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
                     Số tiền thu (VND) <span className="text-rose-600">*</span>
                   </label>
                   <input
@@ -999,7 +1362,10 @@ export default function CustomersPage() {
                 </div>
 
                 <div>
-                  <label htmlFor="settle-method" className="block text-xs font-bold uppercase text-slate-700">
+                  <label
+                    htmlFor="settle-method"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
                     Hình thức thu
                   </label>
                   <select
@@ -1016,7 +1382,10 @@ export default function CustomersPage() {
                 </div>
 
                 <div>
-                  <label htmlFor="settle-reason" className="block text-xs font-bold uppercase text-slate-700">
+                  <label
+                    htmlFor="settle-reason"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
                     Diễn giải / Lý do <span className="text-rose-600">*</span>
                   </label>
                   <input
@@ -1046,7 +1415,11 @@ export default function CustomersPage() {
                   disabled={settling}
                   className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  {settling ? <Loader2 size={16} className="animate-spin" /> : <HandCoins size={16} />}
+                  {settling ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <HandCoins size={16} />
+                  )}
                   {settling ? "Đang ghi sổ..." : "Xác nhận thu nợ"}
                 </button>
               </div>
@@ -1095,7 +1468,10 @@ export default function CustomersPage() {
                 ?
               </p>
               {deleteError && (
-                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                >
                   {deleteError}
                 </div>
               )}

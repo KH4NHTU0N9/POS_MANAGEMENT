@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  CalendarClock,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
   Filter,
+  Info,
   Loader2,
   Lock,
   Pencil,
@@ -15,13 +18,15 @@ import {
   Save,
   Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
 import { buildCsv } from "@/lib/csv";
-import { getVnDateKey } from "@/lib/format";
+import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
+import { DEFAULT_LOYALTY_TIER_RULES, parseLoyaltyTierThresholds } from "@/lib/pos/loyalty";
 
 type SettingRow = {
   id: string;
@@ -35,7 +40,80 @@ type SettingRow = {
   adminOnly: boolean;
 };
 
-const GROUPS = ["Bán hàng", "Thanh toán", "Bếp", "Hóa đơn", "Bảo mật", "Kho", "Thuế"] as const;
+type SettingHintMeta = {
+  shortHint: string;
+  detailHint: string;
+  placeholder: string;
+  isJson?: boolean;
+};
+
+const GROUPS = [
+  "Tích điểm",
+  "Đặt bàn",
+  "Cửa hàng",
+  "Bán hàng",
+  "Thanh toán",
+  "Khuyến mại",
+  "In ấn",
+  "Bếp",
+  "QR Order",
+  "Hóa đơn",
+  "Kho",
+  "Thuế & Phí",
+  "Thuế",
+  "Bảo mật",
+] as const;
+
+const GROUP_FILTER_PILLS = [
+  "Tất cả",
+  "Tích điểm",
+  "Đặt bàn",
+  "Cửa hàng",
+  "Thuế & Phí",
+  "In ấn",
+  "Kho",
+  "QR Order",
+  "Khuyến mại",
+] as const;
+
+const DEFAULT_TIER_THRESHOLDS_JSON = JSON.stringify(
+  Object.fromEntries(DEFAULT_LOYALTY_TIER_RULES.map((r) => [r.name, r.minSpent])),
+);
+
+const SETTING_HINTS: Record<string, SettingHintMeta> = {
+  "loyalty.earn_vnd_per_point": {
+    shortHint: "Số VNĐ chi tiêu để tích 1 điểm thưởng (làm tròn xuống, tối thiểu 1.000 đ).",
+    detailHint:
+      "Số tiền khách chi tiêu (VNĐ) cần thiết để tích lũy được 1 điểm thưởng khi thanh toán hóa đơn. Ví dụ: nhập 10000 nghĩa là mỗi 10.000 đ thanh toán sẽ tích 1 điểm (tối thiểu 1.000 đ).",
+    placeholder: "10000",
+  },
+  "loyalty.redeem_vnd_per_point": {
+    shortHint: "Giá trị quy đổi thành tiền (VNĐ) của 1 điểm khi thanh toán (tối thiểu 100 đ).",
+    detailHint:
+      "Số tiền giảm giá (VNĐ) tương ứng cho mỗi 1 điểm thưởng khi khách dùng điểm để thanh toán tại POS. Ví dụ: nhập 1000 nghĩa là 1 điểm = 1.000 đ (tối thiểu 100 đ).",
+    placeholder: "1000",
+  },
+  "loyalty.max_redeem_pct": {
+    shortHint: "Phần trăm (%) tối đa giá trị hóa đơn được trừ bằng điểm tích lũy (1–100%).",
+    detailHint:
+      "Giới hạn tỷ lệ phần trăm (%) tối đa của tổng hóa đơn mà khách hàng được phép thanh toán bằng điểm tích lũy (nhập số từ 1 đến 100). Ví dụ: nhập 50 nghĩa là điểm chỉ được trừ tối đa 50% hóa đơn.",
+    placeholder: "50",
+  },
+  "loyalty.tier_thresholds": {
+    shortHint: 'JSON ánh xạ Tên hạng -> Tổng chi tiêu tối thiểu (VNĐ). VD: {"Thường":0,"Bạc":2000000,...}',
+    detailHint:
+      'Định dạng JSON đối tượng ánh xạ Tên hạng thành viên -> Mức tổng chi tiêu tích lũy tối thiểu (VNĐ) để tự động nâng hạng. Ví dụ: {"Thường":0,"Bạc":2000000,"Vàng":10000000,"VIP":30000000}. Hệ thống chỉ tự động nâng hạng và luôn giữ nguyên hạng cao hơn được gán thủ công.',
+    placeholder: DEFAULT_TIER_THRESHOLDS_JSON,
+    isJson: true,
+  },
+  "reservation.alert_minutes": {
+    shortHint: "Số phút cảnh báo trước giờ khách đặt bàn dự kiến đến (1–1440 phút).",
+    detailHint:
+      "Thời gian (tính bằng phút) hệ thống hiển thị cảnh báo sắp đến giờ nhận bàn cho lễ tân / thu ngân trước giờ hẹn của khách đặt bàn. Ví dụ: nhập 60 để cảnh báo trước 60 phút.",
+    placeholder: "60",
+  },
+};
+
 const PAGE_SIZE = 50;
 
 const ADMIN_ONLY_EXACT = new Set([
@@ -52,6 +130,124 @@ function isSensitiveKeyClient(key: string): boolean {
   return ADMIN_ONLY_EXACT.has(k) || k.startsWith("tax.");
 }
 
+function validateTierThresholdsJson(
+  raw: string,
+): { ok: true; entries: Array<{ name: string; minSpent: number }> } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Vui lòng nhập JSON cấu hình ngưỡng hạng thành viên." };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        error: 'Giá trị phải là đối tượng JSON hợp lệ, VD: {"Thường":0,"Bạc":2000000,"Vàng":10000000,"VIP":30000000}.',
+      };
+    }
+    const entries: Array<{ name: string; minSpent: number }> = [];
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const name = k.trim();
+      const num = typeof v === "number" ? v : Number(v);
+      if (!name) {
+        return { ok: false, error: "Tên hạng thành viên trong JSON không được để trống." };
+      }
+      if (!Number.isFinite(num) || num < 0) {
+        return {
+          ok: false,
+          error: `Ngưỡng chi tiêu của hạng "${name}" phải là số không âm hợp lệ.`,
+        };
+      }
+      entries.push({ name, minSpent: Math.round(num) });
+    }
+    if (entries.length === 0) {
+      return { ok: false, error: "JSON ngưỡng hạng phải có ít nhất 1 hạng thành viên." };
+    }
+    entries.sort((a, b) => a.minSpent - b.minSpent);
+    return { ok: true, entries };
+  } catch {
+    return {
+      ok: false,
+      error: 'Cú pháp JSON không hợp lệ. Ví dụ đúng: {"Thường":0,"Bạc":2000000,"Vàng":10000000,"VIP":30000000}',
+    };
+  }
+}
+
+function getGroupBadgeClass(group: string): string {
+  if (group === "Tích điểm") {
+    return "border border-purple-200 bg-purple-50 text-purple-800";
+  }
+  if (group === "Đặt bàn") {
+    return "border border-blue-200 bg-blue-50 text-[#0066cc]";
+  }
+  if (group === "Thuế & Phí" || group === "Thuế") {
+    return "border border-amber-200 bg-amber-50 text-amber-800";
+  }
+  if (group === "Kho") {
+    return "border border-emerald-200 bg-emerald-50 text-emerald-800";
+  }
+  return "border border-slate-200 bg-slate-100 text-slate-700";
+}
+
+function renderFormattedSettingValue(row: SettingRow) {
+  const key = row.key.trim().toLowerCase();
+  if (key === "loyalty.tier_thresholds") {
+    const tiers = parseLoyaltyTierThresholds(row.value);
+    return (
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap gap-1">
+          {tiers.map((t) => (
+            <span
+              key={t.name}
+              className="inline-flex rounded bg-purple-50 px-2 py-0.5 text-[11px] font-bold text-purple-900 ring-1 ring-purple-200"
+            >
+              {t.name}: ≥ {formatVnd(t.minSpent)}
+            </span>
+          ))}
+        </div>
+        <div className="max-w-xs break-all font-mono text-[11px] text-slate-500">{row.value}</div>
+      </div>
+    );
+  }
+  if (key === "loyalty.earn_vnd_per_point") {
+    const v = Math.round(toNumber(row.value, 0));
+    return (
+      <div>
+        <span className="font-bold text-purple-800">{formatVnd(v)}</span>
+        <span className="ml-1 text-xs font-semibold text-slate-500">/ 1 điểm</span>
+      </div>
+    );
+  }
+  if (key === "loyalty.redeem_vnd_per_point") {
+    const v = Math.round(toNumber(row.value, 0));
+    return (
+      <div>
+        <span className="text-xs font-semibold text-slate-500">1 điểm = </span>
+        <span className="font-bold text-emerald-700">{formatVnd(v)}</span>
+      </div>
+    );
+  }
+  if (key === "loyalty.max_redeem_pct") {
+    const v = toNumber(row.value, 0);
+    return (
+      <div>
+        <span className="font-bold text-[#0066cc]">{v}%</span>
+        <span className="ml-1 text-xs font-semibold text-slate-500">hóa đơn</span>
+      </div>
+    );
+  }
+  if (key === "reservation.alert_minutes") {
+    const v = Math.round(toNumber(row.value, 0));
+    return (
+      <div>
+        <span className="font-bold text-[#0066cc]">{v} phút</span>
+        <span className="ml-1 text-xs font-semibold text-slate-500">trước giờ hẹn</span>
+      </div>
+    );
+  }
+  return <span className="break-words font-semibold text-slate-800">{row.value || "—"}</span>;
+}
+
 async function extractError(res: Response, fallback: string): Promise<string> {
   try {
     const body = (await res.json()) as { error?: string };
@@ -60,7 +256,8 @@ async function extractError(res: Response, fallback: string): Promise<string> {
     // ignore non-json
   }
   if (res.status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
-  if (res.status === 403) return "Chỉ Quản trị viên HQ (ADMIN) mới có quyền thay đổi thiết lập nhạy cảm này.";
+  if (res.status === 403)
+    return "Chỉ Quản trị viên HQ (ADMIN) mới có quyền thay đổi thiết lập nhạy cảm này.";
   if (res.status === 409) return "Khóa thiết lập (key) đã tồn tại trong chi nhánh này.";
   return `${fallback} (HTTP ${res.status})`;
 }
@@ -82,9 +279,10 @@ export default function AdminSettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [groupFilter, setGroupFilter] = useState<string>("Tất cả");
   const [statusFilter, setStatusFilter] = useState<"Tất cả" | "Bật" | "Tắt">("Tất cả");
 
-  const pageScope = `${effectiveBranchId ?? ""}|${statusFilter}|${query.trim()}`;
+  const pageScope = `${effectiveBranchId ?? ""}|${groupFilter}|${statusFilter}|${query.trim()}`;
   const page = pageState.scope === pageScope ? pageState.page : 1;
   const setPage = useCallback(
     (updater: number | ((prev: number) => number)) => {
@@ -117,6 +315,7 @@ export default function AdminSettingsPage() {
         page: String(targetPage),
         pageSize: String(PAGE_SIZE),
       });
+      if (groupFilter !== "Tất cả") params.set("group", groupFilter);
       if (statusFilter !== "Tất cả") params.set("status", statusFilter);
       if (query.trim()) params.set("q", query.trim());
 
@@ -150,7 +349,7 @@ export default function AdminSettingsPage() {
         total: typeof data.total === "number" ? data.total : list.length,
       };
     },
-    [query, statusFilter, withBranchParam],
+    [groupFilter, query, statusFilter, withBranchParam],
   );
 
   useEffect(() => {
@@ -205,6 +404,25 @@ export default function AdminSettingsPage() {
     return { enabledCount, disabledCount, adminLockedCount };
   }, [rows]);
 
+  const modalGroupOptions = useMemo(() => {
+    const list: string[] = [...GROUPS];
+    if (formGroup && !list.includes(formGroup)) {
+      list.push(formGroup);
+    }
+    return list;
+  }, [formGroup]);
+
+  const activeFormHint = useMemo(() => {
+    const normalized = formKey.trim().toLowerCase();
+    return SETTING_HINTS[normalized] ?? null;
+  }, [formKey]);
+
+  const isTierJsonField = formKey.trim().toLowerCase() === "loyalty.tier_thresholds";
+  const tierJsonPreview = useMemo(() => {
+    if (!isTierJsonField) return null;
+    return validateTierThresholdsJson(formValue);
+  }, [formValue, isTierJsonField]);
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   async function handleRefresh() {
@@ -225,7 +443,7 @@ export default function AdminSettingsPage() {
   function openCreate() {
     setEditingRow(null);
     setFormKey("");
-    setFormGroup("Bán hàng");
+    setFormGroup(groupFilter !== "Tất cả" ? groupFilter : "Tích điểm");
     setFormName("");
     setFormValue("");
     setFormStatus("Bật");
@@ -252,6 +470,7 @@ export default function AdminSettingsPage() {
     const cleanName = formName.trim();
     const cleanValue = formValue.trim();
     const cleanKey = formKey.trim();
+    const normalizedKey = cleanKey.toLowerCase();
 
     if (!cleanName) {
       setFormError("Vui lòng nhập tên thiết lập.");
@@ -262,8 +481,43 @@ export default function AdminSettingsPage() {
       return;
     }
     if (cleanKey && isSensitiveKeyClient(cleanKey) && !isAdmin) {
-      setFormError("Chỉ Quản trị viên HQ (ADMIN) mới được phép cấu hình khóa thiết lập nhạy cảm này.");
+      setFormError(
+        "Chỉ Quản trị viên HQ (ADMIN) mới được phép cấu hình khóa thiết lập nhạy cảm này.",
+      );
       return;
+    }
+
+    // Domain-specific client validation for Loyalty & Reservation settings
+    if (normalizedKey === "loyalty.earn_vnd_per_point") {
+      const num = Number(cleanValue);
+      if (!Number.isFinite(num) || num < 1000) {
+        setFormError("Số tiền tích 1 điểm (loyalty.earn_vnd_per_point) phải là số ≥ 1.000 VNĐ.");
+        return;
+      }
+    } else if (normalizedKey === "loyalty.redeem_vnd_per_point") {
+      const num = Number(cleanValue);
+      if (!Number.isFinite(num) || num < 100) {
+        setFormError("Giá trị quy đổi 1 điểm (loyalty.redeem_vnd_per_point) phải là số ≥ 100 VNĐ.");
+        return;
+      }
+    } else if (normalizedKey === "loyalty.max_redeem_pct") {
+      const num = Number(cleanValue);
+      if (!Number.isFinite(num) || num <= 0 || num > 100) {
+        setFormError("Tỷ lệ tối đa trừ điểm (loyalty.max_redeem_pct) phải nằm trong khoảng 1 – 100 (%).");
+        return;
+      }
+    } else if (normalizedKey === "loyalty.tier_thresholds") {
+      const check = validateTierThresholdsJson(cleanValue);
+      if (!check.ok) {
+        setFormError(check.error);
+        return;
+      }
+    } else if (normalizedKey === "reservation.alert_minutes") {
+      const num = Number(cleanValue);
+      if (!Number.isInteger(num) || num < 1 || num > 1440) {
+        setFormError("Thời gian cảnh báo đặt bàn (reservation.alert_minutes) phải là số nguyên từ 1 đến 1440 phút.");
+        return;
+      }
     }
 
     setSaving(true);
@@ -361,7 +615,7 @@ export default function AdminSettingsPage() {
   return (
     <AppShell
       title="Thiết lập"
-      subtitle="Cấu hình vận hành chi nhánh, thanh toán, hóa đơn, chống gian lận và chính sách kho/thuế."
+      subtitle="Cấu hình vận hành chi nhánh, Tích điểm thành viên (Loyalty), Đặt bàn, thanh toán, hóa đơn, chống gian lận và chính sách kho/thuế."
       right={
         <div className="flex items-center gap-2">
           <button
@@ -400,8 +654,8 @@ export default function AdminSettingsPage() {
             <ShieldAlert size={16} className="mt-0.5 shrink-0 text-amber-600" />
             <span>
               Các thiết lập nhạy cảm về thuế (<code>tax.*</code>), xuất âm kho (
-              <code>inventory.allow_negative</code>), giới hạn in tạm tính, ngưỡng chiết khấu và duyệt QR chỉ
-              được phép thay đổi bởi <strong>Quản trị viên HQ (ADMIN)</strong>.
+              <code>inventory.allow_negative</code>), giới hạn in tạm tính, ngưỡng chiết khấu và
+              duyệt QR chỉ được phép thay đổi bởi <strong>Quản trị viên HQ (ADMIN)</strong>.
             </span>
           </div>
         )}
@@ -444,8 +698,12 @@ export default function AdminSettingsPage() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng thiết lập</div>
-            <div className="mt-2 text-2xl font-black text-slate-900">{total.toLocaleString("vi-VN")}</div>
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Tổng thiết lập
+            </div>
+            <div className="mt-2 text-2xl font-black text-slate-900">
+              {total.toLocaleString("vi-VN")}
+            </div>
           </div>
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
             <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Đang bật</div>
@@ -456,44 +714,135 @@ export default function AdminSettingsPage() {
             <div className="mt-2 text-2xl font-black text-slate-700">{counts.disabledCount}</div>
           </div>
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Bảo vệ chỉ ADMIN</div>
-            <div className="mt-2 text-2xl font-black text-amber-700">{counts.adminLockedCount}</div>
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Bảo vệ chỉ ADMIN
+            </div>
+            <div className="mt-2 text-2xl font-black text-amber-700">
+              {counts.adminLockedCount}
+            </div>
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4 lg:flex-row lg:items-center">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={17} />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Tìm tên thiết lập, khóa (key), nhóm, giá trị..."
-              aria-label="Tìm kiếm thiết lập"
-              className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
-            />
+        {/* Search + Status + Group Filter Bar */}
+        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                size={17}
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Tìm tên thiết lập, khóa (key), nhóm, giá trị..."
+                aria-label="Tìm kiếm thiết lập"
+                className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Filter size={16} className="text-slate-600" aria-hidden="true" />
+              {(["Tất cả", "Bật", "Tắt"] as const).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setStatusFilter(opt)}
+                  className={`h-9 rounded-lg px-3 text-xs font-bold transition-colors ${
+                    statusFilter === opt
+                      ? "bg-[#0066cc] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Filter size={16} className="text-slate-600" aria-hidden="true" />
-            {(["Tất cả", "Bật", "Tắt"] as const).map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => setStatusFilter(opt)}
-                className={`h-9 rounded-lg px-3 text-xs font-bold transition-colors ${
-                  statusFilter === opt
-                    ? "bg-[#0066cc] text-white"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                }`}
-              >
-                {opt}
-              </button>
-            ))}
+
+          {/* Group Filter Pills (highlighting Tích điểm & Đặt bàn) */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <span className="text-xs font-black uppercase tracking-wider text-slate-500">
+              Nhóm cấu hình:
+            </span>
+            {GROUP_FILTER_PILLS.map((grp) => {
+              const active = groupFilter === grp;
+              const isLoyalty = grp === "Tích điểm";
+              const isReservation = grp === "Đặt bàn";
+              return (
+                <button
+                  key={grp}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setGroupFilter(grp);
+                    setPage(1);
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-colors ${
+                    active
+                      ? isLoyalty
+                        ? "bg-purple-700 text-white shadow-sm"
+                        : "bg-[#0066cc] text-white shadow-sm"
+                      : isLoyalty
+                        ? "border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100"
+                        : isReservation
+                          ? "border border-blue-200 bg-blue-50 text-[#0066cc] hover:bg-blue-100"
+                          : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {isLoyalty && <Sparkles size={12} />}
+                  {isReservation && <CalendarClock size={12} />}
+                  <span>{grp}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
+
+        {/* Contextual Quick Guide for Loyalty & Reservation */}
+        {(groupFilter === "Tích điểm" || groupFilter === "Đặt bàn") && (
+          <div
+            className={`flex items-start gap-2.5 rounded-lg border px-4 py-3 text-xs font-semibold ${
+              groupFilter === "Tích điểm"
+                ? "border-purple-200 bg-purple-50/70 text-purple-950"
+                : "border-blue-200 bg-blue-50/70 text-slate-800"
+            }`}
+          >
+            <Info
+              size={16}
+              className={`mt-0.5 shrink-0 ${
+                groupFilter === "Tích điểm" ? "text-purple-700" : "text-[#0066cc]"
+              }`}
+            />
+            {groupFilter === "Tích điểm" ? (
+              <div className="space-y-1">
+                <div className="font-black text-purple-900">
+                  Hướng dẫn cấu hình Chính sách Tích điểm &amp; Nâng hạng (Loyalty)
+                </div>
+                <p>
+                  <code>loyalty.earn_vnd_per_point</code>: số VNĐ chi tiêu để tích 1 điểm ·{" "}
+                  <code>loyalty.redeem_vnd_per_point</code>: giá trị VNĐ của 1 điểm khi đổi giảm giá
+                  · <code>loyalty.max_redeem_pct</code>: % tối đa hóa đơn được trừ bằng điểm ·{" "}
+                  <code>loyalty.tier_thresholds</code>: JSON ngưỡng tổng chi tiêu tự động nâng hạng
+                  (VD: <code>{DEFAULT_TIER_THRESHOLDS_JSON}</code>).
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <div className="font-black text-[#0066cc]">
+                  Hướng dẫn cấu hình Cảnh báo Đặt bàn
+                </div>
+                <p>
+                  <code>reservation.alert_minutes</code> quy định số phút hệ thống nhắc lễ tân / thu
+                  ngân trước giờ khách đặt bàn dự kiến đến để chuẩn bị bàn và tránh xếp trùng khách
+                  vãng lai.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
@@ -526,12 +875,19 @@ export default function AdminSettingsPage() {
                 ) : (
                   rows.map((row) => {
                     const lockedForActor = row.adminOnly && !isAdmin;
+                    const hint = SETTING_HINTS[row.key.trim().toLowerCase()];
                     return (
                       <tr key={row.id} className="hover:bg-blue-50/40">
-                        <td className="whitespace-nowrap px-4 py-3.5 font-bold text-slate-700">
-                          {row.group}
+                        <td className="whitespace-nowrap px-4 py-3.5 align-top">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${getGroupBadgeClass(row.group)}`}
+                          >
+                            {row.group === "Tích điểm" && <Sparkles size={11} />}
+                            {row.group === "Đặt bàn" && <CalendarClock size={11} />}
+                            <span>{row.group}</span>
+                          </span>
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-4 py-3.5 align-top">
                           <div className="flex flex-wrap items-center gap-1.5 font-bold text-slate-900">
                             <span>{row.name}</span>
                             {row.adminOnly && (
@@ -545,11 +901,16 @@ export default function AdminSettingsPage() {
                             )}
                           </div>
                           <div className="mt-0.5 font-mono text-xs text-slate-500">{row.key}</div>
+                          {hint && (
+                            <div className="mt-1 text-xs font-medium text-slate-600">
+                              {hint.shortHint}
+                            </div>
+                          )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 font-semibold text-slate-800">
-                          {row.value || "—"}
+                        <td className="px-4 py-3.5 align-top">
+                          {renderFormattedSettingValue(row)}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5">
+                        <td className="whitespace-nowrap px-4 py-3.5 align-top">
                           <span
                             className={`inline-flex rounded-md px-2.5 py-1 text-xs font-bold ${
                               row.enabled
@@ -560,7 +921,7 @@ export default function AdminSettingsPage() {
                             {row.status}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5">
+                        <td className="whitespace-nowrap px-4 py-3.5 align-top">
                           <div className="flex justify-end gap-1.5">
                             <button
                               type="button"
@@ -653,9 +1014,13 @@ export default function AdminSettingsPage() {
           <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
               <div>
-                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">Thiết lập</div>
+                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">
+                  Thiết lập
+                </div>
                 <h2 id="setting-modal-title" className="text-xl font-black text-slate-900">
-                  {modalMode === "create" ? "Thêm thiết lập mới" : `Cập nhật: ${editingRow?.name ?? ""}`}
+                  {modalMode === "create"
+                    ? "Thêm thiết lập mới"
+                    : `Cập nhật: ${editingRow?.name ?? ""}`}
                 </h2>
               </div>
               <button
@@ -672,7 +1037,11 @@ export default function AdminSettingsPage() {
               </button>
             </div>
 
-            <form onSubmit={(event) => void handleSubmit(event)} noValidate className="flex flex-col overflow-y-auto">
+            <form
+              onSubmit={(event) => void handleSubmit(event)}
+              noValidate
+              className="flex flex-col overflow-y-auto"
+            >
               <div className="space-y-4 p-6">
                 {formError && (
                   <div
@@ -686,7 +1055,10 @@ export default function AdminSettingsPage() {
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="setting-group" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="setting-group"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Nhóm
                     </label>
                     <select
@@ -695,7 +1067,7 @@ export default function AdminSettingsPage() {
                       onChange={(e) => setFormGroup(e.target.value)}
                       className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                     >
-                      {GROUPS.map((g) => (
+                      {modalGroupOptions.map((g) => (
                         <option key={g} value={g}>
                           {g}
                         </option>
@@ -703,7 +1075,10 @@ export default function AdminSettingsPage() {
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="setting-status" className="block text-xs font-bold uppercase text-slate-700">
+                    <label
+                      htmlFor="setting-status"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
                       Trạng thái
                     </label>
                     <select
@@ -719,7 +1094,10 @@ export default function AdminSettingsPage() {
                 </div>
 
                 <div>
-                  <label htmlFor="setting-name" className="block text-xs font-bold uppercase text-slate-700">
+                  <label
+                    htmlFor="setting-name"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
                     Tên thiết lập <span className="text-rose-600">*</span>
                   </label>
                   <input
@@ -727,13 +1105,16 @@ export default function AdminSettingsPage() {
                     required
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder="VD: Tự động in phiếu bếp"
+                    placeholder="VD: Giá trị quy đổi 1 điểm (VNĐ)"
                     className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="setting-key" className="block text-xs font-bold uppercase text-slate-700">
+                  <label
+                    htmlFor="setting-key"
+                    className="block text-xs font-bold uppercase text-slate-700"
+                  >
                     Khóa kỹ thuật (Key — để trống để tự tạo)
                   </label>
                   <input
@@ -741,23 +1122,84 @@ export default function AdminSettingsPage() {
                     value={formKey}
                     disabled={modalMode === "edit" && Boolean(editingRow?.adminOnly)}
                     onChange={(e) => setFormKey(e.target.value)}
-                    placeholder="VD: kitchen.auto_print"
+                    placeholder="VD: loyalty.redeem_vnd_per_point / reservation.alert_minutes"
                     className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc] disabled:bg-slate-100"
                   />
                 </div>
 
+                {activeFormHint && (
+                  <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2.5 text-xs font-semibold text-slate-800">
+                    <Info size={15} className="mt-0.5 shrink-0 text-[#0066cc]" />
+                    <span>{activeFormHint.detailHint}</span>
+                  </div>
+                )}
+
                 <div>
-                  <label htmlFor="setting-value" className="block text-xs font-bold uppercase text-slate-700">
-                    Giá trị <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    id="setting-value"
-                    required
-                    value={formValue}
-                    onChange={(e) => setFormValue(e.target.value)}
-                    placeholder="VD: true / 2 / Máy in bếp 01"
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="setting-value"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Giá trị <span className="text-rose-600">*</span>
+                    </label>
+                    {isTierJsonField && (
+                      <button
+                        type="button"
+                        onClick={() => setFormValue(DEFAULT_TIER_THRESHOLDS_JSON)}
+                        className="text-xs font-bold text-[#0066cc] hover:underline"
+                      >
+                        Điền JSON mẫu mặc định
+                      </button>
+                    )}
+                  </div>
+
+                  {isTierJsonField ? (
+                    <div className="mt-1 space-y-2">
+                      <textarea
+                        id="setting-value"
+                        required
+                        rows={3}
+                        value={formValue}
+                        onChange={(e) => setFormValue(e.target.value)}
+                        placeholder={DEFAULT_TIER_THRESHOLDS_JSON}
+                        className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                      />
+                      {tierJsonPreview &&
+                        (tierJsonPreview.ok ? (
+                          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5">
+                            <div className="flex items-center gap-1.5 text-[11px] font-black text-emerald-800">
+                              <CheckCircle2 size={13} />
+                              <span>JSON hợp lệ — Xem trước ngưỡng nâng hạng:</span>
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {tierJsonPreview.entries.map((entry) => (
+                                <span
+                                  key={entry.name}
+                                  className="rounded bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800 ring-1 ring-emerald-200"
+                                >
+                                  {entry.name}: ≥ {formatVnd(entry.minSpent)}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                            {tierJsonPreview.error}
+                          </div>
+                        ))}
+                    </div>
+                  ) : (
+                    <input
+                      id="setting-value"
+                      required
+                      value={formValue}
+                      onChange={(e) => setFormValue(e.target.value)}
+                      placeholder={
+                        activeFormHint?.placeholder ?? "VD: true / 2 / Máy in bếp 01"
+                      }
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -825,7 +1267,10 @@ export default function AdminSettingsPage() {
                 <code>{deletingRow.key}</code>)?
               </p>
               {deleteError && (
-                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                >
                   {deleteError}
                 </div>
               )}

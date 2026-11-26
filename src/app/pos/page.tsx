@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { AlertCircle, CheckCircle2, ChefHat, ReceiptText, Table2, X } from "lucide-react";
 import { PrintBill } from "@/components/PrintBill";
 import { toNumber } from "@/lib/format";
+import { DEFAULT_LOYALTY_CONFIG } from "@/lib/pos/loyalty";
 import { PosTopBar } from "@/components/pos/PosTopBar";
 import { TableFloorPanel } from "@/components/pos/TableFloorPanel";
 import { MenuCatalogPanel } from "@/components/pos/MenuCatalogPanel";
@@ -12,6 +13,8 @@ import { VariantModifierModal } from "@/components/pos/VariantModifierModal";
 import { SplitMergeTransferModal } from "@/components/pos/SplitMergeTransferModal";
 import { MultiTenderCheckoutModal } from "@/components/pos/MultiTenderCheckoutModal";
 import { ShiftDrawerModal } from "@/components/pos/ShiftDrawerModal";
+import { ReservationDrawer } from "@/components/pos/ReservationDrawer";
+import { EndOfDayModal } from "@/components/pos/EndOfDayModal";
 import { OverridePinModal } from "@/components/pos/OverridePinModal";
 import { QrApprovalDrawer } from "@/components/pos/QrApprovalDrawer";
 import { OfflineQueueDrawer } from "@/components/pos/OfflineQueueDrawer";
@@ -21,8 +24,10 @@ import {
   usePosWorkspace,
 } from "@/components/pos/usePosWorkspace";
 import {
+  formatQty,
   getOrderLocationLabel,
   isActiveUnpaidOrder,
+  orderHasTable,
   WALKIN_CUSTOMER,
   writeOfflineQueue,
 } from "@/components/pos/types";
@@ -54,6 +59,13 @@ export default function CashierPage() {
         onAddDraft={pos.addDraft}
         activeShift={pos.activeShift}
         onOpenShiftDrawer={() => pos.setShiftDrawerOpen(true)}
+        reservationCount={pos.activeReservationCount}
+        reservationAlertCount={pos.reservationAlertCount}
+        onOpenReservations={() => pos.setReservationDrawerOpen(true)}
+        canViewEndOfDay={pos.canViewEndOfDay}
+        onOpenEndOfDay={() => pos.setEndOfDayModalOpen(true)}
+        onOpenCustomerDisplay={() => void pos.handleOpenCustomerDisplay()}
+        openingDisplay={pos.openingDisplay}
         pendingQrCount={pos.pendingQrOrders.length}
         serviceRequestCount={pos.serviceRequests.length}
         onOpenQrDrawer={() => pos.setQrDrawerOpen(true)}
@@ -132,7 +144,7 @@ export default function CashierPage() {
           }`}
         >
           <ReceiptText size={14} />
-          <span>Đơn {totalDraftItems > 0 ? `(+${totalDraftItems})` : ""}</span>
+          <span>Đơn {totalDraftItems > 0 ? `(+${formatQty(totalDraftItems)})` : ""}</span>
         </button>
       </div>
 
@@ -141,6 +153,7 @@ export default function CashierPage() {
         <TableFloorPanel
           tables={pos.tables}
           orders={pos.orders}
+          reservations={pos.reservations}
           drafts={pos.drafts}
           activeDraft={pos.activeDraft}
           loadingData={pos.loadingData}
@@ -176,6 +189,7 @@ export default function CashierPage() {
           pricingPreview={pos.pricingPreview}
           activePromotions={pos.activePromotions}
           voidReasons={pos.voidReasons}
+          quickNotes={pos.quickNotes}
           selectedLineKey={pos.selectedLineKey}
           visible={pos.mobilePanel === "CART"}
           submittingOrder={pos.submittingOrder}
@@ -236,6 +250,7 @@ export default function CashierPage() {
         <VariantModifierModal
           key={pos.customizingProduct.id}
           product={pos.customizingProduct}
+          quickNotes={pos.quickNotes}
           onClose={() => pos.setCustomizingProduct(null)}
           onConfirm={(params) => {
             pos.addLineToCart(params);
@@ -251,6 +266,16 @@ export default function CashierPage() {
           orders={pos.orders}
           tables={pos.tables}
           onClose={() => pos.setSmtModalOpen(false)}
+          onPrintTransferSlip={({ fromTableName, toTableName, orderId }) => {
+            const targetOrderId = orderId || pos.activeOrder?.id;
+            if (!targetOrderId) return;
+            pos.setPrintMeta({
+              orderId: targetOrderId,
+              mode: "TABLE_TRANSFER",
+              fromTableName,
+              toTableName,
+            });
+          }}
           onSuccess={async (msg, focusTableId, focusOrderId) => {
             pos.showToast("success", msg);
             await pos.loadData();
@@ -277,6 +302,8 @@ export default function CashierPage() {
           customerList={pos.customerList}
           selectedCustomerId={pos.activeDraft?.customerId ?? WALKIN_CUSTOMER.id}
           branchId={pos.effectiveBranchId}
+          branchName={pos.branchName}
+          loyaltyConfig={DEFAULT_LOYALTY_CONFIG}
           onSelectCustomerId={(cid) => pos.updateDraft({ customerId: cid })}
           onClose={() => pos.setCheckoutOrderId(null)}
           onOpenPreBill={(oid) =>
@@ -289,20 +316,27 @@ export default function CashierPage() {
           }
           onRequestOverride={(req) => pos.setOverrideRequest(req)}
           onCheckoutSuccess={({ order: updated, paidAmount, changeAmount, isDebt }) => {
+            if (updated.paymentStatus === "PAID") {
+              pos.markDisplayPaidCooldown();
+            }
             pos.setOrders((cur) => {
               const nextOrders = cur.map((o) => (o.id === updated.id ? updated : o));
-              if (updated.tableId && updated.paymentStatus === "PAID") {
-                const stillHasActive = nextOrders.some(
-                  (o) =>
-                    o.tableId === updated.tableId &&
-                    o.id !== updated.id &&
-                    isActiveUnpaidOrder(o),
-                );
-                if (!stillHasActive) {
+              if (updated.paymentStatus === "PAID") {
+                const releasedIds = new Set<string>();
+                if (updated.tableId) releasedIds.add(updated.tableId);
+                for (const lt of updated.linkedTables ?? []) {
+                  releasedIds.add(lt.id);
+                }
+                const toFree = new Set<string>();
+                for (const tid of releasedIds) {
+                  const stillHasActive = nextOrders.some(
+                    (o) => orderHasTable(o, tid) && o.id !== updated.id && isActiveUnpaidOrder(o),
+                  );
+                  if (!stillHasActive) toFree.add(tid);
+                }
+                if (toFree.size > 0) {
                   pos.setTables((tPrev) =>
-                    tPrev.map((t) =>
-                      t.id === updated.tableId ? { ...t, status: "AVAILABLE" } : t,
-                    ),
+                    tPrev.map((t) => (toFree.has(t.id) ? { ...t, status: "AVAILABLE" } : t)),
                   );
                 }
               }
@@ -318,6 +352,7 @@ export default function CashierPage() {
               changeAmount,
               subtotal: updated.pricing?.subtotal,
               promotionDiscount: updated.pricing?.promotionDiscount,
+              pointsDiscount: updated.pointsDiscount,
               discount:
                 toNumber(updated.pricing?.orderDiscountAmount, 0) +
                 toNumber(updated.pricing?.lineDiscountTotal, 0),
@@ -332,8 +367,10 @@ export default function CashierPage() {
                 ? `Đã hoàn tất & ghi công nợ đơn #${updated.id.slice(0, 8).toUpperCase()}.`
                 : `Thanh toán thành công đơn #${updated.id.slice(0, 8).toUpperCase()}!`,
             );
+            void pos.loadData();
           }}
           onVietQrPaid={async () => {
+            pos.markDisplayPaidCooldown();
             await pos.loadData();
             pos.showToast("success", "Đã nhận thanh toán VietQR tự động!");
           }}
@@ -349,6 +386,34 @@ export default function CashierPage() {
           onRequestOverride={(req) => pos.setOverrideRequest(req)}
         />
       )}
+
+      <ReservationDrawer
+        open={pos.reservationDrawerOpen}
+        branchId={pos.effectiveBranchId}
+        tables={pos.tables}
+        orders={pos.orders}
+        onClose={() => pos.setReservationDrawerOpen(false)}
+        onReservationsChanged={() => void pos.loadData()}
+        onSeated={async ({ order, tableId, reservation }) => {
+          pos.showToast(
+            "success",
+            `Đã nhận bàn cho khách ${reservation.customerName} (${reservation.code})!`,
+          );
+          await pos.loadData();
+          pos.updateDraft({
+            mode: "DINE_IN",
+            tableId,
+            ...extractDraftPricingPatchFromOrder(order),
+          });
+          pos.setSelectedLineKey(null);
+        }}
+      />
+
+      <EndOfDayModal
+        open={pos.endOfDayModalOpen}
+        branchId={pos.effectiveBranchId}
+        onClose={() => pos.setEndOfDayModalOpen(false)}
+      />
 
       <QrApprovalDrawer
         open={pos.qrDrawerOpen}
@@ -416,8 +481,12 @@ export default function CashierPage() {
             pos.printMeta.hasUnsavedDraftChanges ?? pos.draftLines.length > 0
           }
           voidReasonLabel={pos.printMeta.voidReasonLabel}
+          fromTableName={pos.printMeta.fromTableName}
+          toTableName={pos.printMeta.toTableName}
           enableAuditLog={
-            pos.printMeta.mode !== "KITCHEN_VOID" && pos.printMeta.mode !== "KITCHEN_DOCKET"
+            pos.printMeta.mode !== "KITCHEN_VOID" &&
+            pos.printMeta.mode !== "KITCHEN_DOCKET" &&
+            pos.printMeta.mode !== "TABLE_TRANSFER"
           }
           items={
             pos.printMeta.customItems ??
@@ -449,6 +518,7 @@ export default function CashierPage() {
           promotionDiscount={
             pos.printMeta.promotionDiscount ?? pos.printOrder.pricing?.promotionDiscount
           }
+          pointsDiscount={pos.printMeta.pointsDiscount ?? pos.printOrder.pointsDiscount}
           discount={
             pos.printMeta.discount ??
             (pos.printOrder.pricing

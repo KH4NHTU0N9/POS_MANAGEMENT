@@ -2,27 +2,31 @@
 
 import Link from "next/link";
 import {
+  BarChart3,
   BellRing,
   Bike,
   Building2,
+  CalendarClock,
   ChefHat,
   Clock3,
   CloudOff,
   FilePlus2,
   KeyRound,
   LogOut,
+  Monitor,
   ReceiptText,
   Table2,
   Truck,
   Wifi,
   X,
 } from "lucide-react";
-import type {
-  DraftSale,
-  PosAuthUser,
-  PosBranch,
-  PosShift,
-  SaleMode,
+import {
+  formatQty,
+  type DraftSale,
+  type PosAuthUser,
+  type PosBranch,
+  type PosShift,
+  type SaleMode,
 } from "./types";
 
 type PosTopBarProps = {
@@ -39,6 +43,13 @@ type PosTopBarProps = {
   onAddDraft: () => void;
   activeShift: PosShift | null;
   onOpenShiftDrawer: () => void;
+  reservationCount?: number;
+  reservationAlertCount?: number;
+  onOpenReservations?: () => void;
+  canViewEndOfDay?: boolean;
+  onOpenEndOfDay?: () => void;
+  onOpenCustomerDisplay?: () => void;
+  openingDisplay?: boolean;
   pendingQrCount: number;
   serviceRequestCount: number;
   onOpenQrDrawer: () => void;
@@ -75,6 +86,13 @@ export function PosTopBar({
   onAddDraft,
   activeShift,
   onOpenShiftDrawer,
+  reservationCount = 0,
+  reservationAlertCount = 0,
+  onOpenReservations,
+  canViewEndOfDay = false,
+  onOpenEndOfDay,
+  onOpenCustomerDisplay,
+  openingDisplay = false,
   pendingQrCount,
   serviceRequestCount,
   onOpenQrDrawer,
@@ -103,10 +121,10 @@ export function PosTopBar({
             className="flex items-center gap-1.5 font-black shrink-0"
           >
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-[#0066cc] text-sm font-black shadow-xs">
-              K
+              P
             </span>
             <span className="hidden md:inline whitespace-nowrap text-sm tracking-tight">
-              KrinnT POS
+              POSmangement
             </span>
           </Link>
 
@@ -174,6 +192,62 @@ export function PosTopBar({
               {activeShift ? "Ca đang mở" : "Mở ca"}
             </span>
           </button>
+
+          {/* Reservations Drawer Button (G1) */}
+          {onOpenReservations && (
+            <button
+              type="button"
+              onClick={onOpenReservations}
+              aria-label={`Đặt bàn hôm nay (${reservationCount})`}
+              title="Lịch đặt bàn & Nhận bàn"
+              className={`relative flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-bold transition whitespace-nowrap ${
+                reservationAlertCount > 0
+                  ? "bg-amber-400 text-slate-950 hover:bg-amber-300"
+                  : "bg-white/15 text-white hover:bg-white/25"
+              }`}
+            >
+              <CalendarClock size={14} />
+              <span className="hidden 2xl:inline">Đặt bàn</span>
+              {reservationCount > 0 && (
+                <span
+                  className={`flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-black text-white ${
+                    reservationAlertCount > 0 ? "bg-rose-600" : "bg-slate-900/70"
+                  }`}
+                >
+                  {reservationCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* POS Quick End-of-Day Report Button (G10) */}
+          {canViewEndOfDay && onOpenEndOfDay && (
+            <button
+              type="button"
+              onClick={onOpenEndOfDay}
+              aria-label="Báo cáo cuối ngày"
+              title="Báo cáo cuối ngày (4 tab)"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 transition whitespace-nowrap"
+            >
+              <BarChart3 size={14} />
+              <span className="hidden 2xl:inline">Cuối ngày</span>
+            </button>
+          )}
+
+          {/* Customer Facing Display Pairing Button (G3) */}
+          {onOpenCustomerDisplay && (
+            <button
+              type="button"
+              disabled={openingDisplay}
+              onClick={onOpenCustomerDisplay}
+              aria-label="Mở màn hình hiển thị khách hàng"
+              title="Mở màn hình hiển thị khách hàng (/display)"
+              className="hidden sm:flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 disabled:opacity-50 transition whitespace-nowrap"
+            >
+              <Monitor size={14} />
+              <span className="hidden 2xl:inline">Màn hình khách</span>
+            </button>
+          )}
 
           {/* QR Pending Approvals + Waiter Call Badge */}
           <button
@@ -287,7 +361,7 @@ export function PosTopBar({
                   <span>{draft.name}</span>
                   {unsentQty > 0 && (
                     <span className="rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-black text-white">
-                      +{unsentQty}
+                      +{formatQty(unsentQty)}
                     </span>
                   )}
                 </button>

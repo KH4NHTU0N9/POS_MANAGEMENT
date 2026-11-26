@@ -41,15 +41,33 @@ type DocumentLineDto = {
   expiryDate: string | null;
 };
 
+type SupplierOption = {
+  id: string;
+  code: string;
+  name: string;
+  phone: string;
+  debt: number;
+};
+
 type InboundDocumentDto = {
   id: string;
   branchId: string;
   type: InboundDocType;
   code: string;
+  supplierId?: string | null;
+  supplierRef?: {
+    id: string;
+    code: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+  } | null;
   supplier: string;
   warehouse: string;
   itemCount: number;
   totalAmount: number;
+  paidAmount?: number;
+  debtAmount?: number;
   createdDate: string;
   status: string;
   rawStatus: string;
@@ -102,6 +120,7 @@ export default function PurchasesPage() {
 
   const [docs, setDocs] = useState<InboundDocumentDto[]>([]);
   const [materials, setMaterials] = useState<MaterialCatalogItem[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,20 +138,26 @@ export default function PurchasesPage() {
   const [editingDoc, setEditingDoc] = useState<InboundDocumentDto | null>(null);
   const [docType, setDocType] = useState<InboundDocType>("PO");
   const [code, setCode] = useState("");
+  const [supplierId, setSupplierId] = useState("");
   const [supplier, setSupplier] = useState("");
   const [warehouse, setWarehouse] = useState("Kho trung tâm");
   const [createdDate, setCreatedDate] = useState(getVnDateKey());
+  const [paidAmount, setPaidAmount] = useState("0");
   const [lines, setLines] = useState<DraftPurchaseLine[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(
     async (signal?: AbortSignal) => {
-      const [poRes, grnRes, invRes, bomRes] = await Promise.all([
+      const [poRes, grnRes, invRes, bomRes, supRes] = await Promise.all([
         fetch(withBranchParam("/api/admin/documents?type=PO"), { signal, cache: "no-store" }),
         fetch(withBranchParam("/api/admin/documents?type=GRN"), { signal, cache: "no-store" }),
         fetch(withBranchParam("/api/admin/inventory"), { signal, cache: "no-store" }),
         fetch("/api/admin/bom", { signal, cache: "no-store" }).catch(() => null),
+        fetch(withBranchParam("/api/admin/suppliers?status=active&take=300"), {
+          signal,
+          cache: "no-store",
+        }).catch(() => null),
       ]);
 
       if (!poRes.ok) throw new Error(await extractError(poRes, "Không thể tải danh sách phiếu nhập"));
@@ -174,8 +199,22 @@ export default function PurchasesPage() {
         }
       }
 
+      const activeSuppliers: SupplierOption[] = [];
+      if (supRes && supRes.ok) {
+        const supData = (await supRes.json()) as { rows?: SupplierOption[] };
+        for (const s of Array.isArray(supData.rows) ? supData.rows : []) {
+          activeSuppliers.push({
+            id: s.id,
+            code: s.code,
+            name: s.name,
+            phone: s.phone ?? "",
+            debt: toNumber(s.debt, 0),
+          });
+        }
+      }
+
       const sortedMaterials = [...matMap.values()].sort((a, b) => a.name.localeCompare(b.name, "vi"));
-      return { mergedDocs, sortedMaterials };
+      return { mergedDocs, sortedMaterials, activeSuppliers };
     },
     [withBranchParam],
   );
@@ -186,10 +225,11 @@ export default function PurchasesPage() {
 
     async function init() {
       try {
-        const { mergedDocs, sortedMaterials } = await loadData(controller.signal);
+        const { mergedDocs, sortedMaterials, activeSuppliers } = await loadData(controller.signal);
         if (!alive) return;
         setDocs(mergedDocs);
         setMaterials(sortedMaterials);
+        setSuppliers(activeSuppliers);
         setError(null);
       } catch (err) {
         if (!alive || controller.signal.aborted) return;
@@ -209,9 +249,10 @@ export default function PurchasesPage() {
   async function handleRefresh() {
     setRefreshing(true);
     try {
-      const { mergedDocs, sortedMaterials } = await loadData();
+      const { mergedDocs, sortedMaterials, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(sortedMaterials);
+      setSuppliers(activeSuppliers);
       setError(null);
       setNotice("Đã đồng bộ danh sách phiếu nhập hàng.");
     } catch (err) {
@@ -236,9 +277,11 @@ export default function PurchasesPage() {
     setEditingDoc(null);
     setDocType("PO");
     setCode(generateDocCode("PO"));
+    setSupplierId("");
     setSupplier("");
     setWarehouse("Kho trung tâm");
     setCreatedDate(getVnDateKey());
+    setPaidAmount("0");
     setLines([createEmptyLine()]);
     setFormError(null);
     setModalMode("create");
@@ -248,9 +291,11 @@ export default function PurchasesPage() {
     setEditingDoc(doc);
     setDocType(doc.type);
     setCode(doc.code);
+    setSupplierId(doc.supplierId ?? "");
     setSupplier(doc.supplier);
     setWarehouse(doc.warehouse || "Kho trung tâm");
     setCreatedDate(doc.createdDate || getVnDateKey());
+    setPaidAmount(String(toNumber(doc.paidAmount, 0)));
     setLines(
       doc.lines.length > 0
         ? doc.lines.map((l) => ({
@@ -276,6 +321,15 @@ export default function PurchasesPage() {
     }, 0);
   }, [lines]);
 
+  const draftPaidNumeric = useMemo(() => {
+    const parsed = Number(paidAmount);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  }, [paidAmount]);
+
+  const draftUnpaidDebt = useMemo(() => {
+    return Math.max(0, Number((draftTotalAmount - draftPaidNumeric).toFixed(2)));
+  }, [draftTotalAmount, draftPaidNumeric]);
+
   async function submitDocument(targetStatus: "DRAFT" | "COMPLETED") {
     if (!modalMode || saving) return;
 
@@ -286,6 +340,16 @@ export default function PurchasesPage() {
     }
     if (lines.length === 0) {
       setFormError("Vui lòng thêm ít nhất 1 dòng nguyên liệu nhập kho.");
+      return;
+    }
+
+    const parsedPaid = Number(paidAmount);
+    if (!Number.isFinite(parsedPaid) || parsedPaid < 0) {
+      setFormError("Số tiền đã thanh toán NCC phải là số không âm hợp lệ.");
+      return;
+    }
+    if (parsedPaid > draftTotalAmount + 0.01) {
+      setFormError("Số tiền đã thanh toán NCC không được vượt quá tổng giá trị phiếu nhập.");
       return;
     }
 
@@ -324,9 +388,11 @@ export default function PurchasesPage() {
         ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
         type: docType,
         code: trimmedCode,
+        supplierId: supplierId || null,
         supplier: supplier.trim() || null,
         warehouse: warehouse.trim() || null,
         createdDate,
+        paidAmount: Number(Math.min(draftTotalAmount, parsedPaid).toFixed(2)),
         status: targetStatus,
         lines: preparedLines,
       };
@@ -343,12 +409,15 @@ export default function PurchasesPage() {
 
       setModalMode(null);
       setEditingDoc(null);
-      const { mergedDocs, sortedMaterials } = await loadData();
+      const { mergedDocs, sortedMaterials, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(sortedMaterials);
+      setSuppliers(activeSuppliers);
       setNotice(
         targetStatus === "COMPLETED"
-          ? `Đã hoàn thành & nhập kho chứng từ "${trimmedCode}" (tự động cộng tồn kho & tạo lô StockBatch).`
+          ? `Đã hoàn thành & nhập kho chứng từ "${trimmedCode}" (tự động cộng tồn kho, StockBatch${
+              supplierId ? " & cập nhật công nợ NCC" : ""
+            }).`
           : `Đã lưu phiếu tạm "${trimmedCode}".`,
       );
     } catch (err) {
@@ -381,9 +450,10 @@ export default function PurchasesPage() {
         setError(await extractError(res, "Không thể hoàn thành nhập kho"));
         return;
       }
-      const { mergedDocs, sortedMaterials } = await loadData();
+      const { mergedDocs, sortedMaterials, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(sortedMaterials);
+      setSuppliers(activeSuppliers);
       setNotice(
         `Đã hoàn thành & nhập kho phiếu "${doc.code}" (${doc.lines.length} dòng nguyên liệu đã cộng InventoryBalance & tạo StockBatch).`,
       );
@@ -408,9 +478,10 @@ export default function PurchasesPage() {
         setError(await extractError(res, "Không thể xóa phiếu nhập"));
         return;
       }
-      const { mergedDocs, sortedMaterials } = await loadData();
+      const { mergedDocs, sortedMaterials, activeSuppliers } = await loadData();
       setDocs(mergedDocs);
       setMaterials(sortedMaterials);
+      setSuppliers(activeSuppliers);
       setNotice(`Đã xóa phiếu "${doc.code}".`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Lỗi kết nối.");
@@ -440,6 +511,17 @@ export default function PurchasesPage() {
         .reduce((sum, d) => sum + d.totalAmount, 0),
     [filteredDocs],
   );
+  const completedUnpaidDebt = useMemo(
+    () =>
+      filteredDocs
+        .filter((d) => d.rawStatus === "COMPLETED")
+        .reduce((sum, d) => {
+          const paid = toNumber(d.paidAmount, 0);
+          const debt = d.debtAmount ?? Math.max(0, d.totalAmount - paid);
+          return sum + debt;
+        }, 0),
+    [filteredDocs],
+  );
   const pendingCount = useMemo(
     () => filteredDocs.filter((d) => d.rawStatus === "DRAFT" || d.rawStatus === "PENDING").length,
     [filteredDocs],
@@ -453,19 +535,27 @@ export default function PurchasesPage() {
       "Kho",
       "Số dòng NVL",
       "Tổng tiền nhập (VND)",
+      "Đã thanh toán (VND)",
+      "Còn nợ NCC (VND)",
       "Ngày lập",
       "Trạng thái",
     ];
-    const rows = filteredDocs.map((d) => [
-      d.code,
-      d.type,
-      d.supplier,
-      d.warehouse,
-      d.itemCount,
-      d.totalAmount,
-      d.createdDate,
-      d.status,
-    ]);
+    const rows = filteredDocs.map((d) => {
+      const paid = toNumber(d.paidAmount, 0);
+      const debt = d.debtAmount ?? Math.max(0, d.totalAmount - paid);
+      return [
+        d.code,
+        d.type,
+        d.supplier,
+        d.warehouse,
+        d.itemCount,
+        d.totalAmount,
+        paid,
+        debt,
+        d.createdDate,
+        d.status,
+      ];
+    });
     const csv = buildCsv(headers, rows);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -548,7 +638,7 @@ export default function PurchasesPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
             <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
               Tổng số phiếu nhập
@@ -567,6 +657,28 @@ export default function PurchasesPage() {
             </div>
             <div className="mt-2 text-2xl font-black tabular-nums text-[#0066cc]">
               {formatVnd(completedTotalAmount)}
+            </div>
+          </div>
+          <div
+            className={`rounded-lg border p-4 shadow-sm ${
+              completedUnpaidDebt > 0
+                ? "border-rose-200 bg-rose-50/50"
+                : "border-slate-200 bg-white"
+            }`}
+          >
+            <div
+              className={`text-xs font-bold uppercase tracking-wider ${
+                completedUnpaidDebt > 0 ? "text-rose-700" : "text-slate-600"
+              }`}
+            >
+              Ghi nợ NCC (phiếu đã nhập)
+            </div>
+            <div
+              className={`mt-2 text-2xl font-black tabular-nums ${
+                completedUnpaidDebt > 0 ? "text-rose-700" : "text-slate-900"
+              }`}
+            >
+              {formatVnd(completedUnpaidDebt)}
             </div>
           </div>
         </div>
@@ -621,6 +733,8 @@ export default function PurchasesPage() {
                   <th className="whitespace-nowrap px-4 py-3 font-black">Nhà cung cấp / Kho</th>
                   <th className="whitespace-nowrap px-4 py-3 text-right font-black">Dòng NVL</th>
                   <th className="whitespace-nowrap px-4 py-3 text-right font-black">Tổng tiền</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right font-black">Đã trả</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right font-black">Còn nợ</th>
                   <th className="whitespace-nowrap px-4 py-3 font-black">Ngày lập</th>
                   <th className="whitespace-nowrap px-4 py-3 font-black">Trạng thái</th>
                   <th className="whitespace-nowrap px-4 py-3 text-right font-black">Thao tác</th>
@@ -629,7 +743,7 @@ export default function PurchasesPage() {
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-slate-600">
+                    <td colSpan={10} className="px-4 py-12 text-center text-slate-600">
                       <span className="inline-flex items-center gap-2 font-semibold">
                         <Loader2 size={18} className="animate-spin text-[#0066cc]" />
                         Đang tải chứng từ nhập hàng...
@@ -638,7 +752,7 @@ export default function PurchasesPage() {
                   </tr>
                 ) : filteredDocs.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-sm font-semibold text-slate-600">
+                    <td colSpan={10} className="px-4 py-12 text-center text-sm font-semibold text-slate-600">
                       Chưa có phiếu nhập hàng nào. Nhấn &quot;Tạo phiếu nhập&quot; để bắt đầu.
                     </td>
                   </tr>
@@ -647,6 +761,11 @@ export default function PurchasesPage() {
                     const expanded = Boolean(expandedIds[doc.id]);
                     const canComplete = doc.rawStatus === "DRAFT" || doc.rawStatus === "PENDING";
                     const canModify = doc.rawStatus !== "COMPLETED";
+                    const docPaid = toNumber(doc.paidAmount, 0);
+                    const docDebt =
+                      doc.debtAmount !== undefined
+                        ? toNumber(doc.debtAmount, 0)
+                        : Math.max(0, doc.totalAmount - docPaid);
 
                     return (
                       <tr key={doc.id} className="group align-top hover:bg-blue-50/30">
@@ -671,8 +790,15 @@ export default function PurchasesPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3.5">
-                          <div className="font-bold text-slate-900">
-                            {doc.supplier || "Chưa ghi NCC"}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">
+                              {doc.supplier || "Chưa ghi NCC"}
+                            </span>
+                            {doc.supplierRef?.code && (
+                              <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0066cc]">
+                                {doc.supplierRef.code}
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs font-medium text-slate-500">
                             {doc.warehouse || "Kho chi nhánh"}
@@ -719,6 +845,18 @@ export default function PurchasesPage() {
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-[#0066cc]">
                           {formatVnd(doc.totalAmount)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-emerald-700">
+                          {formatVnd(docPaid)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">
+                          {docDebt > 0 ? (
+                            <span className="inline-block rounded bg-rose-100 px-2 py-0.5 text-xs font-black text-rose-800">
+                              {formatVnd(docDebt)}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-semibold text-slate-400">0 đ</span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-slate-600">
                           {doc.createdDate}
@@ -829,7 +967,7 @@ export default function PurchasesPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-700">
                     Loại chứng từ
@@ -860,12 +998,48 @@ export default function PurchasesPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-700">
-                    Nhà cung cấp
+                    Ngày lập
+                  </label>
+                  <input
+                    type="date"
+                    value={createdDate}
+                    onChange={(e) => setCreatedDate(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2.5 text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Chọn Nhà cung cấp (Danh mục)
+                  </label>
+                  <select
+                    value={supplierId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSupplierId(nextId);
+                      const found = suppliers.find((s) => s.id === nextId);
+                      if (found) {
+                        setSupplier(found.name);
+                      }
+                    }}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">-- Nhập tay / Không liên kết danh mục --</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.code} — {s.name}
+                        {s.debt > 0 ? ` (Nợ ${formatVnd(s.debt)})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700">
+                    Tên nhà cung cấp
                   </label>
                   <input
                     value={supplier}
                     onChange={(e) => setSupplier(e.target.value)}
-                    placeholder="VD: Fresh Food VN"
+                    placeholder="Tự điền khi chọn hoặc nhập tay..."
                     className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold"
                   />
                 </div>
@@ -882,17 +1056,6 @@ export default function PurchasesPage() {
                       </option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-700">
-                    Ngày lập
-                  </label>
-                  <input
-                    type="date"
-                    value={createdDate}
-                    onChange={(e) => setCreatedDate(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2.5 text-sm font-semibold"
-                  />
                 </div>
               </div>
 
@@ -1049,13 +1212,70 @@ export default function PurchasesPage() {
                   })}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between border-t border-slate-200 pt-3 text-sm">
-                  <span className="font-bold text-slate-700">
-                    Tổng cộng ({lines.length} dòng nguyên liệu):
-                  </span>
-                  <span className="text-lg font-black tabular-nums text-[#0066cc]">
-                    {formatVnd(draftTotalAmount)}
-                  </span>
+                <div className="space-y-3 border-t border-slate-200 pt-3">
+                  <div className="flex flex-wrap items-center justify-between text-sm">
+                    <span className="font-bold text-slate-700">
+                      Tổng cộng ({lines.length} dòng nguyên liệu):
+                    </span>
+                    <span className="text-lg font-black tabular-nums text-[#0066cc]">
+                      {formatVnd(draftTotalAmount)}
+                    </span>
+                  </div>
+
+                  {/* Supplier Payment & AP Debt calculation (G6) */}
+                  <div className="grid grid-cols-1 gap-3 rounded-lg border border-blue-200 bg-white p-3.5 sm:grid-cols-2">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="purchase-paid-amount"
+                          className="text-xs font-bold uppercase text-slate-700"
+                        >
+                          Đã thanh toán NCC (VND)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPaidAmount(String(Number(draftTotalAmount.toFixed(2))))
+                          }
+                          className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-black text-emerald-800 hover:bg-emerald-200"
+                        >
+                          Thanh toán đủ
+                        </button>
+                      </div>
+                      <input
+                        id="purchase-paid-amount"
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={paidAmount}
+                        onChange={(e) => setPaidAmount(e.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-right text-sm font-black tabular-nums outline-none focus:border-[#0066cc]"
+                      />
+                    </div>
+
+                    <div className="flex flex-col justify-between rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                        Ghi nợ NCC (TK 331)
+                      </span>
+                      <div className="mt-1 flex items-baseline justify-between gap-2">
+                        <span
+                          className={`text-lg font-black tabular-nums ${
+                            draftUnpaidDebt > 0 ? "text-rose-700" : "text-emerald-700"
+                          }`}
+                        >
+                          {formatVnd(draftUnpaidDebt)}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {draftUnpaidDebt > 0 ? "Còn nợ phải trả" : "Đã thanh toán đủ"}
+                        </span>
+                      </div>
+                      {draftUnpaidDebt > 0 && !supplierId && (
+                        <div className="mt-1 text-[11px] font-semibold text-amber-800">
+                          Chọn Nhà cung cấp trong danh mục ở trên để tự động cộng công nợ 331.
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
