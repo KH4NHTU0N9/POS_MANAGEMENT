@@ -203,3 +203,166 @@ export function buildVietQrPayload(input: VietQrPayloadInput): string {
   return `${payloadWithoutCrc}${crc}`;
 }
 
+/**
+ * Builds the hosted VietQR Quick Link image URL (`https://img.vietqr.io/image/...`).
+ */
+export function buildVietQrImageUrl(input: VietQrImageUrlInput): string {
+  const bankBin = normalizeVietQrBankBin(input.bankBin) ?? input.bankBin.trim();
+  const accountNo = normalizeAccountNo(input.accountNo) ?? input.accountNo.trim();
+  if (!bankBin || !accountNo) {
+    throw new Error("Invalid VietQR bankBin or accountNo");
+  }
+
+  const rawTemplate = input.template?.trim() || "compact2";
+  const safeTemplate = /^[A-Za-z0-9_-]{1,32}$/.test(rawTemplate) ? rawTemplate : "compact2";
+
+  const params = new URLSearchParams();
+  if (typeof input.amount === "number" && Number.isFinite(input.amount) && Math.round(input.amount) > 0) {
+    params.set("amount", String(Math.round(input.amount)));
+  }
+  const sanitizedAddInfo = sanitizeVietQrAddInfo(input.addInfo);
+  if (sanitizedAddInfo.length > 0) {
+    params.set("addInfo", sanitizedAddInfo);
+  }
+  const accountName = input.accountName?.trim();
+  if (accountName) {
+    params.set("accountName", accountName);
+  }
+
+  const base = `https://img.vietqr.io/image/${encodeURIComponent(bankBin)}-${encodeURIComponent(accountNo)}-${encodeURIComponent(safeTemplate)}.png`;
+  const query = params.toString();
+  return query.length > 0 ? `${base}?${query}` : base;
+}
+
+/**
+ * Reads the configured VietQR merchant bank account from environment variables.
+ * Returns `null` when bank ID or account number is not configured or invalid.
+ */
+export function getConfiguredVietQrAccount(): VietQrAccountConfig | null {
+  const rawBankId = process.env["NEXT_PUBLIC_VIETQR_BANK_ID"]?.trim() ?? "";
+  const rawAccountNo = process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NO"]?.trim() ?? "";
+  const accountName =
+    process.env["NEXT_PUBLIC_VIETQR_ACCOUNT_NAME"]?.trim() || "KRINNT POS";
+
+  if (!rawBankId || !rawAccountNo) {
+    return null;
+  }
+
+  const bankBin = normalizeVietQrBankBin(rawBankId);
+  const accountNo = normalizeAccountNo(rawAccountNo);
+  if (!bankBin || !accountNo) {
+    return null;
+  }
+
+  return {
+    bankBin,
+    accountNo,
+    accountName,
+  };
+}
+
+function signPaymentViewBody(body: string): string {
+  return crypto
+    .createHmac("sha256", getAuthSecretString())
+    .update(`${PAYMENT_VIEW_HMAC_DOMAIN}${body}`)
+    .digest("base64url");
+}
+
+/**
+ * Issues a short-lived payment-scoped HMAC-SHA256 view token authorizing `/pay`
+ * to query `GET /api/payments/[paymentId]` without exposing `tableQrToken`.
+ */
+export function signPaymentViewToken(
+  paymentId: string,
+  orderId: string,
+  ttlSeconds: number = DEFAULT_VIEW_TOKEN_TTL_SECONDS,
+): string {
+  const trimmedPaymentId = paymentId.trim();
+  const trimmedOrderId = orderId.trim();
+  if (!trimmedPaymentId || !trimmedOrderId) {
+    throw new Error("paymentId and orderId must be non-empty strings");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const effectiveTtl = Number.isFinite(ttlSeconds)
+    ? Math.floor(ttlSeconds)
+    : DEFAULT_VIEW_TOKEN_TTL_SECONDS;
+
+  const payload: PaymentViewTokenPayload = {
+    scope: "payment_view",
+    paymentId: trimmedPaymentId,
+    orderId: trimmedOrderId,
+    iat: now,
+    exp: now + effectiveTtl,
+  };
+
+  const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const signature = signPaymentViewBody(body);
+  return `${body}.${signature}`;
+}
+
+/**
+ * Verifies a payment-scoped view token in constant time and checks paymentId binding & expiration.
+ */
+export function verifyPaymentViewToken(token: string, expectedPaymentId: string): boolean {
+  if (
+    typeof token !== "string" ||
+    token.length === 0 ||
+    typeof expectedPaymentId !== "string" ||
+    expectedPaymentId.trim().length === 0
+  ) {
+    return false;
+  }
+
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf(".")) {
+    return false;
+  }
+
+  const body = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  if (!body || !providedSig) {
+    return false;
+  }
+
+  let expectedSig: string;
+  try {
+    expectedSig = signPaymentViewBody(body);
+  } catch {
+    return false;
+  }
+
+  const providedBuf = Buffer.from(providedSig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  if (!crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(body, "base64url").toString("utf8"),
+    ) as Partial<PaymentViewTokenPayload>;
+
+    if (
+      parsed.scope !== "payment_view" ||
+      typeof parsed.paymentId !== "string" ||
+      parsed.paymentId !== expectedPaymentId.trim() ||
+      typeof parsed.orderId !== "string" ||
+      parsed.orderId.length === 0 ||
+      typeof parsed.iat !== "number" ||
+      !Number.isFinite(parsed.iat) ||
+      typeof parsed.exp !== "number" ||
+      !Number.isFinite(parsed.exp)
+    ) {
+      return false;
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    return parsed.exp > now;
+  } catch {
+    return false;
+  }
+}
