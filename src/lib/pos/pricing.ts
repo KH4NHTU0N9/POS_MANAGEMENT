@@ -69,7 +69,7 @@ function normalizeRateKey(rate: number): number {
 export function sanitizeQty(qty: number): number {
   if (!Number.isFinite(qty)) return 0;
   if (qty <= 0) return 0;
-  return Math.floor(qty);
+  return Math.round(qty * 1000) / 1000;
 }
 
 export function sanitizeAmount(amount: number): number {

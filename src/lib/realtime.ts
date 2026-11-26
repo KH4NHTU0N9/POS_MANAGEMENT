@@ -7,6 +7,12 @@ import { getAuthCookieName, type SessionChannel } from "@/lib/auth/jwt";
 import { verifyQrSession } from "@/lib/auth/qr-token";
 import { requireAuth } from "@/lib/auth/session";
 import { verifyPaymentViewToken } from "@/lib/payments/vietqr";
+import {
+  getBranchDisplaySnapshot,
+  setBranchDisplaySnapshot,
+  verifyDisplayToken,
+  type DisplayStatePayload,
+} from "@/lib/pos/display-token";
 
 const MAX_ROOMS_PER_SOCKET = 20;
 const DEV_LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -14,7 +20,7 @@ const DEV_LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?
 export const JOIN_RATE_LIMIT_MAX = 25;
 export const JOIN_RATE_LIMIT_WINDOW_MS = 10_000;
 
-export type BranchJoinScope = "all" | "pos" | "kds";
+export type BranchJoinScope = "all" | "pos" | "kds" | "display";
 
 export type ParsedBranchJoinPayload = {
   branchId: string;
@@ -59,7 +65,12 @@ type SocketPaymentAuth = {
   branchId: string;
 };
 
-type SocketAuth = SocketUserAuth | SocketQrAuth | SocketPaymentAuth;
+type SocketDisplayAuth = {
+  kind: "display";
+  branchId: string;
+};
+
+type SocketAuth = SocketUserAuth | SocketQrAuth | SocketPaymentAuth | SocketDisplayAuth;
 
 type RealtimeState = {
   io?: Server;
@@ -241,7 +252,8 @@ export function parseJoinBranchPayload(payload: unknown): ParsedBranchJoinPayloa
     if (
       candidate.scope === "all" ||
       candidate.scope === "pos" ||
-      candidate.scope === "kds"
+      candidate.scope === "kds" ||
+      candidate.scope === "display"
     ) {
       return { branchId, scope: candidate.scope };
     }
@@ -257,7 +269,7 @@ export function resolveBranchJoinRooms(
   scope: BranchJoinScope,
 ): string[] | null {
   if (role === Role.CHEF) {
-    if (scope === "pos") {
+    if (scope === "pos" || scope === "display") {
       return null;
     }
     return [`branch:${branchId}:kds`];
@@ -268,6 +280,9 @@ export function resolveBranchJoinRooms(
   }
   if (scope === "kds") {
     return [`branch:${branchId}:kds`];
+  }
+  if (scope === "display") {
+    return [`branch:${branchId}:display`];
   }
   return [`branch:${branchId}`];
 }
@@ -343,6 +358,14 @@ export function emitKdsEvent(branchId: string, event: string, payload: unknown) 
   const trimmed = branchId.trim();
   const rooms = dedupeRooms([`branch:${trimmed}:kds`, `branch:${trimmed}`]);
   getIO()?.to(rooms).emit(event, payload);
+}
+
+export function emitDisplayState(branchId: string, payload: DisplayStatePayload): DisplayStatePayload | null {
+  if (!isValidRoomId(branchId)) return null;
+  const trimmed = branchId.trim();
+  const stored = setBranchDisplaySnapshot(trimmed, payload);
+  getIO()?.to(`branch:${trimmed}:display`).emit("display:state", stored);
+  return stored;
 }
 
 export function emitTableEvent(tableId: string, event: string, payload: unknown) {
@@ -528,6 +551,27 @@ export function initIO(httpServer: HTTPServer) {
         return next();
       }
 
+      // Priority 4: Branch-scoped Customer Facing Display token (/display?token=...)
+      const rawDisplayToken = socket.handshake.auth?.displayToken;
+      if (typeof rawDisplayToken === "string" && rawDisplayToken.trim().length > 0) {
+        const displayPayload = verifyDisplayToken(rawDisplayToken.trim());
+        if (!displayPayload) {
+          return next(new Error("Unauthorized"));
+        }
+        const branchExists = await prisma.branch.findUnique({
+          where: { id: displayPayload.branchId },
+          select: { id: true, isActive: true },
+        });
+        if (!branchExists || !branchExists.isActive) {
+          return next(new Error("Unauthorized"));
+        }
+        (socket.data as { auth?: SocketAuth }).auth = {
+          kind: "display",
+          branchId: branchExists.id,
+        };
+        return next();
+      }
+
       return next(new Error("Unauthorized"));
     } catch {
       return next(new Error("Unauthorized"));
@@ -545,10 +589,23 @@ export function initIO(httpServer: HTTPServer) {
 
     socket.on("join:branch", (rawPayload: unknown) => {
       if (!joinRateLimiter.consume()) return;
-      if (auth.kind !== "user") return;
 
       const parsed = parseJoinBranchPayload(rawPayload);
       if (!parsed) return;
+
+      if (auth.kind === "display") {
+        if (parsed.scope !== "display" || parsed.branchId !== auth.branchId) return;
+        const room = `branch:${auth.branchId}:display`;
+        if (!hasRoomCapacity(socket, room)) return;
+        void socket.join(room);
+        const latest = getBranchDisplaySnapshot(auth.branchId);
+        if (latest) {
+          socket.emit("display:state", latest);
+        }
+        return;
+      }
+
+      if (auth.kind !== "user") return;
       if (!canUserAccessBranch(auth, parsed.branchId)) return;
 
       const rooms = resolveBranchJoinRooms(auth.role, parsed.branchId, parsed.scope);
@@ -558,12 +615,19 @@ export function initIO(httpServer: HTTPServer) {
         if (!hasRoomCapacity(socket, room)) continue;
         void socket.join(room);
       }
+
+      if (parsed.scope === "display") {
+        const latest = getBranchDisplaySnapshot(parsed.branchId);
+        if (latest) {
+          socket.emit("display:state", latest);
+        }
+      }
     });
 
     socket.on("join:table", async (rawTableId: unknown) => {
       if (!joinRateLimiter.consume()) return;
       if (!isValidRoomId(rawTableId)) return;
-      if (auth.kind === "payment") return;
+      if (auth.kind === "payment" || auth.kind === "display") return;
 
       const tableId = rawTableId.trim();
       const room = `table:${tableId}`;
@@ -591,6 +655,7 @@ export function initIO(httpServer: HTTPServer) {
     socket.on("join:order", async (rawOrderId: unknown) => {
       if (!joinRateLimiter.consume()) return;
       if (!isValidRoomId(rawOrderId)) return;
+      if (auth.kind === "display") return;
 
       const orderId = rawOrderId.trim();
       const room = `order:${orderId}`;

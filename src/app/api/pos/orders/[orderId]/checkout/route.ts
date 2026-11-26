@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   CashEntryStatus,
   CashEntryType,
+  ItemStatus,
   OrderStatus,
   OverrideAction,
   PaymentMethod,
@@ -10,7 +11,6 @@ import {
   PayStatus,
   Prisma,
   ShiftStatus,
-  TableStatus,
 } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -24,8 +24,13 @@ import { getVnDateKey, toNumber } from "@/lib/format";
 import { mapPrismaError, parseJsonBody } from "@/lib/http";
 import { hashRequestPayload, withIdempotency } from "@/lib/idempotency";
 import { posError } from "@/lib/pos/http";
+import { calculateEarnedPoints, calculateLoyaltyRedemption } from "@/lib/pos/loyalty";
+import {
+  computeNextCustomerTierInTx,
+  loadBranchLoyaltyConfigInTx,
+} from "@/lib/pos/loyalty-server";
 import type { DiscountInput } from "@/lib/pos/pricing";
-import { emitBranchEvent, emitTableEvent } from "@/lib/realtime";
+import { emitBranchEvent, emitDisplayState, emitTableEvent } from "@/lib/realtime";
 import {
   buildMergedOrderPricing,
   calculateOrderTotalsInTx,
@@ -34,6 +39,7 @@ import {
   extractPricingRecord,
   ORDER_FULL_INCLUDE,
   PromotionCodeError,
+  releaseAllOrderTablesInTx,
   serializeOrder,
 } from "@/app/api/orders/_serialize";
 
@@ -58,6 +64,7 @@ const CheckoutBodySchema = z
     surcharge: z.number().finite().min(0).optional(),
     promoCode: z.string().trim().max(64).nullable().optional(),
     clearPromo: z.boolean().optional(),
+    pointsToRedeem: z.number().int().min(0).optional(),
     expectedVersion: z.number().int().min(0).optional(),
     overrideToken: z.string().trim().min(1).optional(),
     note: z.string().trim().max(500).nullable().optional(),
@@ -242,44 +249,6 @@ async function resolveUniqueCashCode(
   return `${baseCode}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
 }
 
-async function releaseTableIfEmptyInTx(
-  tx: Prisma.TransactionClient,
-  tableId: string | null | undefined,
-  excludeOrderId: string,
-) {
-  if (!tableId) return null;
-
-  const remainingActive = await tx.order.count({
-    where: {
-      tableId,
-      id: { not: excludeOrderId },
-      status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
-      paymentStatus: { not: PayStatus.PAID },
-    },
-  });
-
-  if (remainingActive > 0) {
-    return null;
-  }
-
-  return tx.table.update({
-    where: { id: tableId },
-    data: {
-      status: TableStatus.AVAILABLE,
-      qrVersion: { increment: 1 },
-    },
-    select: {
-      id: true,
-      branchId: true,
-      name: true,
-      group: true,
-      capacity: true,
-      status: true,
-      qrVersion: true,
-    },
-  });
-}
-
 export async function POST(
   request: Request,
   ctx: { params: Promise<{ orderId: string }> },
@@ -329,9 +298,16 @@ export async function POST(
                 paymentMethod: true,
                 totalAmount: true,
                 debtAmount: true,
+                pointsRedeemed: true,
+                pointsDiscount: true,
                 note: true,
                 pricing: true,
                 version: true,
+                branch: {
+                  select: {
+                    name: true,
+                  },
+                },
               },
             });
             if (!existing) {
@@ -439,7 +415,18 @@ export async function POST(
               }
             }
 
-            // Calculate canonical order totals via unified Wave 2A pipeline
+            // Calculate canonical order totals via unified Wave 2A pipeline + load branch loyalty config
+            const [totalsResult, loyaltyConfig] = await Promise.all([
+              calculateOrderTotalsInTx(tx, existing.id, {
+                orderDiscount: requestedOrderDiscount,
+                surcharge: body.surcharge,
+                promoCode: body.promoCode,
+                clearPromo: body.clearPromo,
+                customerTier: customerRecord?.group ?? null,
+              }),
+              loadBranchLoyaltyConfigInTx(tx, existing.branchId),
+            ]);
+
             const {
               computed,
               orderDiscount,
@@ -447,15 +434,59 @@ export async function POST(
               appliedPromotions,
               promoCode,
               finalGrandTotal,
-            } = await calculateOrderTotalsInTx(tx, existing.id, {
-              orderDiscount: requestedOrderDiscount,
-              surcharge: body.surcharge,
-              promoCode: body.promoCode,
-              clearPromo: body.clearPromo,
-              customerTier: customerRecord?.group ?? null,
-            });
+            } = totalsResult;
 
-            // Sum existing SUCCEEDED Payment rows
+            // Validate & apply loyalty point redemption (G2)
+            const existingPointsRedeemed = Math.max(0, existing.pointsRedeemed ?? 0);
+            const existingPointsDiscount = Math.max(
+              0,
+              Math.round(toNumber(existing.pointsDiscount, 0)),
+            );
+            const requestedPointsToRedeem = body.pointsToRedeem ?? 0;
+            let pointsRedeemedDelta = 0;
+            let pointsDiscountDelta = 0;
+
+            if (requestedPointsToRedeem > 0) {
+              if (!effectiveCustomerId || !customerRecord) {
+                throw new CheckoutError(
+                  400,
+                  "CUSTOMER_REQUIRED_FOR_POINTS",
+                  "Cần chọn khách hàng thành viên để quy đổi điểm thưởng",
+                );
+              }
+              if (existingPointsRedeemed > 0) {
+                throw new CheckoutError(
+                  400,
+                  "POINTS_ALREADY_REDEEMED",
+                  "Đơn hàng này đã quy đổi điểm thưởng trước đó",
+                );
+              }
+
+              const redemption = calculateLoyaltyRedemption({
+                orderTotal: finalGrandTotal,
+                customerPoints: customerRecord.points,
+                pointsToRedeem: requestedPointsToRedeem,
+                config: loyaltyConfig,
+              });
+              if (!redemption.ok) {
+                throw new CheckoutError(400, redemption.code, redemption.error, {
+                  maxRedeemablePoints: redemption.maxRedeemablePoints,
+                  maxRedeemableAmount: redemption.maxRedeemableAmount,
+                });
+              }
+
+              pointsRedeemedDelta = redemption.pointsRedeemed;
+              pointsDiscountDelta = redemption.pointsDiscount;
+            }
+
+            const totalPointsRedeemed = existingPointsRedeemed + pointsRedeemedDelta;
+            const totalPointsDiscount = Math.min(
+              finalGrandTotal,
+              existingPointsDiscount + pointsDiscountDelta,
+            );
+            const payableTotal = Math.max(0, finalGrandTotal - totalPointsDiscount);
+
+            // Sum existing SUCCEEDED Payment rows (including reservation deposits)
             const existingSucceededPayments = await tx.payment.findMany({
               where: {
                 orderId: existing.id,
@@ -465,22 +496,26 @@ export async function POST(
                 id: true,
                 provider: true,
                 amount: true,
+                idempotencyKey: true,
               },
             });
 
             let alreadyPaidCash = 0;
             let alreadyPaidBank = 0;
+            let alreadyPaidDeposit = 0;
             for (const p of existingSucceededPayments) {
               const amt = Math.max(0, Math.round(toNumber(p.amount, 0)));
               if (amt <= 0) continue;
-              if (p.provider === PaymentProvider.CASH) {
+              if (p.idempotencyKey.startsWith("reservation-deposit:")) {
+                alreadyPaidDeposit += amt;
+              } else if (p.provider === PaymentProvider.CASH) {
                 alreadyPaidCash += amt;
               } else if (p.provider !== PaymentProvider.DEBT) {
                 alreadyPaidBank += amt;
               }
             }
-            const alreadyPaid = alreadyPaidCash + alreadyPaidBank;
-            const remainingDue = Math.max(0, finalGrandTotal - alreadyPaid);
+            const alreadyPaid = alreadyPaidCash + alreadyPaidBank + alreadyPaidDeposit;
+            const remainingDue = Math.max(0, payableTotal - alreadyPaid);
 
             // Normalize tender allocations from multi-tender `payments` OR legacy `(paymentMethod, amountPaid)`
             const rawNonDebtTenders: RawNonDebtTender[] = [];
@@ -537,10 +572,10 @@ export async function POST(
             }
             const newCollected = newCashCollected + newBankCollected;
             const totalCollected = alreadyPaid + newCollected;
-            const debtAmount = Math.max(0, finalGrandTotal - totalCollected);
+            const debtAmount = Math.max(0, payableTotal - totalCollected);
 
             // Underpayment guard when DEBT is not used
-            if (!hasDebtTender && totalCollected < finalGrandTotal) {
+            if (!hasDebtTender && totalCollected < payableTotal) {
               throw new CheckoutError(
                 400,
                 "INSUFFICIENT_PAYMENT",
@@ -656,17 +691,23 @@ export async function POST(
               Math.round(toNumber(recognizedAgg._sum.amount, 0)),
             );
 
-            if (alreadyRecognized === 0 && finalGrandTotal > 0) {
+            if (alreadyRecognized === 0 && payableTotal > 0) {
               const safeTaxTotal = Math.max(
                 0,
-                Math.min(finalGrandTotal, Math.round(computed.taxTotal)),
+                Math.min(payableTotal, Math.round(computed.taxTotal)),
               );
-              const netRevenue = Math.max(0, finalGrandTotal - safeTaxTotal);
-              const totalCashLeg = alreadyPaidCash + newCashCollected;
-              const totalBankLeg = alreadyPaidBank + newBankCollected;
+              const netRevenue = Math.max(0, payableTotal - safeTaxTotal);
+              const depositApplied = Math.min(alreadyPaidDeposit, payableTotal);
+              const nonDepositCapacity = Math.max(0, payableTotal - depositApplied - debtAmount);
+              const totalCashLeg = Math.min(alreadyPaidCash + newCashCollected, nonDepositCapacity);
+              const totalBankLeg = Math.min(
+                alreadyPaidBank + newBankCollected,
+                Math.max(0, nonDepositCapacity - totalCashLeg),
+              );
 
               const journalRows = buildBalancedJournalEntries(
                 [
+                  { account: "131_DEPOSIT", amount: depositApplied, label: "khấu trừ tiền đặt cọc" },
                   { account: "1111", amount: totalCashLeg, label: "tiền mặt" },
                   { account: "1121", amount: totalBankLeg, label: "chuyển khoản/QR/thẻ" },
                   { account: "131", amount: debtAmount, label: "công nợ phải thu" },
@@ -722,7 +763,7 @@ export async function POST(
                 });
               }
 
-              const incrementalTotal = Math.max(0, finalGrandTotal - alreadyRecognized);
+              const incrementalTotal = Math.max(0, payableTotal - alreadyRecognized);
               if (incrementalTotal > 0) {
                 const leftoverCash = Math.max(0, newCashCollected - settleCash);
                 const leftoverBank = Math.max(0, newBankCollected - settleBank);
@@ -757,50 +798,8 @@ export async function POST(
               }
             }
 
-            // Update locked Customer debt & loyalty points
-            const pointsEarnedDelta = Math.floor(newCollected / 10000);
-
-            if (
-              existing.customerId &&
-              existing.customerId !== effectiveCustomerId &&
-              previousOrderDebt > 0
-            ) {
-              const prevCustomer = await tx.customer.findUnique({
-                where: { id: existing.customerId },
-                select: { id: true, debt: true },
-              });
-              if (prevCustomer) {
-                const prevDebtVal = Math.max(0, Math.round(toNumber(prevCustomer.debt, 0)));
-                await tx.customer.update({
-                  where: { id: prevCustomer.id },
-                  data: { debt: Math.max(0, prevDebtVal - previousOrderDebt) },
-                });
-              }
-            }
-
-            if (effectiveCustomerId && customerRecord) {
-              const currentCustomerDebt = Math.max(
-                0,
-                Math.round(toNumber(customerRecord.debt, 0)),
-              );
-              const debtDelta =
-                existing.customerId === effectiveCustomerId
-                  ? debtAmount - previousOrderDebt
-                  : debtAmount;
-              const nextCustomerDebt = Math.max(0, currentCustomerDebt + debtDelta);
-
-              if (debtDelta !== 0 || pointsEarnedDelta > 0) {
-                await tx.customer.update({
-                  where: { id: effectiveCustomerId },
-                  data: {
-                    ...(debtDelta !== 0 ? { debt: nextCustomerDebt } : {}),
-                    ...(pointsEarnedDelta > 0
-                      ? { points: { increment: pointsEarnedDelta } }
-                      : {}),
-                  },
-                });
-              }
-            }
+            // Compute loyalty points earned ONLY on newly collected VND (not on redeemed points)
+            const pointsEarnedDelta = calculateEarnedPoints(newCollected, loyaltyConfig);
 
             // Determine primary paymentMethod, nextPaymentStatus, nextOrderStatus
             let primaryPaymentMethod: PaymentMethod;
@@ -836,7 +835,7 @@ export async function POST(
             const nextOrderStatus: OrderStatus =
               debtAmount === 0 ? OrderStatus.COMPLETED : existing.status;
 
-            // Merge canonical pricing JSON + pointsEarned & tenders audit snapshot
+            // Merge canonical pricing JSON + loyalty & tenders audit snapshot
             const prevPricingRecord = extractPricingRecord(existing.pricing);
             const prevPointsEarned =
               typeof prevPricingRecord.pointsEarned === "number" &&
@@ -858,7 +857,12 @@ export async function POST(
 
             const mergedPricingWithMeta: Prisma.InputJsonValue = {
               ...baseMergedPricing,
+              subtotalBeforePoints: finalGrandTotal,
+              pointsRedeemed: totalPointsRedeemed,
+              pointsDiscount: totalPointsDiscount,
               pointsEarned: prevPointsEarned + pointsEarnedDelta,
+              grandTotal: payableTotal,
+              totalAmount: payableTotal,
               tenders: [
                 ...prevTenders,
                 ...createdPayments.map((p) => ({
@@ -877,8 +881,10 @@ export async function POST(
                 status: nextOrderStatus,
                 paymentStatus: nextPaymentStatus,
                 paymentMethod: primaryPaymentMethod,
-                totalAmount: finalGrandTotal,
+                totalAmount: payableTotal,
                 debtAmount,
+                pointsRedeemed: totalPointsRedeemed,
+                pointsDiscount: totalPointsDiscount,
                 customerId: effectiveCustomerId ?? null,
                 shiftId: effectiveShiftId,
                 version: { increment: 1 },
@@ -887,11 +893,76 @@ export async function POST(
               },
             });
 
-            // Release table & rotate qrVersion only when fully settled (debtAmount === 0)
-            const releasedTable =
+            // Update locked Customer debt, loyalty points (redeem + earn), & auto-upgrade tier
+            if (
+              existing.customerId &&
+              existing.customerId !== effectiveCustomerId &&
+              previousOrderDebt > 0
+            ) {
+              const prevCustomer = await tx.customer.findUnique({
+                where: { id: existing.customerId },
+                select: { id: true, debt: true },
+              });
+              if (prevCustomer) {
+                const prevDebtVal = Math.max(0, Math.round(toNumber(prevCustomer.debt, 0)));
+                await tx.customer.update({
+                  where: { id: prevCustomer.id },
+                  data: { debt: Math.max(0, prevDebtVal - previousOrderDebt) },
+                });
+              }
+            }
+
+            let nextCustomerTier: string | null = customerRecord?.group ?? null;
+
+            if (effectiveCustomerId && customerRecord) {
+              const currentCustomerDebt = Math.max(
+                0,
+                Math.round(toNumber(customerRecord.debt, 0)),
+              );
+              const debtDelta =
+                existing.customerId === effectiveCustomerId
+                  ? debtAmount - previousOrderDebt
+                  : debtAmount;
+              const nextCustomerDebt = Math.max(0, currentCustomerDebt + debtDelta);
+              const nextCustomerPoints = Math.max(
+                0,
+                customerRecord.points - pointsRedeemedDelta + pointsEarnedDelta,
+              );
+
+              const tierResult = await computeNextCustomerTierInTx(tx, {
+                branchId: existing.branchId,
+                customerId: effectiveCustomerId,
+                currentGroup: customerRecord.group,
+                additionalSpent: 0,
+                config: loyaltyConfig,
+              });
+              nextCustomerTier = tierResult.nextGroup;
+
+              if (
+                debtDelta !== 0 ||
+                nextCustomerPoints !== customerRecord.points ||
+                nextCustomerTier !== customerRecord.group
+              ) {
+                await tx.customer.update({
+                  where: { id: effectiveCustomerId },
+                  data: {
+                    ...(debtDelta !== 0 ? { debt: nextCustomerDebt } : {}),
+                    ...(nextCustomerPoints !== customerRecord.points
+                      ? { points: nextCustomerPoints }
+                      : {}),
+                    ...(nextCustomerTier !== customerRecord.group
+                      ? { group: nextCustomerTier }
+                      : {}),
+                  },
+                });
+              }
+            }
+
+            // Release ALL linked OrderTables & rotate qrVersion when fully settled (debtAmount === 0)
+            const releasedTables =
               debtAmount === 0
-                ? await releaseTableIfEmptyInTx(tx, existing.tableId, existing.id)
-                : null;
+                ? await releaseAllOrderTablesInTx(tx, existing.id, existing.tableId)
+                : [];
 
             const updatedOrder = await tx.order.findUniqueOrThrow({
               where: { id: existing.id },
@@ -915,20 +986,27 @@ export async function POST(
                   status: nextOrderStatus,
                   paymentStatus: nextPaymentStatus,
                   paymentMethod: primaryPaymentMethod,
-                  grandTotal: finalGrandTotal,
+                  subtotalBeforePoints: finalGrandTotal,
+                  grandTotal: payableTotal,
+                  pointsRedeemedDelta,
+                  pointsDiscountDelta,
+                  totalPointsRedeemed,
+                  totalPointsDiscount,
                   alreadyPaid,
                   newCollected,
                   totalCollected,
                   debtAmount,
                   changeAmount,
                   customerId: effectiveCustomerId ?? null,
+                  nextCustomerTier,
                   shiftId: effectiveShiftId,
                   promoCode,
                   pointsEarnedDelta,
                   discountApprovedByUserId,
                   overrideApprovalId,
                   version: updatedOrder.version,
-                  releasedTableId: releasedTable?.id ?? null,
+                  releasedTableId: releasedTables[0]?.id ?? null,
+                  releasedTableIds: releasedTables.map((t) => t.id),
                   tenders: createdPayments,
                 },
                 ipAddress,
@@ -937,23 +1015,65 @@ export async function POST(
 
             return {
               order: updatedOrder,
-              releasedTable,
+              branchName: existing.branch.name,
+              releasedTables,
               changeAmount,
               newCollected,
+              totalCollected,
               debtAmount,
+              pointsRedeemed: totalPointsRedeemed,
+              pointsDiscount: totalPointsDiscount,
+              pointsEarned: pointsEarnedDelta,
             };
           }),
         );
 
         const serialized = serializeOrder(txResult.order);
         emitOrderRealtime("order:updated", serialized);
-        if (txResult.releasedTable) {
-          emitBranchEvent(
-            txResult.releasedTable.branchId,
-            "table:updated",
-            txResult.releasedTable,
-          );
-          emitTableEvent(txResult.releasedTable.id, "table:updated", txResult.releasedTable);
+        for (const table of txResult.releasedTables) {
+          emitBranchEvent(table.branchId, "table:updated", table);
+          emitTableEvent(table.id, "table:updated", table);
+        }
+
+        // Notify Customer Facing Display immediately when order is PAID (G3)
+        if (serialized.paymentStatus === PayStatus.PAID) {
+          const pricingSnap = extractPricingRecord(serialized.pricing);
+          const activeDisplayItems = serialized.items
+            .filter((item) => item.status !== ItemStatus.CANCELLED)
+            .map((item) => {
+              const qty = toNumber(item.quantity, 0);
+              const unitPrice = toNumber(item.unitPrice, 0);
+              return {
+                name: item.variant.product.name,
+                variantName: item.variant.name ?? null,
+                quantity: qty,
+                unit: item.variant.product.unit ?? "Phần",
+                unitPrice,
+                lineTotal: Math.round(qty * unitPrice),
+                note: item.note ?? null,
+              };
+            });
+
+          emitDisplayState(serialized.branchId, {
+            mode: "PAID",
+            branchName: txResult.branchName,
+            tableName: serialized.displayTableName ?? serialized.table?.name ?? null,
+            orderCode: `#${serialized.id.slice(0, 8).toUpperCase()}`,
+            customerName: serialized.customer?.name ?? null,
+            items: activeDisplayItems,
+            subtotal: toNumber(pricingSnap.subtotal, serialized.totalAmount),
+            discount: toNumber(pricingSnap.totalDiscount, 0),
+            pointsDiscount: serialized.pointsDiscount,
+            serviceCharge: toNumber(pricingSnap.serviceChargeAmount, 0),
+            tax: toNumber(pricingSnap.taxTotal, 0),
+            totalAmount: serialized.totalAmount,
+            paidAmount: txResult.totalCollected,
+            changeAmount: txResult.changeAmount,
+            qrUrl: null,
+            bankAccountLabel: null,
+            paymentRef: null,
+            updatedAt: new Date().toISOString(),
+          });
         }
 
         return {
@@ -963,6 +1083,9 @@ export async function POST(
             changeAmount: txResult.changeAmount,
             collectedAmount: txResult.newCollected,
             debtAmount: txResult.debtAmount,
+            pointsRedeemed: txResult.pointsRedeemed,
+            pointsDiscount: txResult.pointsDiscount,
+            pointsEarned: txResult.pointsEarned,
           }),
         };
       },

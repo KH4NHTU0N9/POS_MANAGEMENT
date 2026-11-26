@@ -65,6 +65,20 @@ export const ORDER_FULL_INCLUDE = {
       qrVersion: true,
     },
   },
+  orderTables: {
+    orderBy: [{ isPrimary: "desc" as const }, { createdAt: "asc" as const }],
+    include: {
+      table: {
+        select: {
+          id: true,
+          name: true,
+          group: true,
+          capacity: true,
+          status: true,
+        },
+      },
+    },
+  },
   customer: {
     select: {
       id: true,
@@ -166,6 +180,7 @@ type VoidReasonInput = {
 
 export function serializeOrderItem<
   T extends {
+    quantity: unknown;
     unitPrice: unknown;
     modifiers?: unknown;
     createdAt?: Date | string;
@@ -181,6 +196,9 @@ export function serializeOrderItem<
     variant: {
       product: {
         kitchenStation: KitchenStation;
+        unit?: string;
+        allowDecimalQty?: boolean;
+        isOpenPrice?: boolean;
         [key: string]: unknown;
       };
       [key: string]: unknown;
@@ -188,6 +206,7 @@ export function serializeOrderItem<
     [key: string]: unknown;
   },
 >(item: T) {
+  const quantity = toNumber(item.quantity, 0);
   const columnPrice = toNumber(item.unitPrice, 0);
   const unitPrice = columnPrice > 0 ? columnPrice : extractFallbackUnitPrice(item.modifiers);
   const itemModifiers = Array.isArray(item.itemModifiers)
@@ -201,6 +220,7 @@ export function serializeOrderItem<
 
   return {
     ...item,
+    quantity,
     unitPrice,
     course: typeof item.course === "number" ? item.course : 1,
     holdState: item.holdState ?? CourseHoldState.NONE,
@@ -221,6 +241,9 @@ export function serializeOrderItem<
       price: unitPrice,
       product: {
         ...item.variant.product,
+        unit: item.variant.product.unit ?? "Phần",
+        allowDecimalQty: Boolean(item.variant.product.allowDecimalQty),
+        isOpenPrice: Boolean(item.variant.product.isOpenPrice),
         kitchenStation: item.variant.product.kitchenStation,
         station: item.variant.product.kitchenStation,
       },
@@ -237,10 +260,24 @@ type OrderPaymentInput = {
   [key: string]: unknown;
 };
 
+type OrderTableLinkInput = {
+  tableId: string;
+  isPrimary: boolean;
+  table: {
+    id: string;
+    name: string;
+    group: string;
+    capacity: number;
+    status: TableStatus;
+  };
+};
+
 export function serializeOrder<
   T extends {
     totalAmount: unknown;
     debtAmount: unknown;
+    pointsRedeemed?: number;
+    pointsDiscount?: unknown;
     channel: SaleChannel;
     guestCount: number;
     note: string | null;
@@ -250,13 +287,51 @@ export function serializeOrder<
     qrApprovedById?: string | null;
     mergedIntoOrderId?: string | null;
     splitParentOrderId?: string | null;
-    table?: unknown | null;
+    table?: ({ id?: string; name?: string; group?: string; capacity?: number; status?: TableStatus; [key: string]: unknown } | null);
+    orderTables?: OrderTableLinkInput[];
     customer?: ({ debt: unknown; [key: string]: unknown } | null);
     items?: Array<Parameters<typeof serializeOrderItem>[0]>;
     payments?: OrderPaymentInput[];
     [key: string]: unknown;
   },
 >(order: T) {
+  const linkedTablesMap = new Map<
+    string,
+    { id: string; name: string; group: string; capacity: number; isPrimary: boolean }
+  >();
+
+  if (order.table && typeof order.table.id === "string" && typeof order.table.name === "string") {
+    linkedTablesMap.set(order.table.id, {
+      id: order.table.id,
+      name: order.table.name,
+      group: order.table.group ?? "",
+      capacity: typeof order.table.capacity === "number" ? order.table.capacity : 4,
+      isPrimary: true,
+    });
+  }
+
+  if (Array.isArray(order.orderTables)) {
+    for (const link of order.orderTables) {
+      if (!link?.table) continue;
+      const existing = linkedTablesMap.get(link.table.id);
+      linkedTablesMap.set(link.table.id, {
+        id: link.table.id,
+        name: link.table.name,
+        group: link.table.group,
+        capacity: link.table.capacity,
+        isPrimary: existing ? existing.isPrimary || link.isPrimary : link.isPrimary,
+      });
+    }
+  }
+
+  const linkedTables = [...linkedTablesMap.values()].sort((a, b) => {
+    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  const displayTableName =
+    linkedTables.length > 0 ? linkedTables.map((t) => t.name).join(" + ") : null;
+
   return {
     ...order,
     version: typeof order.version === "number" ? order.version : 0,
@@ -267,10 +342,14 @@ export function serializeOrder<
     splitParentOrderId: order.splitParentOrderId ?? null,
     totalAmount: toNumber(order.totalAmount, 0),
     debtAmount: toNumber(order.debtAmount, 0),
+    pointsRedeemed: typeof order.pointsRedeemed === "number" ? order.pointsRedeemed : 0,
+    pointsDiscount: toNumber(order.pointsDiscount, 0),
     channel: order.channel,
     guestCount: order.guestCount,
     note: order.note ?? null,
     table: order.table ?? null,
+    linkedTables,
+    displayTableName,
     customer: order.customer
       ? {
           ...order.customer,
@@ -375,10 +454,10 @@ export async function freeTableIfSafe(
 
   const remainingActive = await tx.order.count({
     where: {
-      tableId,
       id: { not: excludeOrderId },
       status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
       paymentStatus: { not: PayStatus.PAID },
+      OR: [{ tableId }, { orderTables: { some: { tableId } } }],
     },
   });
 
@@ -391,6 +470,65 @@ export async function freeTableIfSafe(
   }
 
   return false;
+}
+
+export async function releaseAllOrderTablesInTx(
+  tx: DbTx,
+  orderId: string,
+  primaryTableId?: string | null,
+) {
+  const linked = await tx.orderTable.findMany({
+    where: { orderId },
+    select: { tableId: true },
+  });
+  const tableIds = [
+    ...new Set([
+      ...(primaryTableId ? [primaryTableId] : []),
+      ...linked.map((l) => l.tableId),
+    ]),
+  ].sort();
+
+  const released: Array<{
+    id: string;
+    branchId: string;
+    name: string;
+    group: string;
+    capacity: number;
+    status: TableStatus;
+    qrVersion: number;
+  }> = [];
+
+  for (const tid of tableIds) {
+    const remainingActive = await tx.order.count({
+      where: {
+        id: { not: orderId },
+        status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+        paymentStatus: { not: PayStatus.PAID },
+        OR: [{ tableId: tid }, { orderTables: { some: { tableId: tid } } }],
+      },
+    });
+    if (remainingActive === 0) {
+      const updated = await tx.table.update({
+        where: { id: tid },
+        data: {
+          status: TableStatus.AVAILABLE,
+          qrVersion: { increment: 1 },
+        },
+        select: {
+          id: true,
+          branchId: true,
+          name: true,
+          group: true,
+          capacity: true,
+          status: true,
+          qrVersion: true,
+        },
+      });
+      released.push(updated);
+    }
+  }
+
+  return released;
 }
 
 export async function restoreOrderInventoryAll(
@@ -681,6 +819,10 @@ export async function loadMenuProducts(options: {
 
     return {
       ...p,
+      imageUrl: p.imageUrl ?? null,
+      unit: p.unit ?? "Phần",
+      allowDecimalQty: Boolean(p.allowDecimalQty),
+      isOpenPrice: Boolean(p.isOpenPrice),
       taxCategoryId: p.taxCategoryId,
       taxRate: resolvedTaxRate,
       category: p.category.name,

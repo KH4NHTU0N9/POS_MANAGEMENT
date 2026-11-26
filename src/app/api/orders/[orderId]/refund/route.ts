@@ -10,7 +10,6 @@ import {
   PaymentStatus,
   PayStatus,
   Prisma,
-  TableStatus,
   TransactionType,
 } from "@prisma/client";
 import { z } from "zod";
@@ -27,11 +26,14 @@ import {
 } from "@/lib/enterprise/inventory";
 import { getVnDateKey, toNumber } from "@/lib/format";
 import { mapPrismaError, parseJsonBody } from "@/lib/http";
+import { calculateEarnedPoints } from "@/lib/pos/loyalty";
+import { loadBranchLoyaltyConfigInTx } from "@/lib/pos/loyalty-server";
 import { emitBranchEvent, emitTableEvent } from "@/lib/realtime";
 import {
   emitOrderRealtime,
   extractPricingRecord,
   ORDER_FULL_INCLUDE,
+  releaseAllOrderTablesInTx,
   restoreOrderInventoryAll,
   serializeOrder,
 } from "@/app/api/orders/_serialize";
@@ -72,7 +74,7 @@ type OrderItemForRestore = {
   id: string;
   status: ItemStatus;
   variantId: string;
-  quantity: number;
+  quantity: number | Prisma.Decimal;
   modifiers: unknown;
   itemModifiers: Array<{ modifierOptionId: string | null }>;
 };
@@ -270,8 +272,9 @@ async function restoreNonCancelledOrderItemsInventory(
   const modifierMultById = new Map<string, number>();
 
   for (const item of activeItems) {
-    if (!Number.isFinite(item.quantity) || item.quantity <= 0) continue;
-    const bomItems = await getFlattenedBOM(tx, item.variantId, item.quantity);
+    const qtyNum = toNumber(item.quantity, 0);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) continue;
+    const bomItems = await getFlattenedBOM(tx, item.variantId, qtyNum);
     for (const b of bomItems) {
       activeNeededByMaterial.set(
         b.materialId,
@@ -283,7 +286,7 @@ async function restoreNonCancelledOrderItemsInventory(
     for (const sel of modSelections) {
       modifierMultById.set(
         sel.modifierOptionId,
-        (modifierMultById.get(sel.modifierOptionId) ?? 0) + sel.qty * item.quantity,
+        (modifierMultById.get(sel.modifierOptionId) ?? 0) + sel.qty * qtyNum,
       );
     }
   }
@@ -378,44 +381,6 @@ async function restoreNonCancelledOrderItemsInventory(
   }
 }
 
-async function releaseTableIfEmptyInTx(
-  tx: Prisma.TransactionClient,
-  tableId: string | null | undefined,
-  excludeOrderId: string,
-) {
-  if (!tableId) return null;
-
-  const remainingActive = await tx.order.count({
-    where: {
-      tableId,
-      id: { not: excludeOrderId },
-      status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
-      paymentStatus: { not: PayStatus.PAID },
-    },
-  });
-
-  if (remainingActive > 0) {
-    return null;
-  }
-
-  return tx.table.update({
-    where: { id: tableId },
-    data: {
-      status: TableStatus.AVAILABLE,
-      qrVersion: { increment: 1 },
-    },
-    select: {
-      id: true,
-      branchId: true,
-      name: true,
-      group: true,
-      capacity: true,
-      status: true,
-      qrVersion: true,
-    },
-  });
-}
-
 async function resolveUniqueCashCode(
   tx: Prisma.TransactionClient,
   branchId: string,
@@ -469,6 +434,8 @@ export async function POST(
             paymentMethod: true,
             totalAmount: true,
             debtAmount: true,
+            pointsRedeemed: true,
+            pointsDiscount: true,
             pricing: true,
             version: true,
             branch: {
@@ -768,19 +735,23 @@ export async function POST(
           });
         }
 
-        // Lock Customer FOR UPDATE, reverse debt & claw back earned loyalty points
+        // Lock Customer FOR UPDATE, reverse debt, claw back earned loyalty points, AND restore redeemed points
         let debtDecremented = 0;
         let pointsClawedBack = 0;
+        let pointsRestored = 0;
 
         if (order.customerId) {
           await tx.$queryRaw(
             Prisma.sql`SELECT "id" FROM "Customer" WHERE "id" = ${order.customerId} FOR UPDATE`,
           );
 
-          const customer = await tx.customer.findUnique({
-            where: { id: order.customerId },
-            select: { id: true, debt: true, points: true },
-          });
+          const [customer, loyaltyConfig] = await Promise.all([
+            tx.customer.findUnique({
+              where: { id: order.customerId },
+              select: { id: true, debt: true, points: true },
+            }),
+            loadBranchLoyaltyConfigInTx(tx, order.branchId),
+          ]);
 
           if (customer) {
             const currentDebt = Math.max(0, Math.round(toNumber(customer.debt, 0)));
@@ -790,19 +761,23 @@ export async function POST(
             const targetClawback =
               typeof recordedPointsRaw === "number" && Number.isFinite(recordedPointsRaw)
                 ? Math.max(0, Math.floor(recordedPointsRaw))
-                : Math.floor(totalCollected / 10000);
-            pointsClawedBack = Math.min(Math.max(0, customer.points), targetClawback);
+                : calculateEarnedPoints(totalCollected, loyaltyConfig);
+            pointsRestored = Math.max(0, Math.floor(order.pointsRedeemed ?? 0));
 
-            if (debtDecremented > 0 || pointsClawedBack > 0) {
+            const nextPoints = Math.max(0, customer.points - targetClawback + pointsRestored);
+            pointsClawedBack = Math.min(
+              Math.max(0, customer.points + pointsRestored),
+              targetClawback,
+            );
+
+            if (debtDecremented > 0 || nextPoints !== customer.points) {
               await tx.customer.update({
                 where: { id: customer.id },
                 data: {
                   ...(debtDecremented > 0
                     ? { debt: Math.max(0, currentDebt - debtDecremented) }
                     : {}),
-                  ...(pointsClawedBack > 0
-                    ? { points: Math.max(0, customer.points - pointsClawedBack) }
-                    : {}),
+                  ...(nextPoints !== customer.points ? { points: nextPoints } : {}),
                 },
               });
             }
@@ -851,6 +826,8 @@ export async function POST(
           totalRefunded: totalCollected,
           debtReversed: debtDecremented,
           pointsClawedBack,
+          pointsRestored,
+          pointsDiscountReversed: Math.max(0, Math.round(toNumber(order.pointsDiscount, 0))),
           refundedPaymentIds: succeededPayments.map((p) => p.id),
           reversalCashEntryIds: createdCashEntryIds,
         };
@@ -871,7 +848,7 @@ export async function POST(
           },
         });
 
-        const releasedTable = await releaseTableIfEmptyInTx(tx, order.tableId, order.id);
+        const releasedTables = await releaseAllOrderTablesInTx(tx, order.id, order.tableId);
 
         const updatedOrder = await tx.order.findUniqueOrThrow({
           where: { id: order.id },
@@ -891,6 +868,8 @@ export async function POST(
               paymentMethod: order.paymentMethod,
               totalAmount: orderTotal,
               debtAmount: orderDebt,
+              pointsRedeemed: order.pointsRedeemed,
+              pointsDiscount: toNumber(order.pointsDiscount, 0),
               version: order.version,
             },
             newValue: {
@@ -900,7 +879,8 @@ export async function POST(
               version: updatedOrder.version,
               ...refundSnapshot,
               accountingEntryCount: accountingRows.length,
-              releasedTableId: releasedTable?.id ?? null,
+              releasedTableId: releasedTables[0]?.id ?? null,
+              releasedTableIds: releasedTables.map((t) => t.id),
             },
             ipAddress,
           },
@@ -908,7 +888,7 @@ export async function POST(
 
         return {
           order: updatedOrder,
-          releasedTable,
+          releasedTables,
           refund: refundSnapshot,
         };
       }),
@@ -916,9 +896,9 @@ export async function POST(
 
     const serialized = serializeOrder(txResult.order);
     emitOrderRealtime("order:updated", serialized);
-    if (txResult.releasedTable) {
-      emitBranchEvent(txResult.releasedTable.branchId, "table:updated", txResult.releasedTable);
-      emitTableEvent(txResult.releasedTable.id, "table:updated", txResult.releasedTable);
+    for (const table of txResult.releasedTables) {
+      emitBranchEvent(table.branchId, "table:updated", table);
+      emitTableEvent(table.id, "table:updated", table);
     }
 
     return Response.json({

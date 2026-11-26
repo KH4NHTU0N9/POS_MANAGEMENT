@@ -492,14 +492,16 @@ export async function calculateOrderTotalsInTx(
 
     const taxRate = branchConfig.taxRateMap.get(item.variant.product.taxCategoryId) ?? 0;
 
+    const qtyNum = toNumber(item.quantity, 0);
+
     pricingLines.push({
-      qty: item.quantity,
+      qty: qtyNum,
       unitPrice: effectiveUnitPrice,
       discount: meta.discount,
       taxRate,
     });
 
-    const safeQty = sanitizeQty(item.quantity);
+    const safeQty = sanitizeQty(qtyNum);
     const safeUnitPrice = sanitizeAmount(effectiveUnitPrice);
     const baseAmount = Math.round(safeQty * safeUnitPrice);
     const lineDisc = Math.min(baseAmount, computeDiscount(baseAmount, meta.discount));
