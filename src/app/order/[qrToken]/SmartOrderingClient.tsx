@@ -1,36 +1,106 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { getSocket } from "@/lib/socketClient";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Socket } from "socket.io-client";
+import {
+  BellRing,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock3,
+  CreditCard,
+  Minus,
+  Plus,
+  QrCode,
+  Receipt,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+  Trash2,
+  UtensilsCrossed,
+  X,
+} from "lucide-react";
+import { formatVnd, toNumber } from "@/lib/format";
+import { computeOrderPricing } from "@/lib/pos/pricing";
+import { joinOrder, joinTable, subscribeBfcacheResync } from "@/lib/socketClient";
+
+type Station = "HOT" | "COLD" | "BAR";
+type PaymentProviderChoice = "VIETQR" | "MOMO" | "VNPAY";
+type ServiceRequestType =
+  | "CALL_WAITER"
+  | "REQUEST_BILL_CASH"
+  | "REQUEST_BILL_CARD"
+  | "REQUEST_BILL_VIETQR";
+
+type ModifierOption = {
+  id: string;
+  name: string;
+  extraPrice: number;
+  isAvailable?: boolean;
+  isDefault?: boolean;
+};
+
+type ModifierGroup = {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  options: ModifierOption[];
+};
 
 type MenuVariant = {
   id: string;
   name: string | null;
   sku: string;
   price: number;
+  isAvailable?: boolean;
 };
 
 type MenuProduct = {
   id: string;
   name: string;
+  description?: string | null;
   category: string;
-  station: "HOT" | "COLD" | "BAR";
+  taxRate?: number;
+  kitchenStation?: Station;
+  station?: Station;
   variants: MenuVariant[];
+  modifierGroups?: ModifierGroup[];
+};
+
+type BranchInfo = {
+  id: string;
+  name: string;
+  currency?: string;
+  taxRate: number;
+  serviceChargeRate: number;
+  serviceChargeTaxRate: number;
+  taxInclusive: boolean;
+  qrRequireStaffApproval: boolean;
 };
 
 type TableInfo = {
   id: string;
   name: string;
+  group?: string;
   qrToken: string;
   branchId: string;
+};
+
+type OrderItemModifier = {
+  id: string;
+  modifierOptionId?: string | null;
+  nameSnapshot: string;
+  extraPriceSnapshot?: number;
 };
 
 type OrderItem = {
   id: string;
   quantity: number;
-  status: "PENDING" | "PREPARING" | "READY" | "SERVED";
+  unitPrice?: number;
+  status: "PENDING" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
   note: string | null;
+  itemModifiers?: OrderItemModifier[];
   variant: {
     id: string;
     name: string | null;
@@ -39,10 +109,19 @@ type OrderItem = {
     product: {
       id: string;
       name: string;
-      category: string;
-      station: "HOT" | "COLD" | "BAR";
+      category?: string;
+      kitchenStation?: Station;
+      station?: Station;
     };
   };
+};
+
+type OrderPaymentSummary = {
+  id: string;
+  provider: string;
+  status: "INITIATED" | "PENDING" | "SUCCEEDED" | "FAILED" | "REFUNDED" | string;
+  amount: number;
+  createdAt?: string;
 };
 
 type Order = {
@@ -51,307 +130,141 @@ type Order = {
   paymentStatus: "UNPAID" | "PARTIAL" | "PAID";
   paymentMethod: string | null;
   totalAmount: number;
-  tableId: string;
+  debtAmount?: number;
+  tableId: string | null;
+  qrApprovedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
   items: OrderItem[];
+  payments?: OrderPaymentSummary[];
 };
 
-function vnd(n: number) {
-  return n.toLocaleString("vi-VN") + " đ";
+type CartModifierSnapshot = {
+  id: string;
+  name: string;
+  extraPrice: number;
+};
+
+type CartLine = {
+  key: string;
+  productId: string;
+  productName: string;
+  variantId: string;
+  variantName: string | null;
+  basePrice: number;
+  taxRate: number;
+  modifierIds: string[];
+  modifiers: CartModifierSnapshot[];
+  note: string;
+  quantity: number;
+};
+
+type MenuAvailabilityEvent = {
+  targetType: "VARIANT" | "MODIFIER_OPTION";
+  targetId: string;
+  isAvailable: boolean;
+};
+
+const ORDER_STATUS_VI: Record<Order["status"], string> = {
+  PENDING: "Chờ chế biến",
+  PREPARING: "Đang chế biến",
+  SERVED: "Đã phục vụ",
+  COMPLETED: "Hoàn tất",
+  CANCELLED: "Đã hủy",
+};
+
+const ITEM_STATUS_VI: Record<OrderItem["status"], string> = {
+  PENDING: "Chờ bếp",
+  PREPARING: "Đang chế biến",
+  READY: "Sẵn sàng",
+  SERVED: "Đã phục vụ",
+  CANCELLED: "Đã hủy",
+};
+
+const PAYMENT_STATUS_VI: Record<Order["paymentStatus"], string> = {
+  UNPAID: "Chưa thanh toán",
+  PARTIAL: "Thanh toán một phần",
+  PAID: "Đã thanh toán",
+};
+
+const PAYMENT_METHOD_VI: Record<string, string> = {
+  VIETQR: "Chuyển khoản VietQR",
+  MOMO: "Ví MoMo",
+  VNPAY: "VNPay",
+  CASH: "Tiền mặt",
+  CARD: "Thẻ ngân hàng",
+  TRANSFER: "Chuyển khoản",
+  DEBT: "Ghi nợ",
+};
+
+const STATION_VI: Record<Station, string> = {
+  HOT: "Bếp nóng",
+  COLD: "Bếp lạnh",
+  BAR: "Quầy bar",
+};
+
+function normalizeSearch(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
 }
 
-export default function SmartOrderingClient({ qrToken }: { qrToken: string }) {
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [table, setTable] = useState<TableInfo | null>(null);
-  const [products, setProducts] = useState<MenuProduct[]>([]);
-  const [cart, setCart] = useState<Record<string, number>>({});
-  const [order, setOrder] = useState<Order | null>(null);
-  const [activeCategory, setActiveCategory] = useState<string>("all");
+function normalizeNote(note: string): string {
+  return note.trim().replace(/\s+/g, " ");
+}
 
-  const variantMap = useMemo(() => {
-    const map = new Map<string, MenuVariant & { product: MenuProduct }>();
-    products.forEach((product) => {
-      product.variants.forEach((variant) => map.set(variant.id, { ...variant, product }));
-    });
-    return map;
-  }, [products]);
+function buildCartLineKey(
+  variantId: string,
+  modifierIds: readonly string[],
+  note: string,
+): string {
+  const sortedMods = [...modifierIds].sort().join(",");
+  const normNote = normalizeNote(note).toLowerCase();
+  return `${variantId}::${sortedMods}::${normNote}`;
+}
 
-  const categories = useMemo(() => ["all", ...new Set(products.map((p) => p.category))], [products]);
-
-  const filteredProducts = useMemo(() => {
-    return products.filter((product) => activeCategory === "all" || product.category === activeCategory);
-  }, [activeCategory, products]);
-
-  const cartLines = useMemo(() => {
-    return Object.entries(cart)
-      .filter(([, qty]) => qty > 0)
-      .map(([variantId, quantity]) => ({ variantId, quantity, variant: variantMap.get(variantId) }))
-      .filter((line): line is { variantId: string; quantity: number; variant: MenuVariant & { product: MenuProduct } } => Boolean(line.variant));
-  }, [cart, variantMap]);
-
-  const cartTotal = useMemo(() => {
-    return cartLines.reduce((sum, line) => sum + line.variant.price * line.quantity, 0);
-  }, [cartLines]);
-
-  useEffect(() => {
-    let alive = true;
-    async function boot() {
-      try {
-        setLoading(true);
-        setError(null);
-
-        const tableRes = await fetch(`/api/tables?qrToken=${encodeURIComponent(qrToken)}`);
-        const tableData = (await tableRes.json()) as { tables?: TableInfo[] };
-        const foundTable = tableData.tables?.[0] ?? null;
-        if (!foundTable) {
-          setError("QR bàn không hợp lệ hoặc đã bị vô hiệu hóa.");
-          return;
-        }
-        if (!alive) return;
-        setTable(foundTable);
-
-        const menuRes = await fetch(`/api/menu?branchId=${encodeURIComponent(foundTable.branchId)}`);
-        const menuData = (await menuRes.json()) as { products?: MenuProduct[] };
-        if (!alive) return;
-        setProducts(menuData.products ?? []);
-
-        const ordersRes = await fetch(
-          `/api/orders?branchId=${encodeURIComponent(foundTable.branchId)}&tableId=${encodeURIComponent(foundTable.id)}`,
-        );
-        const ordersData = (await ordersRes.json()) as { orders?: Order[] };
-        if (!alive) return;
-        const existingOrder = ordersData.orders?.find((o) => o.paymentStatus !== "PAID") ?? null;
-        setOrder(existingOrder);
-
-        const socket = await getSocket();
-        socket.emit("join:table", foundTable.id);
-        if (existingOrder) socket.emit("join:order", existingOrder.id);
-
-        socket.on("order:created", (next: Order) => {
-          if (next.tableId !== foundTable.id) return;
-          setOrder(next);
-          socket.emit("join:order", next.id);
-        });
-        socket.on("order:updated", (next: Order) => {
-          if (next.tableId !== foundTable.id) return;
-          setOrder(next);
-          socket.emit("join:order", next.id);
-        });
-      } catch {
-        if (alive) setError("Không tải được dữ liệu QR. Vui lòng thử lại.");
-      } finally {
-        if (alive) setLoading(false);
-      }
-    }
-
-    void boot();
-    return () => {
-      alive = false;
-    };
-  }, [qrToken]);
-
-  async function placeOrder() {
-    if (!table || cartLines.length === 0) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tableId: table.id,
-          items: cartLines.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
-        }),
-      });
-      if (!res.ok) throw new Error("create-failed");
-
-      const data = (await res.json()) as { order: Order };
-      setOrder(data.order);
-      setCart({});
-    } catch {
-      setError("Đặt món thất bại. Vui lòng thử lại.");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function payOrder(provider: "MOMO" | "VNPAY") {
-    if (!order) return;
-    setError(null);
-    try {
-      const res = await fetch("/api/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId: order.id,
-          provider,
-          idempotencyKey: `ORDER_${order.id}_${provider}_${new Date().toISOString().slice(0, 16)}`,
-        }),
-      });
-      if (!res.ok) throw new Error("pay-failed");
-
-      const data = (await res.json()) as { payment?: { payUrl?: string } };
-      if (data.payment?.payUrl) {
-        window.location.href = data.payment.payUrl;
-      }
-    } catch {
-      setError("Khởi tạo thanh toán thất bại.");
-    }
-  }
-
-  if (loading) {
-    return <div className="min-h-screen bg-white p-6 text-slate-900">Đang tải thực đơn theo QR...</div>;
-  }
-
-  if (error && !table) {
-    return (
-      <div className="min-h-screen bg-white p-6 text-slate-900">
-        <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h1 className="text-xl font-semibold text-slate-900">Order theo mã QR</h1>
-          <p className="mt-2 text-slate-700">{error}</p>
-          <Link className="mt-4 inline-block font-semibold text-slate-900 hover:underline" href="/">
-            Về trang chính
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-white p-6 text-slate-900">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Order tại bàn {table?.name}</h1>
-            <p className="mt-1 text-sm text-slate-600">Chọn món từ điện thoại và gửi trực tiếp xuống hệ thống bếp.</p>
-          </div>
-          <Link className="text-sm font-semibold text-slate-900 hover:underline" href="/">
-            Back
-          </Link>
-        </div>
-
-        {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
-
-        {order && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm text-slate-600">Đơn đang xử lý</div>
-                <div className="font-semibold text-slate-900">#{order.id.slice(0, 8).toUpperCase()}</div>
-              </div>
-              <div className="text-right">
-                <div className="text-sm text-slate-600">Trạng thái</div>
-                <div className="font-semibold text-slate-900">{order.status}</div>
-              </div>
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {order.items.map((item) => {
-                const fallbackPrice = variantMap.get(item.variant.id)?.price ?? 0;
-                const unitPrice = item.variant.price ?? fallbackPrice;
-                return (
-                  <div key={item.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
-                    <div>
-                      <div className="font-semibold text-slate-900">{item.variant.product.name}</div>
-                      <div className="text-xs text-slate-600">x{item.quantity} · {item.status}</div>
-                    </div>
-                    <div className="text-sm font-semibold text-slate-900">{vnd(unitPrice * item.quantity)}</div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-4 flex items-center justify-between">
-              <div className="text-sm text-slate-600">Tổng cần thanh toán</div>
-              <div className="text-lg font-semibold text-slate-900">{vnd(order.totalAmount)}</div>
-            </div>
-
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                onClick={() => payOrder("MOMO")}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                disabled={order.paymentStatus === "PAID"}
-              >
-                Thanh toán MoMo
-              </button>
-              <button
-                onClick={() => payOrder("VNPAY")}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-50"
-                disabled={order.paymentStatus === "PAID"}
-              >
-                Thanh toán VNPay
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-slate-900">Thực đơn</h2>
-            <div className="text-sm text-slate-600">
-              Tạm tính: <span className="font-semibold text-slate-900">{vnd(cartTotal)}</span>
-            </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap gap-2">
-            {categories.map((category) => (
-              <button
-                key={category}
-                onClick={() => setActiveCategory(category)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                  activeCategory === category ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-700"
-                }`}
-              >
-                {category === "all" ? "Tất cả" : category}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-4 space-y-5">
-            {filteredProducts.map((product) => {
-              const variant = product.variants[0];
-              if (!variant) return null;
-              const qty = cart[variant.id] ?? 0;
-              return (
-                <div key={product.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 hover:bg-slate-50">
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-slate-900">{product.name}</div>
-                    <div className="text-xs text-slate-600">{product.station} · {vnd(variant.price)}</div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      className="h-9 w-9 rounded-xl border border-slate-200 bg-white text-slate-900 hover:bg-slate-50"
-                      onClick={() => setCart((current) => ({ ...current, [variant.id]: Math.max(0, (current[variant.id] ?? 0) - 1) }))}
-                    >
-                      -
-                    </button>
-                    <div className="w-8 text-center text-sm font-semibold text-slate-900">{qty}</div>
-                    <button
-                      className="h-9 w-9 rounded-xl bg-slate-900 text-white hover:bg-slate-800"
-                      onClick={() => setCart((current) => ({ ...current, [variant.id]: (current[variant.id] ?? 0) + 1 }))}
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="mt-5 flex items-center justify-between">
-            <div className="text-sm text-slate-600">Món đã chọn sẽ gửi realtime tới POS/KDS của quán.</div>
-            <button
-              onClick={placeOrder}
-              disabled={!table || cartLines.length === 0 || submitting}
-              className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-            >
-              {submitting ? "Đang gửi..." : "Gửi order"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+function pickActiveOrder(orders: Order[] | undefined): Order | null {
+  if (!Array.isArray(orders) || orders.length === 0) return null;
+  const activeUnpaid = orders.find(
+    (o) => o.status !== "CANCELLED" && o.status !== "COMPLETED" && o.paymentStatus !== "PAID",
   );
+  if (activeUnpaid) return activeUnpaid;
+  return null;
 }
+
+function computeOrderBalanceDue(order: Order | null): number {
+  if (!order) return 0;
+  const total = Math.max(0, Math.round(toNumber(order.totalAmount, 0)));
+  if (order.paymentStatus === "PAID") return 0;
+  const succeededSum = (order.payments ?? [])
+    .filter((p) => p.status === "SUCCEEDED")
+    .reduce((sum, p) => sum + Math.round(toNumber(p.amount, 0)), 0);
+  return Math.max(0, total - succeededSum);
+}
+
+function hasFullOrderShape(payload: unknown): payload is Order {
+  if (!payload || typeof payload !== "object") return false;
+  const rec = payload as Record<string, unknown>;
+  return typeof rec.id === "string" && rec.id.length > 0 && Array.isArray(rec.items);
+}
+
+function productNeedsPicker(product: MenuProduct): boolean {
+  return (product.variants?.length ?? 0) > 1 || (product.modifierGroups?.length ?? 0) > 0;
+}
+
+function buildDefaultModifiersMap(product: MenuProduct): Record<string, string[]> {
+  const map: Record<string, string[]> = {};
+  for (const group of product.modifierGroups ?? []) {
+    const defaults = group.options
+      .filter((opt) => opt.isDefault === true && opt.isAvailable !== false)
+      .map((opt) => opt.id);
+    const maxCap = group.maxSelect >= 0 ? group.maxSelect : defaults.length;
+    map[group.id] = defaults.slice(0, maxCap);
+  }
+  return map;
+}
+
