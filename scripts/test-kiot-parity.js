@@ -133,3 +133,134 @@ function extractSessionCookie(res) {
   return null;
 }
 
+function assertSecurityHeaders(res, label) {
+  const xfo = res.headers.get("x-frame-options");
+  const xcto = res.headers.get("x-content-type-options");
+  const csp = res.headers.get("content-security-policy") || "";
+
+  assert(xfo === "DENY", `${label}: expected x-frame-options=DENY, got ${xfo}`);
+  assert(xcto === "nosniff", `${label}: expected x-content-type-options=nosniff, got ${xcto}`);
+  assert(
+    csp.includes("nonce-"),
+    `${label}: expected content-security-policy containing 'nonce-', got "${csp}"`,
+  );
+}
+
+async function loginHqAdmin(baseUrl) {
+  // Omit branchId to sign in as HQ Admin
+  const res = await fetch(`${baseUrl}/api/auth/admin/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "admin@krinnt.local",
+      password: "Admin@123456",
+    }),
+  });
+  const text = await res.text();
+  assert(
+    res.status === 200,
+    `HQ Admin login failed: status=${res.status}, body=${text.slice(0, 300)}`,
+  );
+  const cookie = extractSessionCookie(res);
+  assert(cookie, "HQ Admin login did not return pos_session cookie");
+  return cookie;
+}
+
+async function checkLiveHttp(baseUrl) {
+  console.log(`\n🌐 Running live HQ Admin SSR, API & Security Header checks against ${baseUrl}...`);
+
+  // 1. Unauthenticated /docs must redirect 307 to /auth/admin
+  const unauthDocs = await fetch(`${baseUrl}/docs`, { redirect: "manual" });
+  const unauthDocsLoc = unauthDocs.headers.get("location") || "";
+  assert(
+    unauthDocs.status === 307 && unauthDocsLoc.includes("/auth/admin"),
+    `Expected unauth GET /docs -> 307 /auth/admin, got ${unauthDocs.status} (${unauthDocsLoc})`,
+  );
+  console.log(`ok unauth /docs -> 307 (${unauthDocsLoc})`);
+
+  // 2. Log in as HQ Admin (branchId omitted)
+  const adminCookie = await loginHqAdmin(baseUrl);
+  console.log("ok HQ Admin login (admin@krinnt.local, branchId omitted)");
+
+  // 3. Authenticated /docs returns HTTP 200 + valid security headers
+  const authDocs = await fetch(`${baseUrl}/docs`, {
+    redirect: "manual",
+    headers: { Cookie: adminCookie },
+  });
+  const authDocsHtml = await authDocs.text();
+  assert(authDocs.status === 200, `Expected auth GET /docs -> 200, got ${authDocs.status}`);
+  assert(!authDocsHtml.includes("__next_error__"), "/docs rendered Next.js error boundary");
+  assertSecurityHeaders(authDocs, "GET /docs");
+  console.log("ok auth /docs -> 200 + security headers verified");
+
+  // 4. All 16 /admin/* SSR routes return HTTP 200 (zero error templates) + security headers
+  for (const route of adminSsrRoutes) {
+    const start = Date.now();
+    const res = await fetch(`${baseUrl}${route}`, {
+      redirect: "manual",
+      headers: { Cookie: adminCookie },
+    });
+    const elapsed = Date.now() - start;
+    const html = await res.text();
+
+    assert(res.status === 200, `${route} returned HTTP ${res.status} (expected 200)`);
+    assert(
+      !html.includes("__next_error__") &&
+        !html.includes("NEXT_HTTP_ERROR_FALLBACK") &&
+        !html.includes("Application error: a server-side exception"),
+      `${route} rendered an uncaught Next.js error template`,
+    );
+    assertSecurityHeaders(res, `GET ${route}`);
+    console.log(`ok SSR ${route} 200 ${elapsed}ms`);
+  }
+  console.log(`ok all ${adminSsrRoutes.length} /admin/* SSR routes returned 200 with strict security headers`);
+
+  // 5. All 16 Admin API endpoints return HTTP 200 + valid structured JSON (zero 400 Branch not selected, zero 500)
+  for (const check of adminApiChecks) {
+    const start = Date.now();
+    const res = await fetch(`${baseUrl}${check.path}`, {
+      headers: { Cookie: adminCookie },
+    });
+    const elapsed = Date.now() - start;
+    const text = await res.text();
+
+    assert(
+      res.status === 200,
+      `${check.path} returned HTTP ${res.status} (expected 200): ${text.slice(0, 300)}`,
+    );
+
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error(`${check.path} did not return valid JSON: ${text.slice(0, 200)}`);
+    }
+
+    assert(
+      check.validate(json),
+      `${check.path} returned unexpected JSON structure: ${JSON.stringify(json).slice(0, 300)}`,
+    );
+    assertSecurityHeaders(res, `GET ${check.path}`);
+    console.log(`ok API ${check.path} 200 ${elapsed}ms`);
+  }
+  console.log(`ok all ${adminApiChecks.length} Admin API endpoints returned 200 with valid JSON`);
+}
+
+async function main() {
+  [...requiredPages, ...requiredApis].forEach(assertFile);
+  console.log(`ok ${requiredPages.length} required pages exist (including all 16 /admin/* + /docs)`);
+  console.log(`ok ${requiredApis.length} required APIs exist`);
+
+  if (staticOnly) {
+    console.log("skip live HTTP checks (--static-only)");
+    return;
+  }
+
+  await checkLiveHttp(BASE_URL);
+  console.log("\n🎉 ALL KIOT PARITY, SSR, ADMIN API & SECURITY HEADER CHECKS PASSED!");
+}
+
+main().catch((error) => {
+  console.error("❌ PARITY CHECK FAILED:", error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
