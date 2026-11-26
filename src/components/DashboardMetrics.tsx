@@ -1,92 +1,133 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { getSocket } from "@/lib/socketClient";
+import React from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Clock3,
+  Package,
+  Scale,
+  ShieldAlert,
+  ShoppingBag,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
+import { formatVnd, toNumber } from "@/lib/format";
 
-type DashboardData = {
-  revenueToday: number;
-  ordersCount: number;
-  activeTables: number;
-  avgTicketTime: number; // in minutes
+export type DashboardMetricsProps = {
+  revenue?: number;
+  ordersCount?: number;
+  grossProfit?: number;
+  cogs?: number;
+  shiftVariance?: number;
+  lowStockCount?: number;
+  nearExpiryCount?: number;
+  fraudAlertCount?: number;
+  loading?: boolean;
 };
 
-type DashboardError = {
-  error: string;
+type Tone = "neutral" | "brand" | "positive" | "warning" | "danger";
+
+const TONE_STYLES: Record<
+  Tone,
+  { card: string; iconBg: string; value: string; badge: string }
+> = {
+  neutral: {
+    card: "border-slate-200 bg-white",
+    iconBg: "bg-slate-100 text-slate-700",
+    value: "text-slate-900",
+    badge: "text-slate-600",
+  },
+  brand: {
+    card: "border-blue-100 bg-white",
+    iconBg: "bg-blue-50 text-[#0066cc]",
+    value: "text-slate-900",
+    badge: "text-[#0066cc]",
+  },
+  positive: {
+    card: "border-emerald-200/80 bg-white",
+    iconBg: "bg-emerald-50 text-emerald-700",
+    value: "text-emerald-700",
+    badge: "text-emerald-700",
+  },
+  warning: {
+    card: "border-amber-200 bg-amber-50/30",
+    iconBg: "bg-amber-100 text-amber-800",
+    value: "text-amber-800",
+    badge: "text-amber-800",
+  },
+  danger: {
+    card: "border-rose-200 bg-rose-50/40",
+    iconBg: "bg-rose-100 text-rose-700",
+    value: "text-rose-700",
+    badge: "text-rose-700",
+  },
 };
 
-function MetricCard({ title, value, hint }: { title: string; value: string; hint?: string }) {
+function KpiCard({
+  label,
+  value,
+  hint,
+  icon,
+  tone = "neutral",
+  href,
+}: {
+  label: string;
+  value: string;
+  hint: string;
+  icon: React.ReactNode;
+  tone?: Tone;
+  href?: string;
+}) {
+  const styles = TONE_STYLES[tone];
+  const inner = (
+    <div
+      className={`h-full rounded-2xl border p-4 shadow-xs transition ${styles.card} ${
+        href ? "hover:border-[#0066cc] hover:shadow-sm" : ""
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 truncate">
+            {label}
+          </div>
+          <div className={`mt-1.5 text-xl sm:text-2xl font-black tracking-tight truncate ${styles.value}`}>
+            {value}
+          </div>
+        </div>
+        <div
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${styles.iconBg}`}
+        >
+          {icon}
+        </div>
+      </div>
+      <div className={`mt-2 text-xs font-semibold truncate ${styles.badge}`}>{hint}</div>
+    </div>
+  );
+
+  if (href) {
+    return (
+      <Link href={href} className="block focus:outline-none focus:ring-2 focus:ring-[#0066cc] rounded-2xl">
+        {inner}
+      </Link>
+    );
+  }
+
+  return inner;
+}
+
+function SkeletonCard() {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="text-xs font-medium text-slate-500">{title}</div>
-      <div className="mt-1 text-2xl font-semibold text-slate-900 tracking-tight">{value}</div>
-      {hint ? <div className="mt-1 text-xs text-slate-500">{hint}</div> : null}
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs animate-pulse">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex-1 space-y-2">
+          <div className="h-3 w-24 rounded bg-slate-200" />
+          <div className="h-7 w-32 rounded bg-slate-200" />
+        </div>
+        <div className="h-10 w-10 rounded-xl bg-slate-100" />
+      </div>
+      <div className="mt-3 h-3 w-28 rounded bg-slate-100" />
     </div>
   );
 }
 
-export function DashboardMetrics() {
-  const [data, setData] = useState<DashboardData | DashboardError | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    async function loadMetrics() {
-      try {
-        const res = await fetch("/api/dashboard");
-        const json = await res.json();
-        if (alive) setData(json);
-      } catch (err) {
-        console.error("Failed to load dashboard metrics", err);
-      }
-    }
-    
-    void loadMetrics();
-
-    async function setupSocket() {
-      const socket = await getSocket();
-      socket.on("order:created", loadMetrics);
-      socket.on("order:updated", loadMetrics);
-      socket.on("payment:updated", loadMetrics);
-    }
-    
-    void setupSocket();
-
-    return () => {
-      alive = false;
-      getSocket().then((socket) => {
-        socket.off("order:created", loadMetrics);
-        socket.off("order:updated", loadMetrics);
-        socket.off("payment:updated", loadMetrics);
-      });
-    };
-  }, []);
-
-  if (!data) {
-    return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 animate-pulse">
-        <MetricCard title="Revenue (Today)" value="—" hint="Loading..." />
-        <MetricCard title="Orders" value="—" hint="Loading..." />
-        <MetricCard title="Active tables" value="—" hint="Loading..." />
-        <MetricCard title="Avg. ticket time" value="—" hint="Loading..." />
-      </div>
-    );
-  }
-
-  if ('error' in data) {
-    return (
-      <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-700 text-sm shadow-sm">
-        Failed to load metrics: {data.error}. Please check database connection.
-      </div>
-    );
-  }
-
-  const formatter = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
-
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-      <MetricCard title="Revenue (Today)" value={formatter.format(data.revenueToday)} hint="Realtime" />
-      <MetricCard title="Orders" value={(data.ordersCount ?? 0).toString()} hint="Realtime" />
-      <MetricCard title="Active tables" value={(data.activeTables ?? 0).toString()} hint="Realtime" />
-      <MetricCard title="Avg. ticket time" value={`${data.avgTicketTime ?? 0} min`} hint="SLA" />
-    </div>
-  );
-}
