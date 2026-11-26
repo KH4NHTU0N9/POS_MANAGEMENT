@@ -334,3 +334,505 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  try {
+    const authRes = await authenticateStaffOrQr(request, "order.write");
+    if (!authRes.ok) return authRes.response;
+
+    const parsedBody = await parseJsonBody(request, CreateOrderBodySchema);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.data;
+
+    let effectiveTableId: string | null;
+    let effectiveBranchId: string;
+    let effectiveChannel: SaleChannel;
+    let effectiveCustomerId: string | null = null;
+    let effectiveDiscount: DiscountInput = { type: "NONE" };
+    let effectiveSurcharge = 0;
+    let effectivePromoCode: string | null = null;
+    const actorUserId = authRes.kind === "staff" ? authRes.auth.userId : null;
+
+    if (authRes.kind === "qr") {
+      if (body.tableId && body.tableId !== authRes.qr.tableId) {
+        return Response.json(
+          { error: "Forbidden: table mismatch for QR session" },
+          { status: 403 },
+        );
+      }
+      if (body.branchId && body.branchId !== authRes.qr.branchId) {
+        return Response.json(
+          { error: "Forbidden: branch mismatch for QR session" },
+          { status: 403 },
+        );
+      }
+      effectiveTableId = authRes.qr.tableId;
+      effectiveBranchId = authRes.qr.branchId;
+      effectiveChannel = SaleChannel.DINE_IN;
+    } else {
+      const { auth } = authRes;
+      effectiveTableId = body.tableId ?? null;
+      effectiveChannel =
+        body.channel ?? (effectiveTableId ? SaleChannel.DINE_IN : SaleChannel.TAKE_AWAY);
+      effectiveCustomerId = body.customerId ?? null;
+      effectiveDiscount = body.orderDiscount ?? body.discount ?? { type: "NONE" };
+      effectiveSurcharge = Math.max(0, Math.round(body.surcharge ?? 0));
+      effectivePromoCode = body.promoCode?.trim() || null;
+
+      if (effectiveChannel === SaleChannel.DINE_IN && !effectiveTableId) {
+        return Response.json(
+          { error: "tableId is required for DINE_IN orders" },
+          { status: 400 },
+        );
+      }
+
+      if (effectiveTableId) {
+        const table = await prisma.table.findUnique({
+          where: { id: effectiveTableId },
+          select: { id: true, branchId: true },
+        });
+        if (!table) {
+          return Response.json({ error: "Table not found" }, { status: 404 });
+        }
+        if (
+          !isBranchScopeAllowed({
+            role: auth.role,
+            userBranchId: auth.branchId,
+            requestedBranchId: table.branchId,
+          })
+        ) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        effectiveBranchId = table.branchId;
+      } else {
+        const candidateBranchId = body.branchId ?? auth.branchId;
+        if (!candidateBranchId) {
+          return Response.json({ error: "branchId is required" }, { status: 400 });
+        }
+        if (
+          !isBranchScopeAllowed({
+            role: auth.role,
+            userBranchId: auth.branchId,
+            requestedBranchId: candidateBranchId,
+          })
+        ) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        effectiveBranchId = candidateBranchId;
+      }
+    }
+
+    const idempotencyKey =
+      request.headers.get("idempotency-key")?.trim() ||
+      request.headers.get("x-idempotency-key")?.trim() ||
+      null;
+
+    type FullOrderRow = Prisma.OrderGetPayload<{ include: typeof ORDER_FULL_INCLUDE }>;
+    type SerializedFullOrder = ReturnType<typeof serializeOrder<FullOrderRow>>;
+
+    type PostOrderResponseBody = {
+      order: SerializedFullOrder;
+      appended: boolean;
+      pendingQrApproval?: boolean;
+    };
+
+    type SideEffectPayload = {
+      serialized: SerializedFullOrder;
+      appended: boolean;
+      pendingQrApproval: boolean;
+      updatedTable: { id: string; name: string; status: TableStatus; qrVersion: number } | null;
+    };
+
+    const sideEffects: { payload: SideEffectPayload | null } = { payload: null };
+
+    const idemResult = await withIdempotency<PostOrderResponseBody>({
+      scope: `POST:/api/orders:${effectiveBranchId}`,
+      key: idempotencyKey,
+      userId: actorUserId,
+      requestHash: hashRequestPayload({
+        actorKind: authRes.kind,
+        actorId: authRes.kind === "staff" ? authRes.auth.userId : authRes.qr.tableId,
+        branchId: effectiveBranchId,
+        tableId: effectiveTableId,
+        body,
+      }),
+      execute: async () => {
+        const txResult = await withSerializableRetry(() =>
+          prisma.$transaction(async (tx) => {
+            // 1. Deterministic Lock Order: ALWAYS lock Table row FOR UPDATE FIRST when tableId is present
+            let lockedTable: {
+              id: string;
+              branchId: string;
+              status: TableStatus;
+              qrVersion: number;
+              name: string;
+            } | null = null;
+
+            if (effectiveTableId) {
+              const lockedTables = await tx.$queryRaw<
+                Array<{
+                  id: string;
+                  branchId: string;
+                  status: TableStatus;
+                  qrVersion: number;
+                  name: string;
+                }>
+              >(
+                Prisma.sql`
+                  SELECT "id", "branchId", "status", "qrVersion", "name"
+                  FROM "Table"
+                  WHERE "id" = ${effectiveTableId} AND "branchId" = ${effectiveBranchId}
+                  FOR UPDATE
+                `,
+              );
+              lockedTable = lockedTables[0] ?? null;
+              if (!lockedTable) {
+                throw new OrderApiError(404, "NOT_FOUND", "Table not found");
+              }
+
+              // Validate QR session qrVersion against locked table row
+              if (
+                authRes.kind === "qr" &&
+                authRes.qr.qrVersion !== undefined &&
+                authRes.qr.qrVersion !== lockedTable.qrVersion
+              ) {
+                throw new OrderApiError(
+                  401,
+                  "QR_SESSION_EXPIRED",
+                  "Phiên QR đã hết hạn. Vui lòng quét lại mã QR trên bàn.",
+                );
+              }
+            }
+
+            if (effectiveCustomerId) {
+              const customer = await tx.customer.findFirst({
+                where: { id: effectiveCustomerId, branchId: effectiveBranchId },
+                select: { id: true },
+              });
+              if (!customer) {
+                throw new OrderApiError(404, "NOT_FOUND", "Customer not found in this branch");
+              }
+            }
+
+            // 2. Check QR staff approval policy & active shift inside tx
+            const [qrApprovalSetting, openShift, allowNegative] = await Promise.all([
+              authRes.kind === "qr"
+                ? tx.branchSetting.findUnique({
+                    where: {
+                      branchId_key: {
+                        branchId: effectiveBranchId,
+                        key: "qr.require_staff_approval",
+                      },
+                    },
+                    select: { value: true, enabled: true },
+                  })
+                : Promise.resolve(null),
+              tx.shift.findFirst({
+                where: { branchId: effectiveBranchId, status: ShiftStatus.OPEN },
+                orderBy: { openedAt: "desc" },
+                select: { id: true },
+              }),
+              getAllowNegativeStock(tx, effectiveBranchId),
+            ]);
+
+            const pendingQrApproval =
+              authRes.kind === "qr" && isQrStaffApprovalEnabled(qrApprovalSetting);
+
+            // 3. Bulk resolve & validate ProductVariants, ModifierOptions, and ModifierGroups
+            const requestedVariantIds = [
+              ...new Set(
+                body.items.map((i) => i.variantId).filter((id): id is string => Boolean(id)),
+              ),
+            ];
+            const requestedProductIds = [
+              ...new Set(
+                body.items
+                  .filter((i) => !i.variantId && i.productId)
+                  .map((i) => i.productId as string),
+              ),
+            ];
+
+            const [directVariants, fallbackVariants] = await Promise.all([
+              requestedVariantIds.length > 0
+                ? tx.productVariant.findMany({
+                    where: { id: { in: requestedVariantIds } },
+                    include: { product: true },
+                  })
+                : Promise.resolve([]),
+              requestedProductIds.length > 0
+                ? tx.productVariant.findMany({
+                    where: { productId: { in: requestedProductIds } },
+                    include: { product: true },
+                    orderBy: { id: "asc" },
+                  })
+                : Promise.resolve([]),
+            ]);
+
+            const variantById = new Map(directVariants.map((v) => [v.id, v]));
+            const preferredFallbackByProductId = new Map<
+              string,
+              (typeof fallbackVariants)[number]
+            >();
+            for (const v of fallbackVariants) {
+              const existing = preferredFallbackByProductId.get(v.productId);
+              if (!existing) {
+                preferredFallbackByProductId.set(v.productId, v);
+              } else if (
+                !(existing.isActive && existing.isAvailable) &&
+                v.isActive &&
+                v.isAvailable
+              ) {
+                preferredFallbackByProductId.set(v.productId, v);
+              }
+            }
+
+            const resolvedItems: Array<{
+              variant: (typeof directVariants)[number];
+              quantity: number;
+              note: string | null;
+              discount: DiscountInput;
+              modifiers: NormalizedModifierSelection[];
+              course: number;
+              holdState: CourseHoldState;
+              seatLabel: string | null;
+            }> = [];
+
+            for (const rawItem of body.items) {
+              const variant = rawItem.variantId
+                ? variantById.get(rawItem.variantId)
+                : rawItem.productId
+                  ? preferredFallbackByProductId.get(rawItem.productId)
+                  : undefined;
+
+              if (!variant) {
+                throw new OrderApiError(404, "NOT_FOUND", "Không tìm thấy món đã chọn");
+              }
+              if (!variant.isActive || !variant.product.isActive || !variant.isAvailable) {
+                const label = variant.name
+                  ? `${variant.product.name} (${variant.name})`
+                  : variant.product.name;
+                throw new OrderApiError(
+                  409,
+                  "ITEM_SOLD_OUT",
+                  `Món "${label}" hiện đã hết hàng hoặc ngừng bán`,
+                  { variantId: variant.id, productId: variant.productId },
+                );
+              }
+
+              resolvedItems.push({
+                variant,
+                quantity: rawItem.quantity,
+                note: rawItem.note ?? null,
+                discount:
+                  authRes.kind === "staff" && rawItem.discount
+                    ? rawItem.discount
+                    : { type: "NONE" },
+                modifiers: normalizeModifierSelections(rawItem.modifiers),
+                course: rawItem.course ?? 1,
+                holdState: rawItem.holdState ?? CourseHoldState.NONE,
+                seatLabel: rawItem.seatLabel?.trim() || null,
+              });
+            }
+
+            const resolvedProductIds = [...new Set(resolvedItems.map((i) => i.variant.productId))];
+            const allModifierIds = [
+              ...new Set(resolvedItems.flatMap((i) => i.modifiers.map((m) => m.modifierOptionId))),
+            ];
+
+            const [modifierGroups, modifierOptions] = await Promise.all([
+              resolvedProductIds.length > 0
+                ? tx.modifierGroup.findMany({
+                    where: { productId: { in: resolvedProductIds } },
+                    select: {
+                      id: true,
+                      productId: true,
+                      name: true,
+                      minSelect: true,
+                      maxSelect: true,
+                    },
+                  })
+                : Promise.resolve([]),
+              allModifierIds.length > 0
+                ? tx.modifierOption.findMany({
+                    where: { id: { in: allModifierIds } },
+                    include: { group: { select: { id: true, productId: true, name: true } } },
+                  })
+                : Promise.resolve([]),
+            ]);
+
+            const modifierById = new Map(modifierOptions.map((opt) => [opt.id, opt]));
+            const groupsByProductId = new Map<string, (typeof modifierGroups)[number][]>();
+            for (const g of modifierGroups) {
+              const list = groupsByProductId.get(g.productId) ?? [];
+              list.push(g);
+              groupsByProductId.set(g.productId, list);
+            }
+
+            for (const item of resolvedItems) {
+              const groupCounts = new Map<string, number>();
+
+              for (const sel of item.modifiers) {
+                const opt = modifierById.get(sel.modifierOptionId);
+                if (!opt || opt.group.productId !== item.variant.productId) {
+                  throw new OrderApiError(
+                    400,
+                    "VALIDATION_ERROR",
+                    "Modifier không hợp lệ hoặc không thuộc sản phẩm đã chọn",
+                  );
+                }
+                if (!opt.isAvailable) {
+                  throw new OrderApiError(
+                    409,
+                    "MODIFIER_SOLD_OUT",
+                    `Tùy chọn "${opt.name}" hiện đã hết hàng`,
+                    { modifierOptionId: opt.id },
+                  );
+                }
+                groupCounts.set(opt.group.id, (groupCounts.get(opt.group.id) ?? 0) + sel.qty);
+              }
+
+              const productGroups = groupsByProductId.get(item.variant.productId) ?? [];
+              for (const group of productGroups) {
+                const count = groupCounts.get(group.id) ?? 0;
+                if (group.minSelect > 0 && count < group.minSelect) {
+                  throw new OrderApiError(
+                    400,
+                    "MODIFIER_CONSTRAINT_VIOLATION",
+                    `Món "${item.variant.product.name}" yêu cầu chọn tối thiểu ${group.minSelect} tùy chọn cho "${group.name}"`,
+                    { modifierGroupId: group.id, minSelect: group.minSelect, selected: count },
+                  );
+                }
+                if (group.maxSelect >= 0 && count > group.maxSelect) {
+                  throw new OrderApiError(
+                    400,
+                    "MODIFIER_CONSTRAINT_VIOLATION",
+                    `Món "${item.variant.product.name}" chỉ cho phép chọn tối đa ${group.maxSelect} tùy chọn cho "${group.name}"`,
+                    { modifierGroupId: group.id, maxSelect: group.maxSelect, selected: count },
+                  );
+                }
+              }
+            }
+
+            // 4. Resolve prices inside tx and build prepared items
+            const resolvedVariantIds = resolvedItems.map((i) => i.variant.id);
+            const priceMap = await resolvePricesMapInTx(tx, effectiveBranchId, resolvedVariantIds);
+            const now = new Date();
+
+            const preparedOrderItems = resolvedItems.map((item) => {
+              const basePrice = toNumber(priceMap.get(item.variant.id), 0);
+              const itemModifiersCreate = item.modifiers.map((sel) => {
+                const opt = modifierById.get(sel.modifierOptionId)!;
+                const unitExtra = Math.max(0, toNumber(opt.extraPrice, 0));
+                return {
+                  modifierOptionId: opt.id,
+                  nameSnapshot: sel.qty > 1 ? `${opt.name} x${sel.qty}` : opt.name,
+                  extraPriceSnapshot: unitExtra * sel.qty,
+                };
+              });
+              const modifierExtra = itemModifiersCreate.reduce(
+                (sum, mod) => sum + mod.extraPriceSnapshot,
+                0,
+              );
+              const effectiveUnitPrice = basePrice + modifierExtra;
+
+              return {
+                variantId: item.variant.id,
+                quantity: item.quantity,
+                unitPrice: effectiveUnitPrice,
+                note: item.note,
+                course: item.course,
+                holdState: item.holdState,
+                firedAt: item.holdState === CourseHoldState.FIRED ? now : null,
+                seatLabel: item.seatLabel,
+                modifiers: item.modifiers,
+                itemModifiersCreate,
+                modifiersJson: {
+                  selected: item.modifiers,
+                  pricing: {
+                    unitPrice: basePrice,
+                    discount: item.discount,
+                  },
+                } as Prisma.InputJsonValue,
+              };
+            });
+
+            // 5. Determine append vs create new order under Table FOR UPDATE lock
+            let targetOrderId: string | null = null;
+            if (body.appendToOrderId) {
+              const candidate = await tx.order.findFirst({
+                where: {
+                  id: body.appendToOrderId,
+                  branchId: effectiveBranchId,
+                  ...(authRes.kind === "qr" ? { tableId: authRes.qr.tableId } : {}),
+                },
+                select: { id: true, status: true, paymentStatus: true },
+              });
+              if (!candidate) {
+                throw new OrderApiError(404, "NOT_FOUND", "Target order not found");
+              }
+              if (
+                candidate.status === OrderStatus.COMPLETED ||
+                candidate.status === OrderStatus.CANCELLED ||
+                candidate.paymentStatus === PayStatus.PAID
+              ) {
+                throw new OrderApiError(
+                  409,
+                  "CONFLICT",
+                  "Đơn hàng đã đóng hoặc đã thanh toán, không thể gọi thêm món",
+                );
+              }
+              targetOrderId = candidate.id;
+            } else if ((authRes.kind === "qr" || body.appendToActive) && effectiveTableId) {
+              const activePrimary = await tx.order.findFirst({
+                where: {
+                  branchId: effectiveBranchId,
+                  tableId: effectiveTableId,
+                  splitParentOrderId: null,
+                  status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+                  paymentStatus: { not: PayStatus.PAID },
+                },
+                orderBy: { createdAt: "desc" },
+                select: { id: true },
+              });
+              if (activePrimary) {
+                targetOrderId = activePrimary.id;
+              }
+            }
+
+            if (targetOrderId) {
+              await tx.$queryRaw(
+                Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${targetOrderId} FOR UPDATE`,
+              );
+              const lockedOrder = await tx.order.findUnique({
+                where: { id: targetOrderId },
+                select: {
+                  id: true,
+                  status: true,
+                  paymentStatus: true,
+                  pricing: true,
+                  shiftId: true,
+                  qrApprovedAt: true,
+                },
+              });
+              if (
+                !lockedOrder ||
+                lockedOrder.status === OrderStatus.COMPLETED ||
+                lockedOrder.status === OrderStatus.CANCELLED ||
+                lockedOrder.paymentStatus === PayStatus.PAID
+              ) {
+                throw new OrderApiError(409, "CONFLICT", "Đơn hàng đã đóng hoặc đã thanh toán");
+              }
+
+              const createdItems: Array<{
+                id: string;
+                variantId: string;
+                quantity: number;
+                modifierOptionIds: NormalizedModifierSelection[];
+              }> = [];
+
+              for (const item of preparedOrderItems) {
+                const createdItem = await tx.orderItem.create({
+                  data: {
+                    orderId: targetOrderId,
+                    variantId: item.variantId,
+                    quantity: item.quantity,
+                    unitPrice: item.unitPrice,
