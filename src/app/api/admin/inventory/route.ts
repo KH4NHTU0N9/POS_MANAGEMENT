@@ -226,3 +226,341 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const guard = await requirePermission("inventory.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, UpsertInventorySchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(
+    auth,
+    parsed.data.branchId ?? url.searchParams.get("branchId"),
+  );
+  if (!branchScope.ok) return branchScope.response;
+
+  const {
+    ingredient,
+    stockQuantity,
+    unit,
+    minThreshold = 0,
+    unitCost,
+    expiryDate,
+    updateGlobalUnit = false,
+  } = parsed.data;
+  const ipAddress = getClientIp(request);
+
+  try {
+    const parsedExpiryDate = parseOptionalExpiryDate(expiryDate);
+
+    const { item, createdNew } = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        let material = await tx.material.findUnique({
+          where: { name: ingredient },
+          select: { id: true, name: true, unit: true },
+        });
+
+        if (!material) {
+          material = await tx.material.create({
+            data: { name: ingredient, unit },
+            select: { id: true, name: true, unit: true },
+          });
+        } else if (
+          auth.role === Role.ADMIN &&
+          updateGlobalUnit === true &&
+          unit !== material.unit
+        ) {
+          material = await tx.material.update({
+            where: { id: material.id },
+            data: { unit },
+            select: { id: true, name: true, unit: true },
+          });
+        }
+
+        const existedBefore = await tx.inventoryBalance.findUnique({
+          where: {
+            branchId_materialId: {
+              branchId: branchScope.branchId,
+              materialId: material.id,
+            },
+          },
+          select: { minThreshold: true },
+        });
+
+        const lockedBalances = await ensureAndLockInventoryBalances(
+          tx,
+          branchScope.branchId,
+          [material.id],
+        );
+
+        const oldQty = lockedBalances.get(material.id) ?? 0;
+        const oldMin = existedBefore ? toNumber(existedBefore.minThreshold, 0) : 0;
+        const delta = Number((stockQuantity - oldQty).toFixed(4));
+
+        const balance = await tx.inventoryBalance.update({
+          where: {
+            branchId_materialId: {
+              branchId: branchScope.branchId,
+              materialId: material.id,
+            },
+          },
+          data: {
+            quantity: stockQuantity,
+            minThreshold,
+          },
+          select: { quantity: true, minThreshold: true },
+        });
+
+        const batchSync = await syncInventoryBatchDeltaInTx(tx, {
+          branchId: branchScope.branchId,
+          materialId: material.id,
+          delta,
+          unitCost,
+          expiryDate: parsedExpiryDate,
+          allowExpiredDrain: true,
+        });
+
+        await tx.inventoryTransaction.create({
+          data: {
+            branchId: branchScope.branchId,
+            materialId: material.id,
+            type: TransactionType.ADJUSTMENT,
+            quantity: delta,
+            cost:
+              batchSync.weightedUnitCost ??
+              (unitCost !== undefined && unitCost > 0 ? Number(unitCost.toFixed(2)) : null),
+            userId: auth.userId,
+          },
+        });
+
+        const activeBatches = await tx.stockBatch.findMany({
+          where: {
+            branchId: branchScope.branchId,
+            materialId: material.id,
+            remainingQty: { gt: 0 },
+          },
+          select: {
+            id: true,
+            materialId: true,
+            initialQty: true,
+            remainingQty: true,
+            unitCost: true,
+            expiryDate: true,
+            receivedDate: true,
+          },
+          orderBy: [
+            { expiryDate: { sort: "asc", nulls: "last" } },
+            { receivedDate: "asc" },
+            { id: "asc" },
+          ],
+        });
+
+        const now = new Date();
+        const serialized = serializeInventoryItem(
+          material,
+          balance,
+          activeBatches,
+          now,
+          new Date(now.getTime() + DEFAULT_NEAR_EXPIRY_DAYS * MS_PER_DAY),
+        );
+
+        await tx.auditLog.create({
+          data: {
+            branchId: branchScope.branchId,
+            userId: auth.userId,
+            action: "inventory.adjust",
+            entity: "InventoryBalance",
+            entityId: material.id,
+            oldValue: existedBefore
+              ? toAuditJson({
+                  ingredient: material.name,
+                  stockQuantity: oldQty,
+                  minThreshold: oldMin,
+                  unit: material.unit,
+                })
+              : toAuditJson(null),
+            newValue: toAuditJson({
+              ...serialized,
+              delta,
+            }),
+            ipAddress,
+          },
+        });
+
+        return { item: serialized, createdNew: !existedBefore };
+      }),
+    );
+
+    return Response.json({ item }, { status: createdNew ? 201 : 200 });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.inventory.POST");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("inventory.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, PatchInventorySchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(
+    auth,
+    parsed.data.branchId ?? url.searchParams.get("branchId"),
+  );
+  if (!branchScope.ok) return branchScope.response;
+
+  const { id, stockQuantity, minThreshold, unit, unitCost, expiryDate, updateGlobalUnit } =
+    parsed.data;
+  const ipAddress = getClientIp(request);
+
+  try {
+    const parsedExpiryDate = parseOptionalExpiryDate(expiryDate);
+
+    const item = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        let material = await tx.material.findUnique({
+          where: { id },
+          select: { id: true, name: true, unit: true },
+        });
+        if (!material) {
+          throw new ApiHttpError(404, "Không tìm thấy nguyên liệu");
+        }
+
+        const lockedBalances = await tx.$queryRaw<
+          Array<{ quantity: unknown; minThreshold: unknown }>
+        >(
+          Prisma.sql`
+            SELECT "quantity", "minThreshold"
+            FROM "InventoryBalance"
+            WHERE "branchId" = ${branchScope.branchId}
+              AND "materialId" = ${material.id}
+            FOR UPDATE
+          `,
+        );
+
+        const existingBalance = lockedBalances[0];
+        if (!existingBalance) {
+          throw new ApiHttpError(404, "Không tìm thấy tồn kho nguyên liệu tại chi nhánh này");
+        }
+
+        if (
+          unit !== undefined &&
+          auth.role === Role.ADMIN &&
+          updateGlobalUnit === true &&
+          unit !== material.unit
+        ) {
+          material = await tx.material.update({
+            where: { id: material.id },
+            data: { unit },
+            select: { id: true, name: true, unit: true },
+          });
+        }
+
+        const oldQty = toNumber(existingBalance.quantity, 0);
+        const oldMin = toNumber(existingBalance.minThreshold, 0);
+        const nextQty = stockQuantity !== undefined ? stockQuantity : oldQty;
+        const nextMin = minThreshold !== undefined ? minThreshold : oldMin;
+        const delta = Number((nextQty - oldQty).toFixed(4));
+
+        const updatedBalance = await tx.inventoryBalance.update({
+          where: {
+            branchId_materialId: {
+              branchId: branchScope.branchId,
+              materialId: material.id,
+            },
+          },
+          data: {
+            quantity: nextQty,
+            minThreshold: nextMin,
+          },
+          select: { quantity: true, minThreshold: true },
+        });
+
+        const batchSync = await syncInventoryBatchDeltaInTx(tx, {
+          branchId: branchScope.branchId,
+          materialId: material.id,
+          delta,
+          unitCost,
+          expiryDate: parsedExpiryDate,
+          allowExpiredDrain: true,
+        });
+
+        await tx.inventoryTransaction.create({
+          data: {
+            branchId: branchScope.branchId,
+            materialId: material.id,
+            type: TransactionType.ADJUSTMENT,
+            quantity: delta,
+            cost:
+              batchSync.weightedUnitCost ??
+              (unitCost !== undefined && unitCost > 0 ? Number(unitCost.toFixed(2)) : null),
+            userId: auth.userId,
+          },
+        });
+
+        const activeBatches = await tx.stockBatch.findMany({
+          where: {
+            branchId: branchScope.branchId,
+            materialId: material.id,
+            remainingQty: { gt: 0 },
+          },
+          select: {
+            id: true,
+            materialId: true,
+            initialQty: true,
+            remainingQty: true,
+            unitCost: true,
+            expiryDate: true,
+            receivedDate: true,
+          },
+          orderBy: [
+            { expiryDate: { sort: "asc", nulls: "last" } },
+            { receivedDate: "asc" },
+            { id: "asc" },
+          ],
+        });
+
+        const now = new Date();
+        const serialized = serializeInventoryItem(
+          material,
+          updatedBalance,
+          activeBatches,
+          now,
+          new Date(now.getTime() + DEFAULT_NEAR_EXPIRY_DAYS * MS_PER_DAY),
+        );
+
+        await tx.auditLog.create({
+          data: {
+            branchId: branchScope.branchId,
+            userId: auth.userId,
+            action: "inventory.update",
+            entity: "InventoryBalance",
+            entityId: material.id,
+            oldValue: toAuditJson({
+              ingredient: material.name,
+              stockQuantity: oldQty,
+              minThreshold: oldMin,
+              unit: material.unit,
+            }),
+            newValue: toAuditJson({
+              ...serialized,
+              delta,
+            }),
+            ipAddress,
+          },
+        });
+
+        return serialized;
+      }),
+    );
+
+    return Response.json({ item });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.inventory.PATCH");
+  }
+}
