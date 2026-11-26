@@ -1075,3 +1075,541 @@ export default function AdminTablesPage() {
                 className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0066cc] text-sm font-black text-white hover:bg-[#0052a3] disabled:opacity-50"
               >
                 {creating && <Loader2 size={16} className="animate-spin" />}
+                {creating ? "Đang tạo..." : "Tạo bàn"}
+              </button>
+            </div>
+          </form>
+
+          <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 p-4">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                <div className="relative flex-1">
+                  <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Tìm tên bàn, QR token, ghi chú..."
+                    aria-label="Tìm kiếm bàn"
+                    className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    value={groupFilter}
+                    aria-label="Lọc theo khu vực"
+                    onChange={(event) => setGroupFilter(event.target.value)}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="Tất cả">Tất cả khu vực</option>
+                    {groupOptions.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={statusFilter}
+                    aria-label="Lọc theo trạng thái bàn"
+                    onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="Tất cả">Tất cả trạng thái</option>
+                    <option value="AVAILABLE">Bàn trống</option>
+                    <option value="OCCUPIED">Đang phục vụ</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="flex h-60 items-center justify-center gap-2 text-sm font-semibold text-slate-600">
+                <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                Đang tải danh sách phòng/bàn...
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="p-10 text-center text-sm font-semibold text-slate-600">
+                {tables.length === 0
+                  ? "Chưa có bàn nào trong chi nhánh. Tạo bàn mới ở cột bên trái."
+                  : "Không có bàn phù hợp với bộ lọc hiện tại."}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                {filtered.map((table) => (
+                  <div
+                    key={table.id}
+                    className={`flex flex-col justify-between rounded-lg border p-3.5 transition-colors ${
+                      table.status === "OCCUPIED"
+                        ? "border-amber-300 bg-amber-50/70"
+                        : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-sm font-black text-slate-900">{table.name}</div>
+                        <button
+                          type="button"
+                          disabled={togglingId === table.id}
+                          onClick={() => void toggleStatus(table)}
+                          title="Nhấn để chuyển trạng thái bàn"
+                          className={`rounded px-2 py-1 text-xs font-black transition-colors disabled:opacity-50 ${
+                            table.status === "OCCUPIED"
+                              ? "bg-amber-200 text-amber-900 hover:bg-amber-300"
+                              : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                          }`}
+                        >
+                          {formatTableStatusLabel(table.status)}
+                        </button>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/order/${encodeURIComponent(table.qrToken)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`Mở trang QR Order cho ${table.name}`}
+                          className="inline-flex max-w-full items-center gap-1 rounded bg-slate-100 px-2 py-1 font-mono text-[11px] font-bold text-[#0066cc] hover:bg-blue-100"
+                        >
+                          <QrCode size={13} className="shrink-0" />
+                          <span className="truncate max-w-[140px]">{table.qrToken}</span>
+                          <ExternalLink size={11} className="shrink-0" />
+                        </Link>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                          v{table.qrVersion}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex items-center gap-1 text-xs font-semibold text-slate-600">
+                        <Users size={13} aria-hidden="true" />
+                        {table.capacity} khách · {table.group}
+                      </div>
+                      {table.note && (
+                        <p className="mt-1 line-clamp-2 text-xs text-slate-600">{table.note}</p>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCopiedUrl(false);
+                            setStandeeTable(table);
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-md bg-blue-50 px-2 text-xs font-bold text-[#0066cc] hover:bg-blue-100"
+                          title="In mã QR tại bàn"
+                        >
+                          <Printer size={13} />
+                          In mã QR
+                        </button>
+                        <button
+                          type="button"
+                          disabled={rotatingId === table.id}
+                          onClick={() => void handleRotateQr(table)}
+                          className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 hover:border-amber-300 hover:text-amber-800 disabled:opacity-50"
+                          title="Đổi mã QR mới (vô hiệu hóa mã cũ)"
+                        >
+                          {rotatingId === table.id ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <KeyRound size={12} />
+                          )}
+                          Đổi mã QR
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditing({ ...table });
+                            setEditCapacity(String(table.capacity));
+                            setEditError(null);
+                          }}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                          title="Cập nhật bàn"
+                          aria-label={`Cập nhật ${table.name}`}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeletingTable(table);
+                          }}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                          title="Xóa bàn"
+                          aria-label={`Xóa ${table.name}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {total > PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700">
+                <span>
+                  Trang {page} / {totalPages} · Tổng {total.toLocaleString("vi-VN")} bàn
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={page <= 1 || loading || refreshing}
+                    onClick={() => {
+                      setRefreshing(true);
+                      setPage((p) => Math.max(1, p - 1));
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                  >
+                    <ChevronLeft size={14} />
+                    Trước
+                  </button>
+                  <button
+                    type="button"
+                    disabled={page >= totalPages || loading || refreshing}
+                    onClick={() => {
+                      setRefreshing(true);
+                      setPage((p) => Math.min(totalPages, p + 1));
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                  >
+                    Sau
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {standeeTable && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="qr-standee-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setStandeeTable(null);
+          }}
+        >
+          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">
+                  In mã QR tại bàn
+                </div>
+                <h2 id="qr-standee-title" className="text-lg font-black text-slate-900">
+                  {standeeTable.name} · {standeeTable.group}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStandeeTable(null)}
+                aria-label="Đóng standee QR"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-5">
+              <div className="rounded-xl border-2 border-[#0066cc] bg-white p-5 text-center shadow-sm">
+                <div className="text-xs font-black uppercase tracking-widest text-[#0066cc]">
+                  {activeBranchName}
+                </div>
+                <div className="mt-1 text-2xl font-black text-slate-900">{standeeTable.name}</div>
+                <div className="text-xs font-semibold text-slate-600">
+                  {standeeTable.group} · {standeeTable.capacity} khách · QR v{standeeTable.qrVersion}
+                </div>
+                <div className="mt-2 inline-block rounded-full bg-blue-50 px-3 py-1 text-[11px] font-black text-[#0066cc]">
+                  QUÉT MÃ QR ĐỂ GỌI MÓN TẠI BÀN
+                </div>
+
+                <div className="mx-auto mt-4 flex h-56 w-56 items-center justify-center rounded-xl border border-slate-200 bg-white p-2">
+                  {standeeQr ? (
+                    <svg
+                      ref={standeeSvgRef}
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox={`0 0 ${standeeQr.size} ${standeeQr.size}`}
+                      shapeRendering="crispEdges"
+                      role="img"
+                      aria-label={`Mã QR gọi món cho ${standeeTable.name}`}
+                      className="h-full w-full"
+                    >
+                      <rect width={standeeQr.size} height={standeeQr.size} fill="#ffffff" />
+                      <path d={standeeQr.path} fill="#000000" />
+                    </svg>
+                  ) : (
+                    <div className="text-xs font-semibold text-slate-500">
+                      Không thể tạo mã QR cho liên kết quá dài
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 break-all rounded-lg bg-slate-50 px-3 py-2 font-mono text-[11px] font-semibold text-slate-700">
+                  {standeeFullUrl || standeeOrderPath}
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void copyStandeeLink()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                  >
+                    {copiedUrl ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                    {copiedUrl ? "Đã sao chép" : "Sao chép link"}
+                  </button>
+                  <Link
+                    href={standeeOrderPath}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                  >
+                    <ExternalLink size={14} />
+                    Mở trang gọi món
+                  </Link>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={printStandeeCard}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-black text-white hover:bg-[#0052a3]"
+                >
+                  <Printer size={14} />
+                  In standee QR
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editing && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="table-edit-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !savingEdit) {
+              setEditing(null);
+              setEditError(null);
+            }
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="table-edit-title" className="text-lg font-black text-slate-900">
+                Cập nhật bàn
+              </h2>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditing(null);
+                  setEditError(null);
+                }}
+                aria-label="Đóng hộp thoại cập nhật bàn"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={(event) => void handleUpdate(event)} noValidate className="flex flex-col overflow-y-auto">
+              <div className="space-y-4 p-5">
+                {editError && (
+                  <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                    {editError}
+                  </div>
+                )}
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label htmlFor="table-edit-name" className="block text-xs font-bold uppercase text-slate-700">
+                      Tên bàn <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="table-edit-name"
+                      required
+                      value={editing.name}
+                      onChange={(event) => setEditing({ ...editing, name: event.target.value })}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="table-edit-qr" className="block text-xs font-bold uppercase text-slate-700">
+                      QR token <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="table-edit-qr"
+                      required
+                      value={editing.qrToken}
+                      onChange={(event) => setEditing({ ...editing, qrToken: event.target.value })}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="table-edit-group" className="block text-xs font-bold uppercase text-slate-700">
+                      Khu vực
+                    </label>
+                    <select
+                      id="table-edit-group"
+                      value={editing.group}
+                      onChange={(event) => setEditing({ ...editing, group: event.target.value })}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      {groupOptions.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="table-edit-cap" className="block text-xs font-bold uppercase text-slate-700">
+                      Sức chứa
+                    </label>
+                    <input
+                      id="table-edit-cap"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={editCapacity}
+                      onChange={(event) => setEditCapacity(event.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="table-edit-status" className="block text-xs font-bold uppercase text-slate-700">
+                      Trạng thái
+                    </label>
+                    <select
+                      id="table-edit-status"
+                      value={editing.status}
+                      onChange={(event) =>
+                        setEditing({ ...editing, status: event.target.value as TableStatus })
+                      }
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      <option value="AVAILABLE">Bàn trống</option>
+                      <option value="OCCUPIED">Đang phục vụ</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="table-edit-note" className="block text-xs font-bold uppercase text-slate-700">
+                      Ghi chú
+                    </label>
+                    <input
+                      id="table-edit-note"
+                      value={editing.note ?? ""}
+                      onChange={(event) => setEditing({ ...editing, note: event.target.value })}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => {
+                    setEditing(null);
+                    setEditError(null);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {savingEdit ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                  {savingEdit ? "Đang lưu..." : "Lưu"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deletingTable && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="table-delete-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deleting) {
+              setDeletingTable(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="table-delete-title" className="text-lg font-black text-slate-900">
+                Xác nhận xóa bàn
+              </h2>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingTable(null);
+                  setDeleteError(null);
+                }}
+                aria-label="Đóng hộp thoại xác nhận xóa"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-sm text-slate-700">
+              <p>
+                Bạn có chắc chắn muốn xóa <strong className="font-black text-slate-900">{deletingTable.name}</strong>?
+                Bàn đang phục vụ hoặc đã có lịch sử đơn hàng sẽ không thể xóa.
+              </p>
+              {deleteError && (
+                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingTable(null);
+                  setDeleteError(null);
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleting && <Loader2 size={16} className="animate-spin" />}
+                {deleting ? "Đang xóa..." : "Xác nhận xóa"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
