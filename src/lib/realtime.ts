@@ -318,3 +318,311 @@ async function attachOptionalRedisAdapter(io: Server): Promise<void> {
   }
 }
 
+export function getIO() {
+  return globalForRealtime.io;
+}
+
+export function emitBranchEvent(branchId: string, event: string, payload: unknown) {
+  if (!isValidRoomId(branchId)) return;
+  const trimmed = branchId.trim();
+  const rooms = KDS_FORWARDED_BRANCH_EVENTS.has(event)
+    ? [`branch:${trimmed}`, `branch:${trimmed}:pos`, `branch:${trimmed}:kds`]
+    : [`branch:${trimmed}`, `branch:${trimmed}:pos`];
+  getIO()?.to(dedupeRooms(rooms)).emit(event, payload);
+}
+
+export function emitPosEvent(branchId: string, event: string, payload: unknown) {
+  if (!isValidRoomId(branchId)) return;
+  const trimmed = branchId.trim();
+  const rooms = dedupeRooms([`branch:${trimmed}:pos`, `branch:${trimmed}`]);
+  getIO()?.to(rooms).emit(event, payload);
+}
+
+export function emitKdsEvent(branchId: string, event: string, payload: unknown) {
+  if (!isValidRoomId(branchId)) return;
+  const trimmed = branchId.trim();
+  const rooms = dedupeRooms([`branch:${trimmed}:kds`, `branch:${trimmed}`]);
+  getIO()?.to(rooms).emit(event, payload);
+}
+
+export function emitTableEvent(tableId: string, event: string, payload: unknown) {
+  if (!isValidRoomId(tableId)) return;
+  getIO()?.to(`table:${tableId.trim()}`).emit(event, payload);
+}
+
+export function emitOrderEvent(orderId: string, event: string, payload: unknown) {
+  if (!isValidRoomId(orderId)) return;
+  getIO()?.to(`order:${orderId.trim()}`).emit(event, payload);
+}
+
+export function emitOrderBroadcast(params: OrderBroadcastParams) {
+  const rooms = buildOrderBroadcastRooms(params);
+  if (rooms.length === 0) return;
+  getIO()?.to(rooms).emit(params.event, params.payload);
+}
+
+export async function disconnectTableQrSockets(tableId: string): Promise<number> {
+  if (!isValidRoomId(tableId)) return 0;
+  const io = getIO();
+  if (!io) return 0;
+
+  const targetTableId = tableId.trim();
+  const seenSocketIds = new Set<string>();
+  let disconnected = 0;
+
+  // Disconnect matching local QR sockets immediately on the current tick
+  for (const socket of io.sockets.sockets.values()) {
+    const auth = (socket.data as { auth?: SocketAuth }).auth;
+    if (auth?.kind === "qr" && auth.tableId === targetTableId) {
+      seenSocketIds.add(socket.id);
+      socket.disconnect(true);
+      disconnected += 1;
+    }
+  }
+
+  // Sweep any remote cluster sockets when a multi-node adapter is attached
+  try {
+    const remoteSockets = await io.fetchSockets();
+    for (const remote of remoteSockets) {
+      if (seenSocketIds.has(remote.id)) continue;
+      const auth = (remote.data as { auth?: SocketAuth }).auth;
+      if (auth?.kind === "qr" && auth.tableId === targetTableId) {
+        remote.disconnect(true);
+        disconnected += 1;
+      }
+    }
+  } catch (error) {
+    console.error("[realtime] disconnectTableQrSockets remote sweep failed:", error);
+  }
+
+  return disconnected;
+}
+
+export function initIO(httpServer: HTTPServer) {
+  if (globalForRealtime.io) return globalForRealtime.io;
+
+  const io = new Server(httpServer, {
+    path: "/api/socketio",
+    addTrailingSlash: false,
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      if (isOriginAllowed(origin)) {
+        callback(null, true);
+      } else {
+        callback("Origin not allowed", false);
+      }
+    },
+    connectionStateRecovery: {
+      maxDisconnectionDuration: 2 * 60 * 1000,
+      skipMiddlewares: false,
+    },
+    cors: {
+      origin: (origin, callback) => {
+        if (isOriginAllowed(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error("Origin not allowed"));
+        }
+      },
+      methods: ["GET", "POST"],
+      credentials: true,
+    },
+  });
+
+  void attachOptionalRedisAdapter(io);
+
+  io.use(async (socket, next) => {
+    try {
+      // Priority 1: Staff session cookie validated against DB Session + User.isActive
+      const cookies = parseCookieHeader(socket.handshake.headers.cookie);
+      const sessionToken = cookies[getAuthCookieName()];
+      if (sessionToken) {
+        try {
+          const auth = await requireAuth(sessionToken);
+          (socket.data as { auth?: SocketAuth }).auth = {
+            kind: "user",
+            userId: auth.userId,
+            role: auth.role,
+            branchId: auth.branchId,
+            channel: auth.channel,
+          };
+          return next();
+        } catch {
+          // Fall through to QR / payment token auth if staff cookie is invalid or expired
+        }
+      }
+
+      // Priority 2: QR guest session token verified cryptographically + against DB Table.qrVersion
+      const rawQrToken = socket.handshake.auth?.qrToken;
+      if (typeof rawQrToken === "string" && rawQrToken.trim().length > 0) {
+        const qrPayload = verifyQrSession(rawQrToken.trim());
+        if (!qrPayload) {
+          return next(new Error("Unauthorized"));
+        }
+
+        const table = await prisma.table.findUnique({
+          where: { id: qrPayload.tableId },
+          select: { qrVersion: true, branchId: true, qrToken: true },
+        });
+
+        if (
+          !table ||
+          table.branchId !== qrPayload.branchId ||
+          table.qrToken !== qrPayload.qrToken
+        ) {
+          return next(new Error("Unauthorized"));
+        }
+
+        if (qrPayload.qrVersion !== undefined && table.qrVersion !== qrPayload.qrVersion) {
+          return next(new Error("Unauthorized"));
+        }
+
+        (socket.data as { auth?: SocketAuth }).auth = {
+          kind: "qr",
+          tableId: qrPayload.tableId,
+          branchId: table.branchId,
+          qrToken: qrPayload.qrToken,
+          qrVersion: table.qrVersion,
+        };
+        return next();
+      }
+
+      // Priority 3: Payment-scoped view token authorizing /pay to subscribe to order:${payment.orderId}
+      const rawPaymentToken = socket.handshake.auth?.paymentToken;
+      const rawPaymentId = socket.handshake.auth?.paymentId;
+      if (
+        typeof rawPaymentToken === "string" &&
+        rawPaymentToken.trim().length > 0 &&
+        typeof rawPaymentId === "string" &&
+        rawPaymentId.trim().length > 0
+      ) {
+        const paymentToken = rawPaymentToken.trim();
+        const paymentId = rawPaymentId.trim();
+        if (!verifyPaymentViewToken(paymentToken, paymentId)) {
+          return next(new Error("Unauthorized"));
+        }
+
+        const payment = await prisma.payment.findUnique({
+          where: { id: paymentId },
+          select: {
+            id: true,
+            orderId: true,
+            order: {
+              select: {
+                branchId: true,
+              },
+            },
+          },
+        });
+
+        if (!payment || !payment.order) {
+          return next(new Error("Unauthorized"));
+        }
+
+        (socket.data as { auth?: SocketAuth }).auth = {
+          kind: "payment",
+          paymentId: payment.id,
+          orderId: payment.orderId,
+          branchId: payment.order.branchId,
+        };
+        return next();
+      }
+
+      return next(new Error("Unauthorized"));
+    } catch {
+      return next(new Error("Unauthorized"));
+    }
+  });
+
+  io.on("connection", (socket: Socket) => {
+    const auth = (socket.data as { auth?: SocketAuth }).auth;
+    if (!auth) {
+      socket.disconnect(true);
+      return;
+    }
+
+    const joinRateLimiter = createJoinRateLimiter();
+
+    socket.on("join:branch", (rawPayload: unknown) => {
+      if (!joinRateLimiter.consume()) return;
+      if (auth.kind !== "user") return;
+
+      const parsed = parseJoinBranchPayload(rawPayload);
+      if (!parsed) return;
+      if (!canUserAccessBranch(auth, parsed.branchId)) return;
+
+      const rooms = resolveBranchJoinRooms(auth.role, parsed.branchId, parsed.scope);
+      if (!rooms) return;
+
+      for (const room of rooms) {
+        if (!hasRoomCapacity(socket, room)) continue;
+        void socket.join(room);
+      }
+    });
+
+    socket.on("join:table", async (rawTableId: unknown) => {
+      if (!joinRateLimiter.consume()) return;
+      if (!isValidRoomId(rawTableId)) return;
+      if (auth.kind === "payment") return;
+
+      const tableId = rawTableId.trim();
+      const room = `table:${tableId}`;
+      if (!hasRoomCapacity(socket, room)) return;
+
+      try {
+        if (auth.kind === "qr") {
+          if (auth.tableId !== tableId) return;
+          void socket.join(room);
+          return;
+        }
+
+        const table = await prisma.table.findUnique({
+          where: { id: tableId },
+          select: { branchId: true },
+        });
+        if (!table) return;
+        if (!canUserAccessBranch(auth, table.branchId)) return;
+        void socket.join(room);
+      } catch (error) {
+        console.error("[realtime] join:table failed:", error);
+      }
+    });
+
+    socket.on("join:order", async (rawOrderId: unknown) => {
+      if (!joinRateLimiter.consume()) return;
+      if (!isValidRoomId(rawOrderId)) return;
+
+      const orderId = rawOrderId.trim();
+      const room = `order:${orderId}`;
+      if (!hasRoomCapacity(socket, room)) return;
+
+      try {
+        if (auth.kind === "payment") {
+          if (orderId !== auth.orderId) return;
+          void socket.join(room);
+          return;
+        }
+
+        const order = await prisma.order.findUnique({
+          where: { id: orderId },
+          select: { branchId: true, tableId: true },
+        });
+        if (!order) return;
+
+        if (auth.kind === "qr") {
+          if (order.branchId !== auth.branchId || order.tableId !== auth.tableId) return;
+          void socket.join(room);
+          return;
+        }
+
+        if (!canUserAccessBranch(auth, order.branchId)) return;
+        void socket.join(room);
+      } catch (error) {
+        console.error("[realtime] join:order failed:", error);
+      }
+    });
+  });
+
+  globalForRealtime.io = io;
+  return io;
+}
