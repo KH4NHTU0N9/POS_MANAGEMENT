@@ -182,3 +182,2233 @@ function formatVariantLabel(
   return variantName ? `${productName} (${variantName}) · ${sku}` : `${productName} · ${sku}`;
 }
 
+export default function EnterpriseMenuPage() {
+  const { user, branches: contextBranches, effectiveBranchId, withBranchParam } = useAdminBranch();
+  const isHqAdmin = user?.role === "ADMIN";
+  const isBranchManager = Boolean(user && user.role !== "ADMIN");
+
+  const [activeTab, setActiveTab] = useState<MenuTab>("products");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // --- TAB 1: PRODUCTS & VARIANTS ---
+  const [products, setProducts] = useState<ProductDto[]>([]);
+  const [allCatalogProducts, setAllCatalogProducts] = useState<ProductDto[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [taxCategories, setTaxCategories] = useState<TaxCategoryOption[]>([]);
+  const [productsLoading, setProductsLoading] = useState(true);
+
+  const [searchInput, setSearchInput] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"" | "active" | "inactive">("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [totalProducts, setTotalProducts] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
+  const [collapsedProductIds, setCollapsedProductIds] = useState<Record<string, boolean>>({});
+  const [busy86Id, setBusy86Id] = useState<string | null>(null);
+
+  // Inline Add Variant form per product
+  const [addingVariantProductId, setAddingVariantProductId] = useState<string | null>(null);
+  const [newVariantName, setNewVariantName] = useState("");
+  const [newVariantSku, setNewVariantSku] = useState("");
+  const [newVariantPrice, setNewVariantPrice] = useState("0");
+  const [savingVariant, setSavingVariant] = useState(false);
+
+  // Inline Edit Variant modal
+  const [editingVariant, setEditingVariant] = useState<{
+    productName: string;
+    variant: ProductVariantDto;
+  } | null>(null);
+  const [editVarName, setEditVarName] = useState("");
+  const [editVarSku, setEditVarSku] = useState("");
+  const [editVarPrice, setEditVarPrice] = useState("0");
+  const [editVarActive, setEditVarActive] = useState(true);
+
+  // Create / Edit Product Modal
+  const [productModalMode, setProductModalMode] = useState<"create" | "edit" | null>(null);
+  const [editingProduct, setEditingProduct] = useState<ProductDto | null>(null);
+  const [prodName, setProdName] = useState("");
+  const [prodDesc, setProdDesc] = useState("");
+  const [prodCategoryId, setProdCategoryId] = useState("");
+  const [prodNewCategory, setProdNewCategory] = useState("");
+  const [prodTaxCategoryId, setProdTaxCategoryId] = useState("");
+  const [prodStation, setProdStation] = useState<KitchenStation>("HOT");
+  const [prodActive, setProdActive] = useState(true);
+  const [draftVariants, setDraftVariants] = useState<VariantDraftRow[]>([
+    { key: "v1", name: "Size M", sku: "", price: "0" },
+  ]);
+  const [prodFormError, setProdFormError] = useState<string | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
+
+  const [deletingProduct, setDeletingProduct] = useState<ProductDto | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
+  // --- TAB 2: MODIFIERS ---
+  const [modifierGroups, setModifierGroups] = useState<ModifierGroupDto[]>([]);
+  const [materials, setMaterials] = useState<MaterialOption[]>([]);
+  const [modifiersLoading, setModifiersLoading] = useState(false);
+  const [modifierProductFilter, setModifierProductFilter] = useState("");
+
+  // Create / Edit ModifierGroup
+  const [groupModalMode, setGroupModalMode] = useState<"create" | "edit" | null>(null);
+  const [editingGroup, setEditingGroup] = useState<ModifierGroupDto | null>(null);
+  const [grpProductId, setGrpProductId] = useState("");
+  const [grpName, setGrpName] = useState("");
+  const [grpMin, setGrpMin] = useState("0");
+  const [grpMax, setGrpMax] = useState("1");
+  const [savingGroup, setSavingGroup] = useState(false);
+
+  // Create / Edit ModifierOption
+  const [optionModalMode, setOptionModalMode] = useState<"create" | "edit" | null>(null);
+  const [optionTargetGroupId, setOptionTargetGroupId] = useState("");
+  const [editingOption, setEditingOption] = useState<ModifierOptionDto | null>(null);
+  const [optName, setOptName] = useState("");
+  const [optExtraPrice, setOptExtraPrice] = useState("0");
+  const [optIsDefault, setOptIsDefault] = useState(false);
+  const [optIsAvailable, setOptIsAvailable] = useState(true);
+  const [optMaterialId, setOptMaterialId] = useState("");
+  const [optMaterialAmount, setOptMaterialAmount] = useState("");
+  const [savingOption, setSavingOption] = useState(false);
+
+  // --- TAB 3: BOM ---
+  const [bomItems, setBomItems] = useState<BomLineDto[]>([]);
+  const [bomLoading, setBomLoading] = useState(false);
+  const [selectedBomVariantId, setSelectedBomVariantId] = useState("");
+  const [bomVariantSearch, setBomVariantSearch] = useState("");
+  const [bomEntryMode, setBomEntryMode] = useState<"material" | "childVariant">("material");
+  const [bomMaterialId, setBomMaterialId] = useState("");
+  const [bomChildVariantId, setBomChildVariantId] = useState("");
+  const [bomQuantity, setBomQuantity] = useState("1");
+  const [savingBom, setSavingBom] = useState(false);
+
+  // --- TAB 4: PRICING CONFIG (TAX & PRICEBOOK) ---
+  const [regions, setRegions] = useState<RegionOption[]>([]);
+  const [pricingTaxCategories, setPricingTaxCategories] = useState<TaxCategoryOption[]>([]);
+  const [taxRules, setTaxRules] = useState<TaxRuleDto[]>([]);
+  const [priceBooks, setPriceBooks] = useState<PriceBookDto[]>([]);
+  const [pricingBranches, setPricingBranches] = useState<BranchOption[]>([]);
+  const [catalogVariants, setCatalogVariants] = useState<CatalogVariantOption[]>([]);
+  const [pricingLoading, setPricingLoading] = useState(false);
+
+  // Tax inline edits & create
+  const [taxRateDrafts, setTaxRateDrafts] = useState<Record<string, string>>({});
+  const [newTaxCategoryName, setNewTaxCategoryName] = useState("");
+  const [newTaxRuleRegionId, setNewTaxRuleRegionId] = useState("");
+  const [newTaxRuleCatId, setNewTaxRuleCatId] = useState("");
+  const [newTaxRulePct, setNewTaxRulePct] = useState("8");
+  const [savingTax, setSavingTax] = useState(false);
+
+  // PriceBook inline edits & create
+  const [selectedPriceBookId, setSelectedPriceBookId] = useState("");
+  const [priceBookSearch, setPriceBookSearch] = useState("");
+  const [priceEntryDrafts, setPriceEntryDrafts] = useState<Record<string, string>>({});
+  const [savingPriceEntryId, setSavingPriceEntryId] = useState<string | null>(null);
+  const [showCreatePriceBook, setShowCreatePriceBook] = useState(false);
+  const [newPriceBookName, setNewPriceBookName] = useState("");
+  const [newPriceBookBranchId, setNewPriceBookBranchId] = useState<string>("");
+  const [savingPriceBook, setSavingPriceBook] = useState(false);
+
+  // --- DATA LOADERS ---
+  const loadProducts = useCallback(
+    async (signal?: AbortSignal) => {
+      const params = new URLSearchParams();
+      params.set("page", String(page));
+      params.set("pageSize", String(pageSize));
+      if (appliedSearch) params.set("search", appliedSearch);
+      if (categoryFilter) params.set("categoryId", categoryFilter);
+      if (statusFilter) params.set("status", statusFilter);
+
+      const url = withBranchParam(`/api/admin/products?${params.toString()}`);
+      const res = await fetch(url, { signal, cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await extractError(res, "Không thể tải danh mục sản phẩm"));
+      }
+      const data = (await res.json()) as {
+        products?: ProductDto[];
+        categories?: CategoryOption[];
+        taxCategories?: TaxCategoryOption[];
+        total?: number;
+        totalPages?: number;
+      };
+      return {
+        products: Array.isArray(data.products) ? data.products : [],
+        categories: Array.isArray(data.categories) ? data.categories : [],
+        taxCategories: Array.isArray(data.taxCategories) ? data.taxCategories : [],
+        total: toNumber(data.total, 0),
+        totalPages: Math.max(1, toNumber(data.totalPages, 1)),
+      };
+    },
+    [page, pageSize, appliedSearch, categoryFilter, statusFilter, withBranchParam],
+  );
+
+  const loadAllCatalogProducts = useCallback(
+    async (signal?: AbortSignal) => {
+      const url = withBranchParam("/api/admin/products?page=1&pageSize=200");
+      const res = await fetch(url, { signal, cache: "no-store" });
+      if (!res.ok) return [] as ProductDto[];
+      const data = (await res.json()) as { products?: ProductDto[] };
+      return Array.isArray(data.products) ? data.products : [];
+    },
+    [withBranchParam],
+  );
+
+  const loadModifiers = useCallback(
+    async (signal?: AbortSignal) => {
+      const qs = modifierProductFilter
+        ? `?productId=${encodeURIComponent(modifierProductFilter)}`
+        : "";
+      const res = await fetch(`/api/admin/modifiers${qs}`, { signal, cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await extractError(res, "Không thể tải nhóm Topping / Modifiers"));
+      }
+      const data = (await res.json()) as {
+        groups?: ModifierGroupDto[];
+        materials?: MaterialOption[];
+      };
+      return {
+        groups: Array.isArray(data.groups) ? data.groups : [],
+        materials: Array.isArray(data.materials) ? data.materials : [],
+      };
+    },
+    [modifierProductFilter],
+  );
+
+  const loadBom = useCallback(async (signal?: AbortSignal) => {
+    const res = await fetch("/api/admin/bom", { signal, cache: "no-store" });
+    if (!res.ok) {
+      throw new Error(await extractError(res, "Không thể tải công thức định lượng (BOM)"));
+    }
+    const data = (await res.json()) as {
+      items?: BomLineDto[];
+      materials?: MaterialOption[];
+    };
+    return {
+      items: Array.isArray(data.items) ? data.items : [],
+      materials: Array.isArray(data.materials) ? data.materials : [],
+    };
+  }, []);
+
+  const loadPricingConfig = useCallback(
+    async (signal?: AbortSignal) => {
+      const url = withBranchParam("/api/admin/pricing-config");
+      const res = await fetch(url, { signal, cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await extractError(res, "Không thể tải cấu hình bảng giá & thuế"));
+      }
+      const data = (await res.json()) as {
+        regions?: RegionOption[];
+        taxCategories?: TaxCategoryOption[];
+        taxRules?: TaxRuleDto[];
+        priceBooks?: PriceBookDto[];
+        branches?: BranchOption[];
+        variants?: CatalogVariantOption[];
+      };
+      return {
+        regions: Array.isArray(data.regions) ? data.regions : [],
+        taxCategories: Array.isArray(data.taxCategories) ? data.taxCategories : [],
+        taxRules: Array.isArray(data.taxRules) ? data.taxRules : [],
+        priceBooks: Array.isArray(data.priceBooks) ? data.priceBooks : [],
+        branches: Array.isArray(data.branches) ? data.branches : [],
+        variants: Array.isArray(data.variants) ? data.variants : [],
+      };
+    },
+    [withBranchParam],
+  );
+
+  // Sync Tab 1 products
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+    async function run() {
+      try {
+        const res = await loadProducts(controller.signal);
+        if (!alive) return;
+        setProducts(res.products);
+        setCategories(res.categories);
+        setTaxCategories(res.taxCategories);
+        setTotalProducts(res.total);
+        setTotalPages(res.totalPages);
+        setGlobalError(null);
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        setGlobalError(err instanceof Error ? err.message : "Lỗi tải danh mục sản phẩm.");
+      } finally {
+        if (alive) setProductsLoading(false);
+      }
+    }
+    void run();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [loadProducts, effectiveBranchId]);
+
+  // Load full catalog when entering Tab 2 or Tab 3
+  useEffect(() => {
+    if (activeTab !== "modifiers" && activeTab !== "bom") return;
+    const controller = new AbortController();
+    let alive = true;
+    async function run() {
+      const list = await loadAllCatalogProducts(controller.signal);
+      if (!alive) return;
+      setAllCatalogProducts(list);
+      if (activeTab === "bom" && !selectedBomVariantId) {
+        const firstVariant = list.flatMap((p) => p.variants)[0];
+        if (firstVariant) setSelectedBomVariantId(firstVariant.id);
+      }
+    }
+    void run();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [activeTab, loadAllCatalogProducts, selectedBomVariantId]);
+
+  // Sync Tab 2 modifiers
+  useEffect(() => {
+    if (activeTab !== "modifiers") return;
+    const controller = new AbortController();
+    let alive = true;
+    async function run() {
+      setModifiersLoading(true);
+      try {
+        const res = await loadModifiers(controller.signal);
+        if (!alive) return;
+        setModifierGroups(res.groups);
+        setMaterials(res.materials);
+        setGlobalError(null);
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        setGlobalError(err instanceof Error ? err.message : "Lỗi tải nhóm Topping.");
+      } finally {
+        if (alive) setModifiersLoading(false);
+      }
+    }
+    void run();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [activeTab, loadModifiers]);
+
+  // Sync Tab 3 BOM
+  useEffect(() => {
+    if (activeTab !== "bom") return;
+    const controller = new AbortController();
+    let alive = true;
+    async function run() {
+      setBomLoading(true);
+      try {
+        const res = await loadBom(controller.signal);
+        if (!alive) return;
+        setBomItems(res.items);
+        setMaterials(res.materials);
+        if (res.materials.length > 0) {
+          setBomMaterialId((prev) => prev || res.materials[0]!.id);
+        }
+        setGlobalError(null);
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        setGlobalError(err instanceof Error ? err.message : "Lỗi tải định lượng BOM.");
+      } finally {
+        if (alive) setBomLoading(false);
+      }
+    }
+    void run();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [activeTab, loadBom]);
+
+  // Sync Tab 4 Pricing Config
+  useEffect(() => {
+    if (activeTab !== "pricing") return;
+    const controller = new AbortController();
+    let alive = true;
+    async function run() {
+      setPricingLoading(true);
+      try {
+        const res = await loadPricingConfig(controller.signal);
+        if (!alive) return;
+        setRegions(res.regions);
+        setPricingTaxCategories(res.taxCategories);
+        setTaxRules(res.taxRules);
+        setPriceBooks(res.priceBooks);
+        setPricingBranches(res.branches);
+        setCatalogVariants(res.variants);
+
+        const nextTaxDrafts: Record<string, string> = {};
+        for (const r of res.taxRules) {
+          nextTaxDrafts[r.id] = String(Number((r.rate * 100).toFixed(2)));
+        }
+        setTaxRateDrafts(nextTaxDrafts);
+
+        if (res.regions.length > 0) {
+          setNewTaxRuleRegionId((prev) => prev || res.regions[0]!.id);
+        }
+        if (res.taxCategories.length > 0) {
+          setNewTaxRuleCatId((prev) => prev || res.taxCategories[0]!.id);
+        }
+
+        if (res.priceBooks.length > 0) {
+          setSelectedPriceBookId((prev) => {
+            if (prev && res.priceBooks.some((pb) => pb.id === prev)) return prev;
+            const branchBook = res.priceBooks.find((pb) => pb.branchId === effectiveBranchId);
+            return branchBook?.id ?? res.priceBooks[0]!.id;
+          });
+        }
+        setGlobalError(null);
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        setGlobalError(err instanceof Error ? err.message : "Lỗi tải cấu hình giá & thuế.");
+      } finally {
+        if (alive) setPricingLoading(false);
+      }
+    }
+    void run();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [activeTab, loadPricingConfig, effectiveBranchId]);
+
+  const reloadActiveTab = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const prodRes = await loadProducts();
+      setProducts(prodRes.products);
+      setCategories(prodRes.categories);
+      setTaxCategories(prodRes.taxCategories);
+      setTotalProducts(prodRes.total);
+      setTotalPages(prodRes.totalPages);
+
+      if (activeTab === "modifiers") {
+        const [modRes, catList] = await Promise.all([loadModifiers(), loadAllCatalogProducts()]);
+        setModifierGroups(modRes.groups);
+        setMaterials(modRes.materials);
+        setAllCatalogProducts(catList);
+      } else if (activeTab === "bom") {
+        const [bomRes, catList] = await Promise.all([loadBom(), loadAllCatalogProducts()]);
+        setBomItems(bomRes.items);
+        setMaterials(bomRes.materials);
+        setAllCatalogProducts(catList);
+      } else if (activeTab === "pricing") {
+        const prRes = await loadPricingConfig();
+        setRegions(prRes.regions);
+        setPricingTaxCategories(prRes.taxCategories);
+        setTaxRules(prRes.taxRules);
+        setPriceBooks(prRes.priceBooks);
+        setPricingBranches(prRes.branches);
+        setCatalogVariants(prRes.variants);
+        const nextTaxDrafts: Record<string, string> = {};
+        for (const r of prRes.taxRules) {
+          nextTaxDrafts[r.id] = String(Number((r.rate * 100).toFixed(2)));
+        }
+        setTaxRateDrafts(nextTaxDrafts);
+      }
+      setGlobalError(null);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Không thể làm mới dữ liệu.");
+    } finally {
+      setRefreshing(false);
+    }
+  }, [activeTab, loadProducts, loadModifiers, loadAllCatalogProducts, loadBom, loadPricingConfig]);
+
+  // --- TAB 1 HANDLERS ---
+  async function handleToggle86(
+    targetType: "VARIANT" | "MODIFIER_OPTION",
+    targetId: string,
+    currentAvailable: boolean,
+    label: string,
+  ) {
+    if (busy86Id) return;
+    setBusy86Id(targetId);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/pos/menu/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetType,
+          targetId,
+          isAvailable: !currentAvailable,
+          ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể cập nhật trạng thái Báo hết món (86)"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice(
+        !currentAvailable
+          ? `Đã mở bán lại "${label}" trên POS & QR.`
+          : `Đã báo hết món (86) "${label}" — đồng bộ tức thì tới POS & QR.`,
+      );
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setBusy86Id(null);
+    }
+  }
+
+  function openCreateProductModal() {
+    setEditingProduct(null);
+    setProdName("");
+    setProdDesc("");
+    setProdCategoryId(categories[0]?.id ?? "__NEW__");
+    setProdNewCategory("");
+    setProdTaxCategoryId(taxCategories[0]?.id ?? "");
+    setProdStation("HOT");
+    setProdActive(true);
+    setDraftVariants([{ key: `v-${Date.now()}`, name: "Size M", sku: "", price: "35000" }]);
+    setProdFormError(null);
+    setProductModalMode("create");
+  }
+
+  function openEditProductModal(product: ProductDto) {
+    setEditingProduct(product);
+    setProdName(product.name);
+    setProdDesc(product.description ?? "");
+    setProdCategoryId(product.categoryId || categories[0]?.id || "__NEW__");
+    setProdNewCategory("");
+    setProdTaxCategoryId(product.taxCategoryId || taxCategories[0]?.id || "");
+    setProdStation(product.kitchenStation);
+    setProdActive(product.isActive);
+    setProdFormError(null);
+    setProductModalMode("edit");
+  }
+
+  async function handleSaveProduct(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!productModalMode || savingProduct) return;
+
+    const trimmedName = prodName.trim();
+    if (trimmedName.length < 2) {
+      setProdFormError("Tên sản phẩm phải có ít nhất 2 ký tự.");
+      return;
+    }
+
+    const creatingNewCat = prodCategoryId === "__NEW__" || !prodCategoryId;
+    if (creatingNewCat && !prodNewCategory.trim()) {
+      setProdFormError("Vui lòng chọn nhóm hàng hoặc nhập tên nhóm hàng mới.");
+      return;
+    }
+
+    setSavingProduct(true);
+    setProdFormError(null);
+    try {
+      if (productModalMode === "create") {
+        const parsedVariants = draftVariants.map((row) => {
+          const p = Number(row.price);
+          return {
+            name: row.name.trim() || null,
+            sku: row.sku.trim() || undefined,
+            price: Number.isFinite(p) && p >= 0 ? p : -1,
+            isActive: prodActive,
+          };
+        });
+
+        if (parsedVariants.length === 0) {
+          setProdFormError("Sản phẩm phải có ít nhất 1 biến thể.");
+          setSavingProduct(false);
+          return;
+        }
+        if (parsedVariants.some((v) => v.price < 0)) {
+          setProdFormError("Giá bán của tất cả biến thể phải là số không âm hợp lệ.");
+          setSavingProduct(false);
+          return;
+        }
+
+        const payload: Record<string, unknown> = {
+          name: trimmedName,
+          description: prodDesc.trim() || null,
+          station: prodStation,
+          isActive: prodActive,
+          variants: parsedVariants,
+          ...(creatingNewCat
+            ? { categoryName: prodNewCategory.trim() }
+            : { categoryId: prodCategoryId }),
+          ...(prodTaxCategoryId ? { taxCategoryId: prodTaxCategoryId } : {}),
+        };
+
+        const res = await fetch("/api/admin/products", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          setProdFormError(await extractError(res, "Không thể tạo sản phẩm mới"));
+          return;
+        }
+        setProductModalMode(null);
+        await reloadActiveTab();
+        setNotice(`Đã tạo sản phẩm "${trimmedName}" với ${parsedVariants.length} biến thể.`);
+      } else if (editingProduct) {
+        const payload: Record<string, unknown> = {
+          id: editingProduct.id,
+          productName: trimmedName,
+          description: prodDesc.trim() || null,
+          station: prodStation,
+          isActive: prodActive,
+          ...(creatingNewCat && prodNewCategory.trim()
+            ? { categoryName: prodNewCategory.trim() }
+            : prodCategoryId && prodCategoryId !== "__NEW__"
+              ? { categoryId: prodCategoryId }
+              : {}),
+          ...(prodTaxCategoryId ? { taxCategoryId: prodTaxCategoryId } : {}),
+        };
+
+        const res = await fetch("/api/admin/products", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          setProdFormError(await extractError(res, "Không thể cập nhật sản phẩm"));
+          return;
+        }
+        setProductModalMode(null);
+        setEditingProduct(null);
+        await reloadActiveTab();
+        setNotice(`Đã cập nhật sản phẩm "${trimmedName}".`);
+      }
+    } catch (err) {
+      setProdFormError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setSavingProduct(false);
+    }
+  }
+
+  async function handleConfirmDeleteProduct() {
+    if (!deletingProduct || deletingBusy) return;
+    setDeletingBusy(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: deletingProduct.id }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể xóa sản phẩm"));
+        return;
+      }
+      const data = (await res.json()) as { message?: string };
+      setDeletingProduct(null);
+      await reloadActiveTab();
+      setNotice(data.message || `Đã xóa sản phẩm "${deletingProduct.name}".`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối khi xóa sản phẩm.");
+    } finally {
+      setDeletingBusy(false);
+    }
+  }
+
+  async function handleAddVariantSubmit(productId: string) {
+    if (savingVariant) return;
+    const parsedPrice = Number(newVariantPrice);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setGlobalError("Giá bán biến thể phải là số không âm hợp lệ.");
+      return;
+    }
+
+    setSavingVariant(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "add_variant",
+          productId,
+          name: newVariantName.trim() || null,
+          sku: newVariantSku.trim() || undefined,
+          price: parsedPrice,
+          ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể thêm biến thể"));
+        return;
+      }
+      setAddingVariantProductId(null);
+      setNewVariantName("");
+      setNewVariantSku("");
+      setNewVariantPrice("0");
+      await reloadActiveTab();
+      setNotice("Đã thêm biến thể (Size) mới thành công.");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingVariant(false);
+    }
+  }
+
+  async function handleSaveVariantEdit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingVariant || savingVariant) return;
+    const parsedPrice = Number(editVarPrice);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setGlobalError("Giá bán biến thể không hợp lệ.");
+      return;
+    }
+
+    setSavingVariant(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_variant",
+          variantId: editingVariant.variant.id,
+          name: editVarName.trim() || null,
+          sku: editVarSku.trim() || undefined,
+          price: parsedPrice,
+          isActive: editVarActive,
+          ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể cập nhật biến thể"));
+        return;
+      }
+      setEditingVariant(null);
+      await reloadActiveTab();
+      setNotice("Đã cập nhật biến thể sản phẩm.");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingVariant(false);
+    }
+  }
+
+  async function handleDeleteVariant(variant: ProductVariantDto) {
+    if (savingVariant) return;
+    setSavingVariant(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete_variant", variantId: variant.id }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể xóa biến thể"));
+        return;
+      }
+      const data = (await res.json()) as { message?: string };
+      await reloadActiveTab();
+      setNotice(data.message || `Đã gỡ biến thể "${variant.sku}".`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingVariant(false);
+    }
+  }
+
+  function exportProductsCsv() {
+    const headers = [
+      "SKU",
+      "Tên sản phẩm",
+      "Biến thể",
+      "Nhóm hàng",
+      "Nhóm thuế",
+      "Trạm bếp",
+      "Giá bán (VND)",
+      "Trạng thái bán",
+      "Báo hết (86)",
+    ];
+    const rows = products.flatMap((p) =>
+      p.variants.map((v) => [
+        v.sku,
+        p.name,
+        v.name ?? "",
+        p.category.name,
+        p.taxCategory.name,
+        STATION_LABELS[p.kitchenStation] ?? p.kitchenStation,
+        v.price,
+        v.isActive ? "Đang bán" : "Tạm dừng",
+        v.isAvailable ? "Còn hàng" : "Hết món (86)",
+      ]),
+    );
+    const csv = buildCsv(headers, rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `thuc-don-bien-the-${getVnDateKey()}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Đã xuất ${rows.length} dòng biến thể ra tệp CSV.`);
+  }
+
+  // --- TAB 2 HANDLERS (MODIFIERS) ---
+  function openCreateGroupModal() {
+    setEditingGroup(null);
+    setGrpProductId(modifierProductFilter || allCatalogProducts[0]?.id || products[0]?.id || "");
+    setGrpName("");
+    setGrpMin("0");
+    setGrpMax("1");
+    setGroupModalMode("create");
+  }
+
+  function openEditGroupModal(group: ModifierGroupDto) {
+    setEditingGroup(group);
+    setGrpProductId(group.productId);
+    setGrpName(group.name);
+    setGrpMin(String(group.minSelect));
+    setGrpMax(String(group.maxSelect));
+    setGroupModalMode("edit");
+  }
+
+  async function handleSaveGroup(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!groupModalMode || savingGroup) return;
+    const min = Number.parseInt(grpMin, 10);
+    const max = Number.parseInt(grpMax, 10);
+    if (!grpName.trim()) {
+      setGlobalError("Tên nhóm topping không được để trống.");
+      return;
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max < 1 || min > max) {
+      setGlobalError("Giới hạn chọn không hợp lệ (0 <= tối thiểu <= tối đa, tối đa >= 1).");
+      return;
+    }
+
+    setSavingGroup(true);
+    setGlobalError(null);
+    try {
+      if (groupModalMode === "create") {
+        if (!grpProductId) {
+          setGlobalError("Vui lòng chọn sản phẩm áp dụng nhóm topping.");
+          setSavingGroup(false);
+          return;
+        }
+        const res = await fetch("/api/admin/modifiers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entity: "group",
+            productId: grpProductId,
+            name: grpName.trim(),
+            minSelect: min,
+            maxSelect: max,
+          }),
+        });
+        if (!res.ok) {
+          setGlobalError(await extractError(res, "Không thể tạo nhóm topping"));
+          return;
+        }
+        setGroupModalMode(null);
+        await reloadActiveTab();
+        setNotice(`Đã tạo nhóm topping "${grpName.trim()}".`);
+      } else if (editingGroup) {
+        const res = await fetch("/api/admin/modifiers", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entity: "group",
+            id: editingGroup.id,
+            name: grpName.trim(),
+            minSelect: min,
+            maxSelect: max,
+          }),
+        });
+        if (!res.ok) {
+          setGlobalError(await extractError(res, "Không thể cập nhật nhóm topping"));
+          return;
+        }
+        setGroupModalMode(null);
+        setEditingGroup(null);
+        await reloadActiveTab();
+        setNotice(`Đã cập nhật nhóm topping "${grpName.trim()}".`);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
+  async function handleDeleteGroup(group: ModifierGroupDto) {
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/modifiers", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entity: "group", id: group.id }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể xóa nhóm topping"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice(`Đã xóa nhóm topping "${group.name}".`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    }
+  }
+
+  function openCreateOptionModal(groupId: string) {
+    setEditingOption(null);
+    setOptionTargetGroupId(groupId);
+    setOptName("");
+    setOptExtraPrice("0");
+    setOptIsDefault(false);
+    setOptIsAvailable(true);
+    setOptMaterialId("");
+    setOptMaterialAmount("");
+    setOptionModalMode("create");
+  }
+
+  function openEditOptionModal(option: ModifierOptionDto) {
+    setEditingOption(option);
+    setOptionTargetGroupId(option.modifierGroupId);
+    setOptName(option.name);
+    setOptExtraPrice(String(option.extraPrice));
+    setOptIsDefault(option.isDefault);
+    setOptIsAvailable(option.isAvailable);
+    setOptMaterialId(option.materialId ?? "");
+    setOptMaterialAmount(option.materialAmount !== null ? String(option.materialAmount) : "");
+    setOptionModalMode("edit");
+  }
+
+  async function handleSaveOption(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!optionModalMode || savingOption) return;
+    const price = Number(optExtraPrice);
+    if (!optName.trim()) {
+      setGlobalError("Tên tùy chọn topping không được trống.");
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      setGlobalError("Giá phụ thu phải >= 0.");
+      return;
+    }
+    const hasMat = Boolean(optMaterialId);
+    const matAmount = hasMat ? Number(optMaterialAmount) : null;
+    if (hasMat && (!Number.isFinite(matAmount) || (matAmount ?? 0) <= 0)) {
+      setGlobalError("Khi liên kết nguyên liệu, định lượng trừ kho phải > 0.");
+      return;
+    }
+
+    setSavingOption(true);
+    setGlobalError(null);
+    try {
+      const payload =
+        optionModalMode === "create"
+          ? {
+              entity: "option",
+              modifierGroupId: optionTargetGroupId,
+              name: optName.trim(),
+              extraPrice: price,
+              isDefault: optIsDefault,
+              isAvailable: optIsAvailable,
+              materialId: hasMat ? optMaterialId : null,
+              materialAmount: hasMat ? matAmount : null,
+            }
+          : {
+              entity: "option",
+              id: editingOption!.id,
+              name: optName.trim(),
+              extraPrice: price,
+              isDefault: optIsDefault,
+              isAvailable: optIsAvailable,
+              materialId: hasMat ? optMaterialId : null,
+              materialAmount: hasMat ? matAmount : null,
+            };
+
+      const res = await fetch("/api/admin/modifiers", {
+        method: optionModalMode === "create" ? "POST" : "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể lưu tùy chọn topping"));
+        return;
+      }
+      setOptionModalMode(null);
+      setEditingOption(null);
+      await reloadActiveTab();
+      setNotice(`Đã lưu tùy chọn "${optName.trim()}".`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingOption(false);
+    }
+  }
+
+  async function handleDeleteOption(option: ModifierOptionDto) {
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/modifiers", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entity: "option", id: option.id }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể xóa tùy chọn topping"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice(`Đã xóa tùy chọn "${option.name}".`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    }
+  }
+
+  // --- TAB 3 HANDLERS (BOM) ---
+  const allFlattenedVariants = useMemo(() => {
+    const source = allCatalogProducts.length > 0 ? allCatalogProducts : products;
+    return source.flatMap((p) =>
+      p.variants.map((v) => ({
+        id: v.id,
+        sku: v.sku,
+        name: v.name,
+        productName: p.name,
+        categoryName: p.category.name,
+        isActive: v.isActive,
+      })),
+    );
+  }, [allCatalogProducts, products]);
+
+  const bomCountByVariant = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of bomItems) {
+      map.set(item.variantId, (map.get(item.variantId) ?? 0) + 1);
+    }
+    return map;
+  }, [bomItems]);
+
+  const filteredBomVariants = useMemo(() => {
+    const q = bomVariantSearch.trim().toLowerCase();
+    if (!q) return allFlattenedVariants;
+    return allFlattenedVariants.filter((v) =>
+      `${v.productName} ${v.name ?? ""} ${v.sku}`.toLowerCase().includes(q),
+    );
+  }, [allFlattenedVariants, bomVariantSearch]);
+
+  const selectedBomVariant = useMemo(
+    () => allFlattenedVariants.find((v) => v.id === selectedBomVariantId) ?? null,
+    [allFlattenedVariants, selectedBomVariantId],
+  );
+
+  const activeVariantBomLines = useMemo(
+    () => bomItems.filter((item) => item.variantId === selectedBomVariantId),
+    [bomItems, selectedBomVariantId],
+  );
+
+  async function handleAddBomLine(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedBomVariantId || savingBom) return;
+
+    const qty = Number(bomQuantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setGlobalError("Định lượng (BOM) phải là số lớn hơn 0.");
+      return;
+    }
+
+    if (bomEntryMode === "material" && !bomMaterialId) {
+      setGlobalError("Vui lòng chọn nguyên liệu.");
+      return;
+    }
+    if (bomEntryMode === "childVariant" && !bomChildVariantId) {
+      setGlobalError("Vui lòng chọn biến thể con (combo).");
+      return;
+    }
+
+    setSavingBom(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/bom", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          variantId: selectedBomVariantId,
+          materialId: bomEntryMode === "material" ? bomMaterialId : null,
+          childVariantId: bomEntryMode === "childVariant" ? bomChildVariantId : null,
+          quantity: qty,
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể thêm dòng định lượng"));
+        return;
+      }
+      setBomQuantity("1");
+      await reloadActiveTab();
+      setNotice("Đã thêm dòng định lượng (BOM) thành công.");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingBom(false);
+    }
+  }
+
+  async function handleDeleteBomLine(bomId: string) {
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/bom", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: bomId }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể xóa dòng định lượng"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice("Đã xóa dòng định lượng (BOM).");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    }
+  }
+
+  // --- TAB 4 HANDLERS (PRICING & TAX) ---
+  const selectedPriceBook = useMemo(
+    () => priceBooks.find((pb) => pb.id === selectedPriceBookId) ?? null,
+    [priceBooks, selectedPriceBookId],
+  );
+
+  const globalPriceMap = useMemo(() => {
+    const map = new Map<string, number>();
+    const hqBook = priceBooks.find((pb) => pb.branchId === null && pb.isActive);
+    if (hqBook) {
+      for (const e of hqBook.entries) {
+        map.set(e.variantId, e.price);
+      }
+    }
+    return map;
+  }, [priceBooks]);
+
+  const selectedBookEntryMap = useMemo(() => {
+    const map = new Map<string, PriceBookEntryDto>();
+    if (selectedPriceBook) {
+      for (const e of selectedPriceBook.entries) {
+        map.set(e.variantId, e);
+      }
+    }
+    return map;
+  }, [selectedPriceBook]);
+
+  const canEditSelectedPriceBook = selectedPriceBook
+    ? isHqAdmin || Boolean(user?.branchId && selectedPriceBook.branchId === user.branchId)
+    : false;
+
+  const filteredPricingVariants = useMemo(() => {
+    const q = priceBookSearch.trim().toLowerCase();
+    if (!q) return catalogVariants;
+    return catalogVariants.filter((v) =>
+      `${v.product.name} ${v.name ?? ""} ${v.sku}`.toLowerCase().includes(q),
+    );
+  }, [catalogVariants, priceBookSearch]);
+
+  async function handleCreateTaxCategory(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingTax || !newTaxCategoryName.trim()) return;
+    setSavingTax(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/pricing-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entity: "tax_category", name: newTaxCategoryName.trim() }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể tạo nhóm thuế"));
+        return;
+      }
+      setNewTaxCategoryName("");
+      await reloadActiveTab();
+      setNotice("Đã tạo nhóm thuế mới.");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingTax(false);
+    }
+  }
+
+  async function handleUpsertTaxRule(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingTax || !newTaxRuleRegionId || !newTaxRuleCatId) return;
+    const pct = Number(newTaxRulePct);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      setGlobalError("Thuế suất phải nằm trong khoảng 0% đến 100%.");
+      return;
+    }
+    setSavingTax(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/pricing-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entity: "tax_rule",
+          regionId: newTaxRuleRegionId,
+          taxCategoryId: newTaxRuleCatId,
+          rate: Number((pct / 100).toFixed(4)),
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể lưu quy tắc thuế"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice("Đã lưu biểu thuế suất (TaxRule).");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingTax(false);
+    }
+  }
+
+  async function handleSaveInlineTaxRule(rule: TaxRuleDto) {
+    const rawPct = taxRateDrafts[rule.id];
+    const pct = Number(rawPct);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      setGlobalError("Thuế suất phải nằm trong khoảng 0% đến 100%.");
+      return;
+    }
+    setSavingTax(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/pricing-config", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entity: "tax_rule",
+          id: rule.id,
+          rate: Number((pct / 100).toFixed(4)),
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể cập nhật thuế suất"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice(`Đã cập nhật thuế suất ${rule.region.name} · ${rule.taxCategory.name} thành ${pct}%.`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingTax(false);
+    }
+  }
+
+  async function handleCreatePriceBook(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingPriceBook || newPriceBookName.trim().length < 2) {
+      setGlobalError("Tên bảng giá tối thiểu 2 ký tự.");
+      return;
+    }
+    setSavingPriceBook(true);
+    setGlobalError(null);
+    try {
+      const targetBranchId = isHqAdmin
+        ? newPriceBookBranchId || null
+        : (user?.branchId ?? effectiveBranchId ?? null);
+
+      const res = await fetch("/api/admin/pricing-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entity: "price_book",
+          name: newPriceBookName.trim(),
+          branchId: targetBranchId,
+          isActive: true,
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể tạo bảng giá mới"));
+        return;
+      }
+      const created = (await res.json()) as { priceBook?: PriceBookDto };
+      setShowCreatePriceBook(false);
+      setNewPriceBookName("");
+      await reloadActiveTab();
+      if (created.priceBook?.id) {
+        setSelectedPriceBookId(created.priceBook.id);
+      }
+      setNotice("Đã tạo bảng giá mới thành công.");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingPriceBook(false);
+    }
+  }
+
+  async function handleSavePriceBookEntry(variantId: string) {
+    if (!selectedPriceBook || savingPriceEntryId) return;
+    const draftKey = `${selectedPriceBook.id}:${variantId}`;
+    const existingEntry = selectedBookEntryMap.get(variantId);
+    const rawVal =
+      priceEntryDrafts[draftKey] ??
+      String(existingEntry?.price ?? globalPriceMap.get(variantId) ?? 0);
+    const parsedPrice = Number(rawVal);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setGlobalError("Giá bán phải là số không âm hợp lệ.");
+      return;
+    }
+
+    setSavingPriceEntryId(variantId);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/pricing-config", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entity: "price_book_entry",
+          priceBookId: selectedPriceBook.id,
+          variantId,
+          price: parsedPrice,
+        }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể lưu giá bán"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice(`Đã cập nhật giá bán thành ${formatVnd(parsedPrice)}.`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingPriceEntryId(null);
+    }
+  }
+
+  async function handleDeletePriceBookEntry(entry: PriceBookEntryDto) {
+    if (savingPriceEntryId) return;
+    setSavingPriceEntryId(entry.variantId);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/pricing-config", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entity: "price_book_entry", id: entry.id }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể gỡ giá ghi đè chi nhánh"));
+        return;
+      }
+      await reloadActiveTab();
+      setNotice("Đã gỡ giá ghi đè chi nhánh (tự động áp dụng lại giá HQ).");
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối.");
+    } finally {
+      setSavingPriceEntryId(null);
+    }
+  }
+
+  const totalVariantsOnPage = useMemo(
+    () => products.reduce((sum, p) => sum + p.variants.length, 0),
+    [products],
+  );
+  const unavailableCountOnPage = useMemo(
+    () => products.reduce((sum, p) => sum + p.variants.filter((v) => !v.isAvailable).length, 0),
+    [products],
+  );
+
+  return (
+    <AppShell
+      title="Trung tâm Thực đơn & Master Data"
+      subtitle="Quản lý danh mục món ăn đa biến thể, nhóm Topping, định lượng NVL (BOM), bảng giá chi nhánh và biểu thuế."
+      right={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void reloadActiveTab()}
+            disabled={refreshing}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+            title="Làm mới dữ liệu"
+            aria-label="Làm mới dữ liệu thực đơn"
+          >
+            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
+          </button>
+          {activeTab === "products" && (
+            <>
+              <button
+                type="button"
+                onClick={exportProductsCsv}
+                disabled={products.length === 0}
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+              >
+                <Download size={15} />
+                Xuất CSV
+              </button>
+              <button
+                type="button"
+                onClick={openCreateProductModal}
+                disabled={!isHqAdmin}
+                title={
+                  isHqAdmin
+                    ? "Thêm sản phẩm mới"
+                    : "Chỉ Quản trị HQ (ADMIN) mới được thêm sản phẩm toàn hệ thống"
+                }
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus size={18} />
+                Thêm sản phẩm
+              </button>
+            </>
+          )}
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* 4-Tab Navigation Bar */}
+        <div
+          role="tablist"
+          aria-label="Phân hệ dữ liệu gốc thực đơn"
+          className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm"
+        >
+          {(
+            [
+              { id: "products", label: "Sản phẩm & Biến thể", icon: Package },
+              { id: "modifiers", label: "Nhóm Topping / Modifiers", icon: SlidersHorizontal },
+              { id: "bom", label: "Định lượng NVL (BOM)", icon: FlaskConical },
+              { id: "pricing", label: "Bảng giá & Thuế", icon: Tag },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-bold transition ${
+                  active
+                    ? "bg-[#0066cc] text-white shadow-sm"
+                    : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <Icon size={16} />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Single-Branch Manager Read-Only Notice */}
+        {isBranchManager && activeTab !== "pricing" && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+            <Lock size={16} className="mt-0.5 shrink-0 text-amber-700" />
+            <div>
+              Danh mục sản phẩm, nhóm topping và định lượng (BOM) toàn hệ thống thuộc quyền{" "}
+              <strong className="font-black">Quản trị HQ (ADMIN)</strong>. Quản lý chi nhánh có thể
+              bật/tắt <strong className="font-black">Báo hết món (86)</strong> ngay tại đây hoặc tùy
+              chỉnh giá bán riêng cho chi nhánh ở tab{" "}
+              <button
+                type="button"
+                onClick={() => setActiveTab("pricing")}
+                className="underline hover:text-[#0066cc]"
+              >
+                Bảng giá & Thuế
+              </button>
+              .
+            </div>
+          </div>
+        )}
+
+        {globalError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle size={18} className="shrink-0" />
+              <span>{globalError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGlobalError(null)}
+              className="rounded p-1 text-rose-700 hover:bg-rose-100"
+              aria-label="Đóng cảnh báo lỗi"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <div
+            role="status"
+            className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-[#0066cc]"
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Đóng thông báo"
+              className="rounded p-1 text-[#0066cc] hover:bg-blue-100"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {/* ==================== TAB 1: PRODUCTS & VARIANTS ==================== */}
+        {activeTab === "products" && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Tổng sản phẩm (khớp bộ lọc)
+                </div>
+                <div className="mt-2 text-2xl font-black text-slate-900">{totalProducts}</div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Biến thể trên trang này
+                </div>
+                <div className="mt-2 text-2xl font-black text-[#0066cc]">{totalVariantsOnPage}</div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Đang báo hết (86)
+                </div>
+                <div
+                  className={`mt-2 text-2xl font-black ${
+                    unavailableCountOnPage > 0 ? "text-rose-700" : "text-emerald-700"
+                  }`}
+                >
+                  {unavailableCountOnPage}
+                </div>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                setPage(1);
+                setAppliedSearch(searchInput.trim());
+              }}
+              className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                <div className="relative flex-1">
+                  <Search
+                    size={17}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                  />
+                  <input
+                    type="search"
+                    value={searchInput}
+                    onChange={(event) => setSearchInput(event.target.value)}
+                    placeholder="Tìm theo tên món, SKU, biến thể, nhóm hàng..."
+                    aria-label="Tìm kiếm sản phẩm"
+                    className="h-10 w-full rounded-lg border border-slate-300 pl-10 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={categoryFilter}
+                    aria-label="Lọc nhóm hàng"
+                    onChange={(event) => {
+                      setCategoryFilter(event.target.value);
+                      setPage(1);
+                    }}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả nhóm hàng</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={statusFilter}
+                    aria-label="Lọc trạng thái kinh doanh"
+                    onChange={(event) => {
+                      setStatusFilter(event.target.value as "" | "active" | "inactive");
+                      setPage(1);
+                    }}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả trạng thái</option>
+                    <option value="active">Đang kinh doanh</option>
+                    <option value="inactive">Tạm dừng</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="h-10 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3]"
+                  >
+                    Tìm kiếm
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {productsLoading ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-slate-600 shadow-sm">
+                <span className="inline-flex items-center gap-2 font-semibold">
+                  <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                  Đang tải danh mục sản phẩm & biến thể...
+                </span>
+              </div>
+            ) : products.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-sm font-semibold text-slate-600 shadow-sm">
+                Không có sản phẩm nào phù hợp điều kiện lọc.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {products.map((product) => {
+                  const isCollapsed = Boolean(collapsedProductIds[product.id]);
+                  const isAddingVar = addingVariantProductId === product.id;
+
+                  return (
+                    <div
+                      key={product.id}
+                      className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedProductIds((prev) => ({
+                                ...prev,
+                                [product.id]: !prev[product.id],
+                              }))
+                            }
+                            aria-label={isCollapsed ? "Mở rộng biến thể" : "Thu gọn biến thể"}
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                          >
+                            {isCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+                          </button>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-base font-black text-slate-900">
+                                {product.name}
+                              </span>
+                              <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-bold text-[#0066cc]">
+                                {product.category.name}
+                              </span>
+                              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                                {STATION_LABELS[product.kitchenStation] ?? product.kitchenStation}
+                              </span>
+                              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                                Thuế: {product.taxCategory.name}
+                              </span>
+                              <span
+                                className={`rounded px-2 py-0.5 text-xs font-bold ${
+                                  product.isActive
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {product.isActive ? "Đang bán" : "Tạm dừng"}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-xs font-medium text-slate-500">
+                              {product.variants.length} biến thể · {product.modifierGroups.length}{" "}
+                              nhóm topping
+                              {product.description ? ` · ${product.description}` : ""}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isHqAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCollapsedProductIds((prev) => ({
+                                    ...prev,
+                                    [product.id]: false,
+                                  }));
+                                  setAddingVariantProductId(isAddingVar ? null : product.id);
+                                  setNewVariantName("");
+                                  setNewVariantSku("");
+                                  setNewVariantPrice(String(product.variants[0]?.price ?? 0));
+                                }}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-[#0066cc] hover:bg-blue-100"
+                              >
+                                <Plus size={14} />
+                                Thêm biến thể (Size)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditProductModal(product)}
+                                title="Sửa sản phẩm"
+                                aria-label={`Sửa ${product.name}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                              >
+                                <Pencil size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingProduct(product)}
+                                title="Xóa sản phẩm"
+                                aria-label={`Xóa ${product.name}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {!isCollapsed && (
+                        <div className="overflow-x-auto">
+                          <table className="min-w-full text-left text-sm">
+                            <thead className="bg-white text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                              <tr>
+                                <th className="px-4 py-2 font-black">SKU</th>
+                                <th className="px-4 py-2 font-black">Biến thể / Size</th>
+                                <th className="px-4 py-2 text-right font-black">Giá hiện hành</th>
+                                <th className="px-4 py-2 font-black">Định lượng BOM</th>
+                                <th className="px-4 py-2 font-black">Báo hết món (86)</th>
+                                <th className="px-4 py-2 font-black">Trạng thái</th>
+                                <th className="px-4 py-2 text-right font-black">Thao tác</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {product.variants.map((variant) => {
+                                const bomCount = variant.bomItems?.length ?? 0;
+                                return (
+                                  <tr
+                                    key={variant.id}
+                                    className={
+                                      !variant.isAvailable
+                                        ? "bg-rose-50/40"
+                                        : "hover:bg-blue-50/30"
+                                    }
+                                  >
+                                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold text-slate-700">
+                                      {variant.sku}
+                                    </td>
+                                    <td className="whitespace-nowrap px-4 py-2.5 font-bold text-slate-900">
+                                      {variant.name || "Mặc định"}
+                                    </td>
+                                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-bold tabular-nums text-[#0066cc]">
+                                      {formatVnd(variant.price)}
+                                    </td>
+                                    <td className="whitespace-nowrap px-4 py-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedBomVariantId(variant.id);
+                                          setActiveTab("bom");
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                                      >
+                                        <Layers size={12} />
+                                        {bomCount} thành phần
+                                      </button>
+                                    </td>
+                                    <td className="whitespace-nowrap px-4 py-2.5">
+                                      <button
+                                        type="button"
+                                        disabled={busy86Id === variant.id}
+                                        onClick={() =>
+                                          void handleToggle86(
+                                            "VARIANT",
+                                            variant.id,
+                                            variant.isAvailable,
+                                            `${product.name}${variant.name ? ` (${variant.name})` : ""}`,
+                                          )
+                                        }
+                                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition disabled:opacity-50 ${
+                                          variant.isAvailable
+                                            ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                            : "bg-rose-600 text-white hover:bg-rose-700"
+                                        }`}
+                                      >
+                                        {busy86Id === variant.id ? (
+                                          <Loader2 size={12} className="animate-spin" />
+                                        ) : variant.isAvailable ? (
+                                          <CheckCircle2 size={12} />
+                                        ) : (
+                                          <Ban size={12} />
+                                        )}
+                                        {variant.isAvailable ? "Còn hàng" : "Hết món (86)"}
+                                      </button>
+                                    </td>
+                                    <td className="whitespace-nowrap px-4 py-2.5">
+                                      <span
+                                        className={`rounded px-2 py-0.5 text-xs font-bold ${
+                                          variant.isActive
+                                            ? "bg-emerald-50 text-emerald-700"
+                                            : "bg-amber-100 text-amber-800"
+                                        }`}
+                                      >
+                                        {variant.isActive ? "Đang bán" : "Tạm dừng"}
+                                      </span>
+                                    </td>
+                                    <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                                      {isHqAdmin ? (
+                                        <div className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingVariant({
+                                                productName: product.name,
+                                                variant,
+                                              });
+                                              setEditVarName(variant.name ?? "");
+                                              setEditVarSku(variant.sku);
+                                              setEditVarPrice(String(variant.price));
+                                              setEditVarActive(variant.isActive);
+                                            }}
+                                            title="Sửa biến thể"
+                                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                          >
+                                            <Pencil size={13} />
+                                          </button>
+                                          {product.variants.length > 1 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => void handleDeleteVariant(variant)}
+                                              title="Xóa biến thể"
+                                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                                            >
+                                              <Trash2 size={13} />
+                                            </button>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="text-xs font-semibold text-slate-400">
+                                          Chỉ xem
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+
+                              {isAddingVar && isHqAdmin && (
+                                <tr className="bg-blue-50/50">
+                                  <td className="px-4 py-2.5">
+                                    <input
+                                      value={newVariantSku}
+                                      onChange={(e) => setNewVariantSku(e.target.value)}
+                                      placeholder="SKU tự sinh nếu trống"
+                                      className="h-8 w-36 rounded border border-slate-300 bg-white px-2 font-mono text-xs font-semibold outline-none focus:border-[#0066cc]"
+                                    />
+                                  </td>
+                                  <td className="px-4 py-2.5">
+                                    <input
+                                      value={newVariantName}
+                                      onChange={(e) => setNewVariantName(e.target.value)}
+                                      placeholder="VD: Size L, Nóng..."
+                                      className="h-8 w-40 rounded border border-slate-300 bg-white px-2 text-xs font-semibold outline-none focus:border-[#0066cc]"
+                                    />
+                                  </td>
+                                  <td className="px-4 py-2.5 text-right">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={newVariantPrice}
+                                      onChange={(e) => setNewVariantPrice(e.target.value)}
+                                      className="h-8 w-28 rounded border border-slate-300 bg-white px-2 text-right text-xs font-semibold outline-none focus:border-[#0066cc]"
+                                    />
+                                  </td>
+                                  <td colSpan={4} className="px-4 py-2.5 text-right">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={savingVariant}
+                                        onClick={() => void handleAddVariantSubmit(product.id)}
+                                        className="inline-flex h-8 items-center gap-1 rounded bg-[#0066cc] px-3 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                                      >
+                                        {savingVariant ? (
+                                          <Loader2 size={13} className="animate-spin" />
+                                        ) : (
+                                          <Save size={13} />
+                                        )}
+                                        Lưu biến thể
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setAddingVariantProductId(null)}
+                                        className="h-8 rounded border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        Hủy
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Pagination Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-700 shadow-sm">
+              <div>
+                Trang <span className="text-slate-900">{page}</span> /{" "}
+                <span className="text-slate-900">{totalPages}</span> · Tổng{" "}
+                <span className="text-[#0066cc]">{totalProducts}</span> sản phẩm
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Số sản phẩm mỗi trang"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-bold"
+                >
+                  <option value={20}>20 / trang</option>
+                  <option value={50}>50 / trang</option>
+                  <option value={100}>100 / trang</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <ChevronLeft size={14} />
+                  Trước
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Sau
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 2: MODIFIERS / TOPPINGS ==================== */}
+        {activeTab === "modifiers" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="mod-prod-filter"
+                  className="text-xs font-bold uppercase text-slate-600"
+                >
+                  Lọc theo sản phẩm:
+                </label>
+                <select
+                  id="mod-prod-filter"
+                  value={modifierProductFilter}
+                  onChange={(e) => setModifierProductFilter(e.target.value)}
+                  className="h-10 min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                >
+                  <option value="">Tất cả sản phẩm</option>
+                  {(allCatalogProducts.length > 0 ? allCatalogProducts : products).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                disabled={!isHqAdmin}
+                onClick={openCreateGroupModal}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus size={16} />
+                Thêm nhóm Topping
+              </button>
+            </div>
+
+            {modifiersLoading ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-slate-600">
+                <span className="inline-flex items-center gap-2 font-semibold">
+                  <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                  Đang tải nhóm Topping / Modifiers...
+                </span>
+              </div>
+            ) : modifierGroups.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-sm font-semibold text-slate-600">
+                Chưa có nhóm Topping nào.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {modifierGroups.map((group) => (
+                  <div
+                    key={group.id}
+                    className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-black text-slate-900">{group.name}</span>
+                        {group.product && (
+                          <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-bold text-[#0066cc]">
+                            Món: {group.product.name}
+                          </span>
+                        )}
+                        <span className="rounded bg-slate-200/80 px-2 py-0.5 text-xs font-bold text-slate-700">
+                          Chọn: {group.minSelect} – {group.maxSelect}
+                        </span>
+                      </div>
+
+                      {isHqAdmin && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openCreateOptionModal(group.id)}
+                            className="inline-flex h-8 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-[#0066cc] hover:bg-blue-100"
+                          >
+                            <Plus size={14} />
+                            Thêm tùy chọn
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditGroupModal(group)}
+                            title="Sửa nhóm topping"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteGroup(group)}
+                            title="Xóa nhóm topping"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="min-w-full text-left text-sm">
+                        <thead className="bg-white text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                          <tr>
+                            <th className="px-4 py-2 font-black">Tùy chọn</th>
+                            <th className="px-4 py-2 text-right font-black">Phụ thu</th>
+                            <th className="px-4 py-2 font-black">Mặc định</th>
+                            <th className="px-4 py-2 font-black">Trừ kho nguyên liệu</th>
+                            <th className="px-4 py-2 font-black">Trạng thái (86)</th>
+                            <th className="px-4 py-2 text-right font-black">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {group.options.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={6}
+                                className="px-4 py-6 text-center text-xs font-semibold text-slate-500"
+                              >
+                                Nhóm chưa có tùy chọn nào.
+                              </td>
+                            </tr>
+                          ) : (
+                            group.options.map((opt) => (
+                              <tr key={opt.id} className="hover:bg-blue-50/30">
+                                <td className="whitespace-nowrap px-4 py-2.5 font-bold text-slate-900">
+                                  {opt.name}
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2.5 text-right font-bold tabular-nums text-[#0066cc]">
+                                  +{formatVnd(opt.extraPrice)}
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2.5">
+                                  {opt.isDefault ? (
+                                    <span className="rounded bg-blue-100 px-2 py-0.5 text-xs font-bold text-[#0066cc]">
+                                      Mặc định
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2.5 text-xs font-semibold text-slate-700">
+                                  {opt.material
+                                    ? `${opt.material.name} (${opt.materialAmount ?? 0} ${opt.material.unit})`
+                                    : "Không trừ kho"}
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2.5">
+                                  <button
+                                    type="button"
+                                    disabled={busy86Id === opt.id}
+                                    onClick={() =>
+                                      void handleToggle86(
+                                        "MODIFIER_OPTION",
+                                        opt.id,
+                                        opt.isAvailable,
+                                        `${group.name}: ${opt.name}`,
+                                      )
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-bold ${
+                                      opt.isAvailable
+                                        ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                        : "bg-rose-600 text-white hover:bg-rose-700"
+                                    }`}
+                                  >
+                                    {opt.isAvailable ? "Còn hàng" : "Hết (86)"}
+                                  </button>
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                                  {isHqAdmin ? (
+                                    <div className="inline-flex gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditOptionModal(opt)}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                      >
+                                        <Pencil size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteOption(opt)}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-xs text-slate-400">Chỉ xem</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 3: BOM RECIPES ==================== */}
+        {activeTab === "bom" && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_1fr]">
+            {/* Variant Picker */}
+            <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+              <div className="border-b border-slate-200 p-4">
+                <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
+                  Chọn biến thể sản phẩm
+                </h2>
+                <div className="relative mt-2.5">
+                  <Search
+                    size={15}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                  />
+                  <input
+                    type="search"
+                    value={bomVariantSearch}
+                    onChange={(e) => setBomVariantSearch(e.target.value)}
+                    placeholder="Tìm món hoặc SKU..."
+                    className="h-9 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-xs font-semibold outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+              </div>
+              <div className="max-h-[540px] divide-y divide-slate-100 overflow-y-auto">
+                {filteredBomVariants.map((v) => {
+                  const selected = v.id === selectedBomVariantId;
+                  const count = bomCountByVariant.get(v.id) ?? 0;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setSelectedBomVariantId(v.id)}
+                      className={`flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition ${
+                        selected ? "bg-blue-50 border-l-4 border-[#0066cc]" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-slate-900">
+                          {v.productName} {v.name ? `(${v.name})` : ""}
+                        </div>
+                        <div className="font-mono text-[11px] font-semibold text-slate-500">
+                          {v.sku} · {v.categoryName}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          count > 0
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Selected Variant BOM Detail & Editor */}
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <div className="text-xs font-bold uppercase text-[#0066cc]">
+                      Công thức định lượng (BOM)
+                    </div>
+                    <h2 className="text-lg font-black text-slate-900">
+                      {selectedBomVariant
+                        ? formatVariantLabel(
+                            selectedBomVariant.productName,
+                            selectedBomVariant.name,
+                            selectedBomVariant.sku,
+                          )
+                        : "Chọn một biến thể ở danh sách bên trái"}
+                    </h2>
+                  </div>
+                </div>
+
+                {bomLoading ? (
+                  <div className="py-10 text-center text-slate-600">
+                    <Loader2 size={18} className="mx-auto animate-spin text-[#0066cc]" />
+                  </div>
+                ) : !selectedBomVariant ? (
+                  <p className="py-8 text-center text-sm font-semibold text-slate-500">
+                    Chưa chọn biến thể sản phẩm.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-5">
+                    <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <table className="min-w-full text-left text-sm">
+                        <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+                          <tr>
+                            <th className="px-4 py-2.5 font-black">Loại</th>
+                            <th className="px-4 py-2.5 font-black">Thành phần</th>
+                            <th className="px-4 py-2.5 text-right font-black">Định lượng</th>
+                            <th className="px-4 py-2.5 text-right font-black">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {activeVariantBomLines.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={4}
+                                className="px-4 py-8 text-center text-xs font-semibold text-slate-500"
+                              >
+                                Biến thể này chưa được cấu hình định lượng NVL / Combo.
+                              </td>
+                            </tr>
+                          ) : (
+                            activeVariantBomLines.map((line) => (
+                              <tr key={line.id} className="hover:bg-blue-50/30">
+                                <td className="whitespace-nowrap px-4 py-2.5">
+                                  {line.material ? (
+                                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
+                                      Nguyên liệu
+                                    </span>
+                                  ) : (
+                                    <span className="rounded bg-purple-100 px-2 py-0.5 text-xs font-bold text-purple-800">
+                                      Combo / Bán thành phẩm
