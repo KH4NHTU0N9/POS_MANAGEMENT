@@ -751,3 +751,380 @@ export default function CustomersPage() {
               setFormError(null);
             }
           }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">Khách hàng</div>
+                <h2 id="customer-modal-title" className="text-xl font-black text-slate-900">
+                  {modalMode === "create" ? "Thêm khách hàng mới" : `Cập nhật: ${editingRow?.name ?? ""}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setModalMode(null);
+                  setFormError(null);
+                }}
+                aria-label="Đóng hộp thoại"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={(event) => void handleSubmit(event)} noValidate className="flex flex-col overflow-y-auto">
+              <div className="space-y-4 p-6">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                  >
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label htmlFor="cust-code" className="block text-xs font-bold uppercase text-slate-700">
+                      Mã khách <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="cust-code"
+                      required
+                      value={formCode}
+                      onChange={(e) => setFormCode(e.target.value)}
+                      placeholder="KH001"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cust-name" className="block text-xs font-bold uppercase text-slate-700">
+                      Tên khách hàng <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      id="cust-name"
+                      required
+                      value={formName}
+                      onChange={(e) => setFormName(e.target.value)}
+                      placeholder="Nguyễn Minh Anh"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cust-phone" className="block text-xs font-bold uppercase text-slate-700">
+                      Số điện thoại
+                    </label>
+                    <input
+                      id="cust-phone"
+                      value={formPhone}
+                      onChange={(e) => setFormPhone(e.target.value)}
+                      placeholder="0901000001"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cust-group" className="block text-xs font-bold uppercase text-slate-700">
+                      Nhóm khách
+                    </label>
+                    <select
+                      id="cust-group"
+                      value={formGroup}
+                      onChange={(e) => setFormGroup(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      {GROUPS.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="cust-points" className="block text-xs font-bold uppercase text-slate-700">
+                      Điểm tích lũy
+                    </label>
+                    <input
+                      id="cust-points"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={formPoints}
+                      onChange={(e) => setFormPoints(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cust-debt" className="block text-xs font-bold uppercase text-slate-700">
+                      Công nợ (VND)
+                    </label>
+                    <input
+                      id="cust-debt"
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={formDebt}
+                      onChange={(e) => setFormDebt(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label htmlFor="cust-status" className="block text-xs font-bold uppercase text-slate-700">
+                      Trạng thái
+                    </label>
+                    <select
+                      id="cust-status"
+                      value={formStatus}
+                      onChange={(e) => setFormStatus(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      {STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {editFinancialChanged && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5">
+                    <label htmlFor="cust-reason" className="block text-xs font-black uppercase text-amber-900">
+                      Lý do điều chỉnh điểm / công nợ <span className="text-rose-600">* (Bắt buộc)</span>
+                    </label>
+                    <p className="mt-0.5 text-xs font-medium text-amber-800">
+                      Hệ thống ghi nhận nhật ký kiểm toán. Nếu giảm công nợ, phiếu thu &amp; bút toán TK 1111/131 sẽ được tạo tự động.
+                    </p>
+                    <input
+                      id="cust-reason"
+                      required
+                      value={formReason}
+                      onChange={(e) => setFormReason(e.target.value)}
+                      placeholder="VD: Đối soát công nợ cuối tháng / Cộng điểm bù lỗi POS"
+                      className="mt-2 h-10 w-full rounded-lg border border-amber-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-6 py-4">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setModalMode(null);
+                    setFormError(null);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-5 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                  {saving ? "Đang lưu..." : "Lưu khách hàng"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {settlingRow && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settle-debt-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !settling) {
+              setSettlingRow(null);
+              setSettleError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <div className="text-xs font-bold uppercase text-emerald-700">Thu hồi công nợ</div>
+                <h2 id="settle-debt-title" className="text-lg font-black text-slate-900">
+                  {settlingRow.name} ({settlingRow.code})
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={settling}
+                onClick={() => {
+                  setSettlingRow(null);
+                  setSettleError(null);
+                }}
+                aria-label="Đóng hộp thoại thu công nợ"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={(event) => void handleSettleDebt(event)} noValidate>
+              <div className="space-y-3.5 p-5">
+                <div className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                  Dư nợ hiện tại: <strong className="text-sm font-black">{formatVnd(settlingRow.debt)}</strong>
+                </div>
+
+                {settleError && (
+                  <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                    {settleError}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="settle-amount" className="block text-xs font-bold uppercase text-slate-700">
+                    Số tiền thu (VND) <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="settle-amount"
+                    type="number"
+                    min={1}
+                    max={settlingRow.debt}
+                    step={1000}
+                    required
+                    value={settleAmount}
+                    onChange={(e) => setSettleAmount(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="settle-method" className="block text-xs font-bold uppercase text-slate-700">
+                    Hình thức thu
+                  </label>
+                  <select
+                    id="settle-method"
+                    value={settleMethod}
+                    onChange={(e) => setSettleMethod(e.target.value as typeof settleMethod)}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="CASH">Tiền mặt (TK 1111)</option>
+                    <option value="TRANSFER">Chuyển khoản (TK 1121)</option>
+                    <option value="VIETQR">VietQR (TK 1121)</option>
+                    <option value="CARD">Thẻ (TK 1121)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="settle-reason" className="block text-xs font-bold uppercase text-slate-700">
+                    Diễn giải / Lý do <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="settle-reason"
+                    required
+                    value={settleReason}
+                    onChange={(e) => setSettleReason(e.target.value)}
+                    placeholder="VD: Khách chuyển khoản tất toán công nợ"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+                <button
+                  type="button"
+                  disabled={settling}
+                  onClick={() => {
+                    setSettlingRow(null);
+                    setSettleError(null);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={settling}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {settling ? <Loader2 size={16} className="animate-spin" /> : <HandCoins size={16} />}
+                  {settling ? "Đang ghi sổ..." : "Xác nhận thu nợ"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deletingRow && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="customer-delete-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deleting) {
+              setDeletingRow(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="customer-delete-title" className="text-lg font-black text-slate-900">
+                Xác nhận xóa khách hàng
+              </h2>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingRow(null);
+                  setDeleteError(null);
+                }}
+                aria-label="Đóng hộp thoại"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-sm text-slate-700">
+              <p>
+                Bạn có chắc chắn muốn xóa khách hàng{" "}
+                <strong className="font-black text-slate-900">
+                  {deletingRow.name} ({deletingRow.code})
+                </strong>
+                ?
+              </p>
+              {deleteError && (
+                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingRow(null);
+                  setDeleteError(null);
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleting && <Loader2 size={16} className="animate-spin" />}
+                {deleting ? "Đang xóa..." : "Xác nhận xóa"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
