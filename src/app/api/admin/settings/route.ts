@@ -158,3 +158,210 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const guard = await requirePermission("settings.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, CreateSettingSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const requestedBranchId = parsed.data.branchId ?? url.searchParams.get("branchId");
+  const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+  if (!branchScope.ok) return branchScope.response;
+
+  const data = parsed.data;
+  const parsedStatusEnabled = parseEnabledFromStatus(data.status);
+  if (data.status !== undefined && parsedStatusEnabled === undefined) {
+    return Response.json({ error: "Trạng thái phải là Bật hoặc Tắt" }, { status: 400 });
+  }
+  const enabled = data.enabled ?? parsedStatusEnabled ?? true;
+  const ipAddress = getClientIp(request);
+
+  try {
+    const row = await prisma.$transaction(async (tx) => {
+      let settingKey = data.key && data.key.length > 0 ? data.key : undefined;
+      if (!settingKey) {
+        const baseKey = slugifySettingKey(data.group, data.name);
+        const existingWithKey = await tx.branchSetting.findUnique({
+          where: { branchId_key: { branchId: branchScope.branchId, key: baseKey } },
+          select: { id: true },
+        });
+        settingKey = existingWithKey
+          ? `${baseKey.slice(0, 70)}_${crypto.randomBytes(2).toString("hex")}`
+          : baseKey;
+      }
+
+      if (isAdminOnlySettingKey(settingKey) && auth.role !== Role.ADMIN) {
+        throw new ApiHttpError(
+          403,
+          `Thiết lập nhạy cảm "${settingKey}" chỉ được phép cấu hình bởi Quản trị viên HQ (ADMIN)`,
+        );
+      }
+
+      const created = await tx.branchSetting.create({
+        data: {
+          branchId: branchScope.branchId,
+          key: settingKey,
+          group: data.group,
+          name: data.name,
+          value: data.value ?? "",
+          enabled,
+        },
+      });
+
+      const serialized = serializeSetting(created);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "settings.create",
+          entity: "BranchSetting",
+          entityId: created.id,
+          newValue: toAuditJson(serialized),
+          ipAddress,
+        },
+      });
+
+      return serialized;
+    });
+
+    return Response.json({ row }, { status: 201 });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.settings.POST");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("settings.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, UpdateSettingSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const requestedBranchId = parsed.data.branchId ?? url.searchParams.get("branchId");
+  const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+  if (!branchScope.ok) return branchScope.response;
+
+  const data = parsed.data;
+  const parsedStatusEnabled = parseEnabledFromStatus(data.status);
+  if (data.status !== undefined && parsedStatusEnabled === undefined) {
+    return Response.json({ error: "Trạng thái phải là Bật hoặc Tắt" }, { status: 400 });
+  }
+  const nextEnabled = data.enabled ?? parsedStatusEnabled;
+  const ipAddress = getClientIp(request);
+
+  try {
+    const row = await prisma.$transaction(async (tx) => {
+      const existing = await tx.branchSetting.findFirst({
+        where: { id: data.id, branchId: branchScope.branchId },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy thiết lập trong chi nhánh này");
+      }
+
+      if (
+        (isAdminOnlySettingKey(existing.key) ||
+          (data.key !== undefined && isAdminOnlySettingKey(data.key))) &&
+        auth.role !== Role.ADMIN
+      ) {
+        throw new ApiHttpError(
+          403,
+          `Chỉ Quản trị viên HQ (ADMIN) mới có quyền thay đổi thiết lập bảo mật/thuế/kho "${existing.key}"`,
+        );
+      }
+
+      const updated = await tx.branchSetting.update({
+        where: { id: existing.id },
+        data: {
+          ...(data.key !== undefined ? { key: data.key } : {}),
+          ...(data.group !== undefined ? { group: data.group } : {}),
+          ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.value !== undefined ? { value: data.value } : {}),
+          ...(nextEnabled !== undefined ? { enabled: nextEnabled } : {}),
+        },
+      });
+
+      const oldSerialized = serializeSetting(existing);
+      const newSerialized = serializeSetting(updated);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "settings.update",
+          entity: "BranchSetting",
+          entityId: updated.id,
+          oldValue: toAuditJson(oldSerialized),
+          newValue: toAuditJson(newSerialized),
+          ipAddress,
+        },
+      });
+
+      return newSerialized;
+    });
+
+    return Response.json({ row });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.settings.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("settings.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(auth, url.searchParams.get("branchId"));
+  if (!branchScope.ok) return branchScope.response;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteSettingSchema, (u) => {
+    const id = u.searchParams.get("id");
+    return id ? { id } : undefined;
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.branchSetting.findFirst({
+        where: { id, branchId: branchScope.branchId },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy thiết lập trong chi nhánh này");
+      }
+
+      if (isAdminOnlySettingKey(existing.key) && auth.role !== Role.ADMIN) {
+        throw new ApiHttpError(
+          403,
+          `Chỉ Quản trị viên HQ (ADMIN) mới có quyền xóa thiết lập nhạy cảm "${existing.key}"`,
+        );
+      }
+
+      await tx.branchSetting.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "settings.delete",
+          entity: "BranchSetting",
+          entityId: existing.id,
+          oldValue: toAuditJson(serializeSetting(existing)),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, id });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.settings.DELETE");
+  }
+}
