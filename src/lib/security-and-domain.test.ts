@@ -510,3 +510,309 @@ describe("Promotion evaluation rules & stacking (promotions.ts)", () => {
   });
 });
 
+describe("Vietnam timezone date keys & number formatting (format.ts)", () => {
+  it("keeps VN date key on 2026-11-26 at 2026-11-26T00:30:00+07:00 (2026-11-25T17:30:00Z)", () => {
+    const vnEarlyMorningFromUtc = new Date("2026-11-25T17:30:00.000Z");
+    const vnEarlyMorningFromOffset = new Date("2026-11-26T00:30:00+07:00");
+
+    expect(vnEarlyMorningFromUtc.getTime()).toBe(vnEarlyMorningFromOffset.getTime());
+    expect(getVnDateKey(vnEarlyMorningFromUtc)).toBe("2026-11-26");
+    expect(getVnDateKey("2026-11-26T00:30:00+07:00")).toBe("2026-11-26");
+
+    const todayStart = getVnRangeStart("today", vnEarlyMorningFromUtc);
+    expect(todayStart.toISOString()).toBe("2026-11-25T17:00:00.000Z");
+    expect(getVnDateKey(todayStart)).toBe("2026-11-26");
+
+    const sevenDayStart = getVnRangeStart("7d", vnEarlyMorningFromUtc);
+    expect(sevenDayStart.toISOString()).toBe("2026-11-19T17:00:00.000Z");
+    expect(getVnDateKey(sevenDayStart)).toBe("2026-11-20");
+
+    const thirtyDayStart = getVnRangeStart("30d", vnEarlyMorningFromUtc);
+    expect(thirtyDayStart.toISOString()).toBe("2026-10-27T17:00:00.000Z");
+    expect(getVnDateKey(thirtyDayStart)).toBe("2026-10-28");
+  });
+
+  it("handles 1ms before VN midnight without advancing day prematurely", () => {
+    const justBeforeMidnightVn = new Date("2026-11-25T16:59:59.999Z"); // 23:59:59.999+07:00
+    expect(getVnDateKey(justBeforeMidnightVn)).toBe("2026-11-25");
+    expect(getVnRangeStart("today", justBeforeMidnightVn).toISOString()).toBe(
+      "2026-11-24T17:00:00.000Z",
+    );
+  });
+
+  it("converts edge numeric values and formats VND cleanly", () => {
+    expect(toNumber(BigInt(50000))).toBe(50000);
+    expect(toNumber({ toString: () => "12500.5" })).toBe(12500.5);
+    expect(toNumber({ toNumber: () => { throw new Error("boom"); } }, 7)).toBe(7);
+    expect(toNumber(Number.NaN, 42)).toBe(42);
+    expect(toNumber(Number.POSITIVE_INFINITY, 0)).toBe(0);
+    expect(toNumber("   ", 5)).toBe(5);
+    expect(toNumber({}, 3)).toBe(3);
+
+    expect(formatVnd(125000)).toBe("125.000 đ");
+    expect(formatVnd(-0)).toBe("0 đ");
+    expect(formatVnd(-15000)).toBe("-15.000 đ");
+  });
+});
+
+describe("RBAC permissions & role escalation boundaries (rbac.ts & policy.ts)", () => {
+  it("grants CHEF order.read, kds.write, and menu.86, but denies order.write, checkout, and admin scopes", () => {
+    expect(can(Role.CHEF, "order.read")).toBe(true);
+    expect(can(Role.CHEF, "kds.write")).toBe(true);
+    expect(can(Role.CHEF, "menu.86")).toBe(true);
+    expect(can(Role.CHEF, "order.write")).toBe(false);
+    expect(can(Role.CHEF, "order.checkout")).toBe(false);
+    expect(can(Role.CHEF, "report.read")).toBe(false);
+    expect(can(Role.CHEF, "inventory.read")).toBe(false);
+    expect(can(Role.CHEF, "staff.write")).toBe(false);
+    expect(listPermissions(Role.CHEF)).toEqual(["order.read", "kds.write", "menu.86"]);
+  });
+
+  it("restricts WAITER from order.checkout, discount.override, shift.manage, and overrides", () => {
+    expect(can(Role.WAITER, "menu.read")).toBe(true);
+    expect(can(Role.WAITER, "table.read")).toBe(true);
+    expect(can(Role.WAITER, "order.read")).toBe(true);
+    expect(can(Role.WAITER, "order.write")).toBe(true);
+    expect(can(Role.WAITER, "order.checkout")).toBe(false);
+    expect(can(Role.WAITER, "discount.override")).toBe(false);
+    expect(can(Role.WAITER, "price.override")).toBe(false);
+    expect(can(Role.WAITER, "shift.manage")).toBe(false);
+    expect(can(Role.WAITER, "drawer.open_no_sale")).toBe(false);
+    expect(can(Role.WAITER, "override.approve")).toBe(false);
+  });
+
+  it("grants CASHIER checkout and shift.manage but denies overrides, refunds, drawer no-sale, and admin scopes", () => {
+    expect(can(Role.CASHIER, "menu.read")).toBe(true);
+    expect(can(Role.CASHIER, "table.read")).toBe(true);
+    expect(can(Role.CASHIER, "order.read")).toBe(true);
+    expect(can(Role.CASHIER, "order.write")).toBe(true);
+    expect(can(Role.CASHIER, "order.checkout")).toBe(true);
+    expect(can(Role.CASHIER, "shift.manage")).toBe(true);
+    expect(can(Role.CASHIER, "customer.read")).toBe(true);
+    expect(can(Role.CASHIER, "customer.write")).toBe(true);
+
+    expect(can(Role.CASHIER, "discount.override")).toBe(false);
+    expect(can(Role.CASHIER, "price.override")).toBe(false);
+    expect(can(Role.CASHIER, "payment.refund")).toBe(false);
+    expect(can(Role.CASHIER, "drawer.open_no_sale")).toBe(false);
+    expect(can(Role.CASHIER, "override.approve")).toBe(false);
+    expect(can(Role.CASHIER, "order.cancel_paid")).toBe(false);
+    expect(can(Role.CASHIER, "audit.read")).toBe(false);
+    expect(can(Role.CASHIER, "report.read")).toBe(false);
+    expect(can(Role.CASHIER, "inventory.read")).toBe(false);
+    expect(can(Role.CASHIER, "inventory.write")).toBe(false);
+    expect(can(Role.CASHIER, "staff.read")).toBe(false);
+    expect(can(Role.CASHIER, "admin.read")).toBe(false);
+  });
+
+  it("grants MANAGER operational overrides & refunds, while reserving admin.write and order.cancel_paid for ADMIN", () => {
+    expect(can(Role.MANAGER, "order.checkout")).toBe(true);
+    expect(can(Role.MANAGER, "discount.override")).toBe(true);
+    expect(can(Role.MANAGER, "price.override")).toBe(true);
+    expect(can(Role.MANAGER, "payment.refund")).toBe(true);
+    expect(can(Role.MANAGER, "override.approve")).toBe(true);
+    expect(can(Role.MANAGER, "drawer.open_no_sale")).toBe(true);
+    expect(can(Role.MANAGER, "shift.manage")).toBe(true);
+    expect(can(Role.MANAGER, "audit.read")).toBe(true);
+    expect(can(Role.MANAGER, "menu.86")).toBe(true);
+    expect(can(Role.MANAGER, "admin.write")).toBe(false);
+    expect(can(Role.MANAGER, "order.cancel_paid")).toBe(false);
+
+    expect(can(Role.ADMIN, "admin.write")).toBe(true);
+    expect(can(Role.ADMIN, "order.cancel_paid")).toBe(true);
+    expect(can(Role.ADMIN, "override.approve")).toBe(true);
+    expect(can(Role.ADMIN, "audit.read")).toBe(true);
+    expect(can(Role.ADMIN, "drawer.open_no_sale")).toBe(true);
+    expect(can(Role.ADMIN, "shift.manage")).toBe(true);
+    expect(can(Role.ADMIN, "menu.86")).toBe(true);
+    expect(can(Role.ADMIN, "order.checkout")).toBe(true);
+  });
+
+  it("enforces canAssignRole privilege escalation boundaries", () => {
+    expect(canAssignRole("MANAGER", "ADMIN")).toBe(false);
+    expect(canAssignRole("MANAGER", "MANAGER")).toBe(false);
+    expect(canAssignRole("MANAGER", "CASHIER")).toBe(true);
+    expect(canAssignRole("MANAGER", "WAITER")).toBe(true);
+    expect(canAssignRole("MANAGER", "CHEF")).toBe(true);
+
+    expect(canAssignRole("ADMIN", "ADMIN")).toBe(true);
+    expect(canAssignRole("ADMIN", "MANAGER")).toBe(true);
+    expect(canAssignRole("CASHIER", "WAITER")).toBe(false);
+    expect(canAssignRole("CHEF", "CHEF")).toBe(false);
+  });
+});
+
+describe("Trusted-proxy IP extraction & dual-key rate limiting (rate-limit.ts)", () => {
+  const originalTrustedProxies = process.env["TRUSTED_PROXY_CIDRS"];
+
+  afterEach(() => {
+    if (originalTrustedProxies === undefined) {
+      delete process.env["TRUSTED_PROXY_CIDRS"];
+    } else {
+      process.env["TRUSTED_PROXY_CIDRS"] = originalTrustedProxies;
+    }
+    resetRateLimit();
+  });
+
+  it("ignores spoofed X-Forwarded-For and X-Real-IP completely when TRUSTED_PROXY_CIDRS is unset", () => {
+    delete process.env["TRUSTED_PROXY_CIDRS"];
+
+    const reqA = new Request("http://localhost/api/auth/pos/login", {
+      headers: {
+        "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+        "x-real-ip": "9.9.9.9",
+      },
+    });
+    const reqB = new Request("http://localhost/api/auth/pos/login", {
+      headers: {
+        "x-forwarded-for": "198.51.100.77",
+      },
+    });
+
+    expect(getClientIp(reqA)).toBe("direct-client");
+    expect(getClientIp(reqB)).toBe("direct-client");
+    expect(getClientIp(reqA, "203.0.113.15")).toBe("203.0.113.15");
+  });
+
+  it("extracts rightmost untrusted IP from X-Forwarded-For only when behind TRUSTED_PROXY_CIDRS", () => {
+    process.env["TRUSTED_PROXY_CIDRS"] = "127.0.0.1/32, 10.0.0.0/8, 2001:db8::/32";
+
+    // Spoofed leftmost IP (6.6.6.6) is ignored; rightmost hop outside trusted CIDRs (203.0.113.50) wins
+    const proxiedReq = new Request("http://localhost/api/auth/pos/login", {
+      headers: {
+        "x-forwarded-for": "6.6.6.6, 203.0.113.50, 10.1.2.3",
+      },
+    });
+    expect(getClientIp(proxiedReq, "127.0.0.1")).toBe("203.0.113.50");
+    // Dual-stack IPv4-mapped IPv6 peer matches IPv4 CIDR
+    expect(getClientIp(proxiedReq, "::ffff:127.0.0.1")).toBe("203.0.113.50");
+    // Next.js App Router without socket peerIp still strips trusted proxy hops right-to-left
+    expect(getClientIp(proxiedReq)).toBe("203.0.113.50");
+
+    // Untrusted peerIp MUST NOT be allowed to spoof X-Forwarded-For
+    expect(getClientIp(proxiedReq, "198.51.100.9")).toBe("198.51.100.9");
+
+    // IPv6 trusted CIDR support
+    const ipv6Req = new Request("http://localhost/api/auth/pos/login", {
+      headers: {
+        "x-forwarded-for": "2001:db8::1234, 2606:4700::1, 2001:db8::5",
+      },
+    });
+    expect(getClientIp(ipv6Req)).toBe("2606:4700::1");
+
+    // Malformed rightmost X-Forwarded-For token fails closed
+    const injectedReq = new Request("http://localhost/api/auth/pos/login", {
+      headers: {
+        "x-forwarded-for": "203.0.113.50, invalid-hop",
+      },
+    });
+    expect(getClientIp(injectedReq, "127.0.0.1")).toBe("127.0.0.1");
+  });
+
+  it("enforces dual-key rate limits independently across both IP and identifier", async () => {
+    // 1. Identifier limit blocks distributed brute force across rotating IPs
+    for (let i = 0; i < 3; i += 1) {
+      const res = await checkDualKeyRateLimit({
+        route: "auth:pos",
+        ip: `203.0.113.${i + 1}`,
+        identifier: "0900000001",
+        maxIp: 10,
+        maxIdentifier: 3,
+        windowMs: 60_000,
+      });
+      expect(res.allowed).toBe(true);
+    }
+    const idBlocked = await checkDualKeyRateLimit({
+      route: "auth:pos",
+      ip: "203.0.113.99",
+      identifier: "0900000001",
+      maxIp: 10,
+      maxIdentifier: 3,
+      windowMs: 60_000,
+    });
+    expect(idBlocked.allowed).toBe(false);
+    expect(idBlocked.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+
+    // 2. IP limit blocks credential spraying across distinct identifiers without burning victim quota
+    for (let i = 0; i < 2; i += 1) {
+      const res = await checkDualKeyRateLimit({
+        route: "auth:admin",
+        ip: "198.51.100.5",
+        identifier: `user${i}@example.com`,
+        maxIp: 2,
+        maxIdentifier: 5,
+        windowMs: 60_000,
+      });
+      expect(res.allowed).toBe(true);
+    }
+    const ipBlocked = await checkDualKeyRateLimit({
+      route: "auth:admin",
+      ip: "198.51.100.5",
+      identifier: "victim@example.com",
+      maxIp: 2,
+      maxIdentifier: 5,
+      windowMs: 60_000,
+    });
+    expect(ipBlocked.allowed).toBe(false);
+
+    // Victim's own identifier from a clean IP still has full remaining quota
+    const victimClean = await checkDualKeyRateLimit({
+      route: "auth:admin",
+      ip: "198.51.100.200",
+      identifier: "victim@example.com",
+      maxIp: 2,
+      maxIdentifier: 5,
+      windowMs: 60_000,
+    });
+    expect(victimClean.allowed).toBe(true);
+  });
+});
+
+describe("JWT secret hardening (jwt.ts)", () => {
+  it("rejects missing or short AUTH_SECRET in non-test runtimes and allows test-only fallback in Vitest", () => {
+    const prevSecret = process.env["AUTH_SECRET"];
+    const prevVitest = process.env["VITEST"];
+    const prevNodeEnv = process.env["NODE_ENV"];
+    const env = process.env as Record<string, string | undefined>;
+
+    try {
+      // Development without AUTH_SECRET must throw (no dev fallback secret)
+      delete env["AUTH_SECRET"];
+      delete env["VITEST"];
+      env["NODE_ENV"] = "development";
+      expect(() => getAuthSecretString()).toThrow(/AUTH_SECRET/i);
+
+      // Development with short AUTH_SECRET (< 32 chars) must throw
+      env["AUTH_SECRET"] = "too-short-secret";
+      expect(() => getAuthSecretString()).toThrow(/AUTH_SECRET/i);
+
+      // Production without AUTH_SECRET must throw
+      delete env["AUTH_SECRET"];
+      env["NODE_ENV"] = "production";
+      expect(() => getAuthSecretString()).toThrow(/AUTH_SECRET/i);
+
+      // Valid >= 32-char secret succeeds in both development and production
+      const strongSecret = "0123456789abcdef0123456789abcdef";
+      env["AUTH_SECRET"] = strongSecret;
+      expect(getAuthSecretString()).toBe(strongSecret);
+      env["NODE_ENV"] = "development";
+      expect(getAuthSecretString()).toBe(strongSecret);
+
+      // Test-only fallback works ONLY when VITEST === "true" or NODE_ENV === "test"
+      delete env["AUTH_SECRET"];
+      env["NODE_ENV"] = "test";
+      expect(getAuthSecretString().length).toBeGreaterThanOrEqual(32);
+
+      env["NODE_ENV"] = "development";
+      env["VITEST"] = "true";
+      expect(getAuthSecretString().length).toBeGreaterThanOrEqual(32);
+    } finally {
+      if (prevSecret === undefined) delete env["AUTH_SECRET"];
+      else env["AUTH_SECRET"] = prevSecret;
+      if (prevVitest === undefined) delete env["VITEST"];
+      else env["VITEST"] = prevVitest;
+      if (prevNodeEnv === undefined) delete env["NODE_ENV"];
+      else env["NODE_ENV"] = prevNodeEnv;
+    }
+  });
+});
