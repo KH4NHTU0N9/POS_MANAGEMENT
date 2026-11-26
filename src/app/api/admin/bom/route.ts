@@ -208,3 +208,221 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseJsonBody(request, CreateBomSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { variantId, quantity } = parsed.data;
+  const materialId = parsed.data.materialId ?? null;
+  const childVariantId = parsed.data.childVariantId ?? null;
+
+  const hasMaterial = Boolean(materialId);
+  const hasChildVariant = Boolean(childVariantId);
+  if (hasMaterial === hasChildVariant) {
+    return Response.json(
+      {
+        error:
+          "Mỗi dòng định lượng phải chọn duy nhất một Nguyên liệu (materialId) HOẶC một Biến thể con (childVariantId).",
+        code: "BOM_XOR_REQUIRED",
+      },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const parentVariant = await tx.productVariant.findUnique({
+        where: { id: variantId },
+        select: { id: true, sku: true },
+      });
+      if (!parentVariant) {
+        throw new ApiHttpError(404, "Không tìm thấy biến thể sản phẩm");
+      }
+
+      if (materialId) {
+        const material = await tx.material.findUnique({
+          where: { id: materialId },
+          select: { id: true, name: true },
+        });
+        if (!material) {
+          throw new ApiHttpError(404, "Không tìm thấy nguyên liệu");
+        }
+
+        const duplicate = await tx.bOM.findFirst({
+          where: { variantId, materialId },
+          select: { id: true },
+        });
+        if (duplicate) {
+          throw new ApiHttpError(
+            409,
+            `Nguyên liệu "${material.name}" đã có trong định lượng của biến thể này. Hãy sửa hoặc xóa dòng cũ.`,
+          );
+        }
+      }
+
+      if (childVariantId) {
+        const childVariant = await tx.productVariant.findUnique({
+          where: { id: childVariantId },
+          select: { id: true, sku: true },
+        });
+        if (!childVariant) {
+          throw new ApiHttpError(404, "Không tìm thấy biến thể con (combo)");
+        }
+
+        const duplicate = await tx.bOM.findFirst({
+          where: { variantId, childVariantId },
+          select: { id: true },
+        });
+        if (duplicate) {
+          throw new ApiHttpError(
+            409,
+            `Biến thể con "${childVariant.sku}" đã có trong định lượng combo này.`,
+          );
+        }
+
+        await assertNoBomCycleAndDepth(tx, variantId, childVariantId);
+      }
+
+      const bom = await tx.bOM.create({
+        data: {
+          variantId,
+          materialId,
+          childVariantId,
+          quantity: Number(quantity.toFixed(4)),
+        },
+        include: BOM_INCLUDE,
+      });
+
+      const serialized = serializeBom(bom);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: auth.branchId,
+          userId: auth.userId,
+          action: "bom.create",
+          entity: "BOM",
+          entityId: bom.id,
+          newValue: toAuditJson(serialized),
+          ipAddress,
+        },
+      });
+
+      return serialized;
+    });
+
+    return Response.json({ item: created }, { status: 201 });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.bom.POST");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseJsonBody(request, UpdateBomSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id, quantity } = parsed.data;
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const existing = await tx.bOM.findUnique({
+        where: { id },
+        include: BOM_INCLUDE,
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy dòng định lượng (BOM)");
+      }
+
+      const next = await tx.bOM.update({
+        where: { id },
+        data: { quantity: Number(quantity.toFixed(4)) },
+        include: BOM_INCLUDE,
+      });
+
+      const oldSerialized = serializeBom(existing);
+      const newSerialized = serializeBom(next);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: auth.branchId,
+          userId: auth.userId,
+          action: "bom.update",
+          entity: "BOM",
+          entityId: next.id,
+          oldValue: toAuditJson(oldSerialized),
+          newValue: toAuditJson(newSerialized),
+          ipAddress,
+        },
+      });
+
+      return newSerialized;
+    });
+
+    return Response.json({ item: updated });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.bom.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("menu.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const hqError = requireHqAdmin(auth.role);
+  if (hqError) return hqError;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteBomSchema, (url) => {
+    const id = url.searchParams.get("id");
+    return id ? { id } : undefined;
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.bOM.findUnique({
+        where: { id },
+        include: BOM_INCLUDE,
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy dòng định lượng cần xóa");
+      }
+
+      await tx.bOM.delete({ where: { id } });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: auth.branchId,
+          userId: auth.userId,
+          action: "bom.delete",
+          entity: "BOM",
+          entityId: existing.id,
+          oldValue: toAuditJson(serializeBom(existing)),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, id });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.bom.DELETE");
+  }
+}
