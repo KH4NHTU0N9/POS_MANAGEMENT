@@ -1,44 +1,87 @@
+import { Prisma, Role, SaleChannel } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
-import { PayStatus } from "@prisma/client";
+import { getVnDateKey, getVnRangeStart, toNumber } from "@/lib/format";
+import {
+  handleAdminApiError,
+  parseRangeParam,
+  parseTake,
+  resolveScopedBranchId,
+} from "@/app/api/admin/_helpers";
 
 export const runtime = "nodejs";
 
-export async function GET() {
-  const guard = await requirePermission("report.read");
-  if (!guard.ok) return guard.response;
-  const auth = guard.auth;
-  if (!auth.branchId) return Response.json({ error: "Branch not selected" }, { status: 400 });
+const VN_TIMEZONE = "Asia/Ho_Chi_Minh";
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const NEAR_EXPIRY_DAYS = 14;
 
-  const orders = await prisma.order.findMany({
-    where: { branchId: auth.branchId },
-    select: { id: true, totalAmount: true, paymentStatus: true },
-  });
+function parseChannelFilter(raw: string | null): SaleChannel | "ALL" | null {
+  if (!raw) return "ALL";
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "Tất cả") return "ALL";
+  if (trimmed === "Tại quán") return SaleChannel.DINE_IN;
+  if (trimmed === "Mang đi") return SaleChannel.TAKE_AWAY;
+  if (trimmed === "Giao hàng") return SaleChannel.DELIVERY;
 
-  const revenue = orders.reduce((s, o) => s + o.totalAmount, 0);
-  const paidOrders = orders.filter((o) => o.paymentStatus === PayStatus.PAID).length;
-
-  const items = await prisma.orderItem.findMany({
-    where: { order: { branchId: auth.branchId } },
-    include: { variant: { include: { product: true, priceEntries: true } } },
-  });
-
-  const byProduct = new Map<string, { name: string; qty: number; amount: number }>();
-  for (const it of items) {
-    const key = it.variant.productId;
-    const cur = byProduct.get(key) ?? { name: it.variant.product.name, qty: 0, amount: 0 };
-    cur.qty += it.quantity;
-    cur.amount += it.quantity * (it.variant.priceEntries[0]?.price ?? 0); 
-    byProduct.set(key, cur);
-  }
-  const topItems = [...byProduct.values()].sort((a, b) => b.amount - a.amount).slice(0, 10);
-
-  return Response.json({
-    summary: {
-      revenue,
-      orders: orders.length,
-      paidOrders,
-      topItems,
-    },
-  });
+  const upper = trimmed.toUpperCase();
+  if (upper === "ALL") return "ALL";
+  if (upper === SaleChannel.DINE_IN) return SaleChannel.DINE_IN;
+  if (upper === SaleChannel.TAKE_AWAY) return SaleChannel.TAKE_AWAY;
+  if (upper === SaleChannel.DELIVERY) return SaleChannel.DELIVERY;
+  return null;
 }
+
+type SummaryOrderRow = {
+  totalOrders: number;
+  paidOrders: number;
+  unpaidOrders: number;
+  partialOrders: number;
+  revenue: number;
+  totalDebt: number;
+};
+
+type TopItemRow = {
+  productId: string;
+  name: string;
+  qty: number;
+  amount: number;
+};
+
+type PaymentMixRow = {
+  method: string;
+  count: number;
+  amount: number;
+};
+
+type ChannelMixRow = {
+  channel: string;
+  orders: number;
+  revenue: number;
+};
+
+type DayBucketRow = {
+  dateKey: string;
+  orders: number;
+  revenue: number;
+};
+
+type CogsRow = {
+  cogs: number;
+};
+
+type ShiftVarianceRow = {
+  totalVariance: number;
+  varianceShiftCount: number;
+  closedShiftCount: number;
+};
+
+type CountRow = {
+  cnt: number;
+};
+
+type FraudCountRow = {
+  printAnomalies: number;
+  postSendVoids: number;
+  noSaleDrawer: number;
+};
+
