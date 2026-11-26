@@ -1,50 +1,198 @@
+import crypto from "node:crypto";
+import { OrderStatus, Prisma, TableStatus } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
-import { z } from "zod";
+import { getClientIp } from "@/lib/auth/rate-limit";
+import { parseJsonBody } from "@/lib/http";
+import { disconnectTableQrSockets, emitBranchEvent, emitTableEvent } from "@/lib/realtime";
+import {
+  ApiHttpError,
+  handleAdminApiError,
+  parseDeleteJsonOrQuery,
+  parsePagination,
+  resolveScopedBranchId,
+  toAuditJson,
+} from "@/app/api/admin/_helpers";
 
 export const runtime = "nodejs";
 
-export async function GET() {
-  const guard = await requirePermission("table.read");
-  if (!guard.ok) return guard.response;
-  const auth = guard.auth;
-  if (!auth.branchId) return Response.json({ error: "Branch not selected" }, { status: 400 });
+const QR_TOKEN_REGEX = /^[a-zA-Z0-9_-]+$/;
 
-  const tables = await prisma.table.findMany({
-    where: { branchId: auth.branchId },
-    orderBy: { name: "asc" },
-  });
-  return Response.json({ tables });
+function generateSecureQrToken(): string {
+  return crypto.randomBytes(16).toString("base64url");
 }
 
-const CreateSchema = z.object({
-  name: z.string().min(1),
-  qrToken: z.string().min(2),
+const CreateTableSchema = z.object({
+  branchId: z.string().trim().optional(),
+  name: z.string().trim().min(1, "Tên bàn không được trống").max(60),
+  qrToken: z
+    .union([
+      z.literal(""),
+      z
+        .string()
+        .trim()
+        .min(2, "QR token tối thiểu 2 ký tự")
+        .max(64)
+        .regex(QR_TOKEN_REGEX, "QR token chỉ chấp nhận chữ, số, dấu '-' và '_'"),
+    ])
+    .optional(),
+  group: z.string().trim().min(1).max(60).optional(),
+  capacity: z.number().int("Sức chứa phải là số nguyên").min(1).max(100).optional(),
+  note: z.string().trim().max(255).nullable().optional(),
 });
 
+const UpdateTableSchema = z.object({
+  id: z.string().trim().min(1),
+  branchId: z.string().trim().optional(),
+  name: z.string().trim().min(1).max(60).optional(),
+  qrToken: z
+    .string()
+    .trim()
+    .min(2)
+    .max(64)
+    .regex(QR_TOKEN_REGEX, "QR token chỉ chấp nhận chữ, số, dấu '-' và '_'")
+    .optional(),
+  rotateQr: z.boolean().optional(),
+  group: z.string().trim().min(1).max(60).optional(),
+  capacity: z.number().int().min(1).max(100).optional(),
+  note: z.string().trim().max(255).nullable().optional(),
+  status: z.nativeEnum(TableStatus).optional(),
+});
+
+const DeleteTableSchema = z.object({
+  id: z.string().trim().min(1),
+});
+
+const TABLE_SELECT = {
+  id: true,
+  name: true,
+  qrToken: true,
+  qrVersion: true,
+  status: true,
+  group: true,
+  capacity: true,
+  note: true,
+  branchId: true,
+} as const;
+
+export async function GET(request: Request) {
+  const guard = await requirePermission("table.read", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+
+  try {
+    const url = new URL(request.url);
+    const branchScope = await resolveScopedBranchId(
+      guard.auth,
+      url.searchParams.get("branchId"),
+      request,
+    );
+    if (!branchScope.ok) return branchScope.response;
+
+    const { page, pageSize, skip, take } = parsePagination(request, 100, 500);
+    const group = url.searchParams.get("group")?.trim();
+    const statusParam = url.searchParams.get("status")?.trim();
+    const q = url.searchParams.get("q")?.trim();
+
+    let statusFilter: TableStatus | undefined;
+    if (statusParam && statusParam !== "Tất cả" && statusParam.toUpperCase() !== "ALL") {
+      const upper = statusParam.toUpperCase();
+      if (upper === TableStatus.AVAILABLE) statusFilter = TableStatus.AVAILABLE;
+      else if (upper === TableStatus.OCCUPIED) statusFilter = TableStatus.OCCUPIED;
+      else return Response.json({ error: "Trạng thái bàn lọc không hợp lệ" }, { status: 400 });
+    }
+
+    const where: Prisma.TableWhereInput = {
+      branchId: branchScope.branchId,
+      ...(group && group !== "Tất cả" && group.toUpperCase() !== "ALL" ? { group } : {}),
+      ...(statusFilter ? { status: statusFilter } : {}),
+      ...(q
+        ? {
+            OR: [
+              { name: { contains: q, mode: "insensitive" } },
+              { qrToken: { contains: q, mode: "insensitive" } },
+              { note: { contains: q, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    };
+
+    const [total, tables] = await Promise.all([
+      prisma.table.count({ where }),
+      prisma.table.findMany({
+        where,
+        select: TABLE_SELECT,
+        orderBy: [{ group: "asc" }, { name: "asc" }],
+        skip,
+        take,
+      }),
+    ]);
+
+    return Response.json({
+      tables,
+      page,
+      pageSize,
+      total,
+    });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.tables.GET");
+  }
+}
+
 export async function POST(request: Request) {
-  const guard = await requirePermission("table.write");
+  const guard = await requirePermission("table.write", { channel: "ADMIN" });
   if (!guard.ok) return guard.response;
   const auth = guard.auth;
-  if (!auth.branchId) return Response.json({ error: "Branch not selected" }, { status: 400 });
 
-  const parsed = CreateSchema.safeParse(await request.json());
-  if (!parsed.success) return Response.json({ error: "Invalid payload" }, { status: 400 });
+  const parsed = await parseJsonBody(request, CreateTableSchema);
+  if (!parsed.ok) return parsed.response;
 
-  const table = await prisma.table.create({
-    data: { branchId: auth.branchId, name: parsed.data.name, qrToken: parsed.data.qrToken },
-  });
+  const url = new URL(request.url);
+  const requestedBranchId = parsed.data.branchId ?? url.searchParams.get("branchId");
+  const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+  if (!branchScope.ok) return branchScope.response;
 
-  await prisma.auditLog.create({
-    data: {
-      branchId: auth.branchId,
-      userId: auth.userId,
-      action: "table.create",
-      entity: "Table",
-      entityId: table.id,
-      newValue: { name: table.name, qrToken: table.qrToken },
-    },
-  });
+  const qrToken =
+    parsed.data.qrToken && parsed.data.qrToken.trim().length > 0
+      ? parsed.data.qrToken.trim()
+      : generateSecureQrToken();
 
-  return Response.json({ table });
+  const ipAddress = getClientIp(request);
+
+  try {
+    const table = await prisma.$transaction(async (tx) => {
+      const created = await tx.table.create({
+        data: {
+          branchId: branchScope.branchId,
+          name: parsed.data.name,
+          qrToken,
+          group: parsed.data.group ?? "Tầng 1",
+          capacity: parsed.data.capacity ?? 4,
+          note: parsed.data.note && parsed.data.note.length > 0 ? parsed.data.note : null,
+        },
+        select: TABLE_SELECT,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "table.create",
+          entity: "Table",
+          entityId: created.id,
+          newValue: toAuditJson(created),
+          ipAddress,
+        },
+      });
+
+      return created;
+    });
+
+    emitBranchEvent(branchScope.branchId, "table:updated", table);
+
+    return Response.json({ table }, { status: 201 });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.tables.POST");
+  }
 }
+
