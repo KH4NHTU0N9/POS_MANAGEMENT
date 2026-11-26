@@ -61,3 +61,272 @@ const SALE_MODES: Array<{
   { value: "DELIVERY", label: "Giao hàng", shortLabel: "Giao", icon: <Truck size={14} /> },
 ];
 
+export function PosTopBar({
+  authUser,
+  branches,
+  activeBranchId,
+  onSelectBranch,
+  drafts,
+  activeDraftId,
+  activeMode,
+  onSelectMode,
+  onSelectDraft,
+  onCloseDraft,
+  onAddDraft,
+  activeShift,
+  onOpenShiftDrawer,
+  pendingQrCount,
+  serviceRequestCount,
+  onOpenQrDrawer,
+  syncMode,
+  offlineQueueCount,
+  onOpenOfflineDrawer,
+  onOpenStaffSwitch,
+  onLogout,
+  loggingOut = false,
+}: PosTopBarProps) {
+  const isAdmin = authUser?.role === "ADMIN";
+  const hasAdminLink =
+    authUser?.role === "ADMIN" ||
+    authUser?.role === "MANAGER" ||
+    Boolean(authUser?.permissions?.includes("admin.read"));
+  const totalQrAlerts = pendingQrCount + serviceRequestCount;
+
+  return (
+    <header className="shrink-0 z-40">
+      {/* Row 1: Primary Brand, Sale Mode, Branch, Shift, QR Alerts, Offline, Staff & Logout */}
+      <nav className="flex h-13 items-center justify-between gap-1.5 sm:gap-2 bg-[#0066cc] px-2.5 sm:px-3.5 text-white shadow-md overflow-hidden">
+        {/* Brand + HQ Branch selector */}
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 shrink-0">
+          <Link
+            href={hasAdminLink ? "/admin" : "/pos"}
+            className="flex items-center gap-1.5 font-black shrink-0"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-[#0066cc] text-sm font-black shadow-xs">
+              K
+            </span>
+            <span className="hidden md:inline whitespace-nowrap text-sm tracking-tight">
+              KrinnT POS
+            </span>
+          </Link>
+
+          {isAdmin && branches.length > 0 && (
+            <div className="hidden sm:flex items-center gap-1 rounded-lg bg-white/15 px-2 h-8 max-w-[160px] lg:max-w-[200px]">
+              <Building2 size={13} className="shrink-0 text-white/85" />
+              <select
+                aria-label="Chọn chi nhánh làm việc"
+                value={activeBranchId}
+                onChange={(e) => onSelectBranch(e.target.value)}
+                className="min-w-0 w-full bg-transparent text-xs font-bold text-white focus:outline-none truncate"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id} className="text-slate-900">
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* Sale Mode Toggle */}
+        <div
+          role="group"
+          aria-label="Chế độ bán hàng"
+          className="flex items-center rounded-lg bg-white/15 p-0.5 shrink-0"
+        >
+          {SALE_MODES.map((m) => {
+            const active = activeMode === m.value;
+            return (
+              <button
+                key={m.value}
+                type="button"
+                onClick={() => onSelectMode(m.value)}
+                className={`flex h-7 items-center gap-1 rounded-md px-2 sm:px-2.5 text-[11px] font-bold transition whitespace-nowrap ${
+                  active
+                    ? "bg-white text-[#0066cc] shadow-xs"
+                    : "text-white/90 hover:bg-white/15 hover:text-white"
+                }`}
+              >
+                {m.icon}
+                <span className="hidden lg:inline">{m.label}</span>
+                <span className="hidden sm:inline lg:hidden">{m.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Right Operational Controls */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Shift Pill */}
+          <button
+            type="button"
+            onClick={onOpenShiftDrawer}
+            title="Quản lý ca & két tiền (F7)"
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-[11px] font-bold transition whitespace-nowrap ${
+              activeShift
+                ? "bg-emerald-500 hover:bg-emerald-600 text-white"
+                : "bg-amber-400 hover:bg-amber-500 text-slate-950"
+            }`}
+          >
+            <Clock3 size={14} />
+            <span className="hidden md:inline">
+              {activeShift ? "Ca đang mở" : "Mở ca"}
+            </span>
+          </button>
+
+          {/* QR Pending Approvals + Waiter Call Badge */}
+          <button
+            type="button"
+            onClick={onOpenQrDrawer}
+            aria-label={`Thông báo QR và gọi phục vụ (${totalQrAlerts})`}
+            title="Đơn QR chờ duyệt & Gọi nhân viên"
+            className={`relative flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 sm:px-2.5 text-[11px] font-bold transition whitespace-nowrap ${
+              totalQrAlerts > 0
+                ? "bg-amber-400 text-slate-950 hover:bg-amber-300"
+                : "bg-white/15 text-white hover:bg-white/25"
+            }`}
+          >
+            <BellRing size={14} className={totalQrAlerts > 0 ? "animate-bounce" : ""} />
+            <span className="hidden xl:inline">QR / Gọi món</span>
+            {totalQrAlerts > 0 && (
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-black text-white">
+                {totalQrAlerts}
+              </span>
+            )}
+          </button>
+
+          {/* Offline Queue Badge */}
+          <button
+            type="button"
+            onClick={onOpenOfflineDrawer}
+            aria-label={`Trạng thái kết nối và hàng đợi Offline (${offlineQueueCount})`}
+            title="Hàng đợi đơn Offline & Kết nối"
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-bold transition whitespace-nowrap ${
+              syncMode === "offline" || offlineQueueCount > 0
+                ? "bg-amber-400 text-slate-950 hover:bg-amber-300"
+                : "bg-white/15 text-white hover:bg-white/25"
+            }`}
+          >
+            {syncMode === "online" ? <Wifi size={14} /> : <CloudOff size={14} />}
+            <span className="hidden xl:inline">
+              {syncMode === "online" ? "Online" : "Offline"}
+            </span>
+            {offlineQueueCount > 0 && (
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-slate-900 px-1 text-[10px] font-black text-white">
+                {offlineQueueCount}
+              </span>
+            )}
+          </button>
+
+          {/* KDS Link */}
+          <Link
+            href="/kds"
+            title="Màn hình bếp KDS"
+            className="hidden lg:flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2.5 text-[11px] font-bold text-white hover:bg-white/25 whitespace-nowrap"
+          >
+            <ChefHat size={14} />
+            <span>KDS</span>
+          </Link>
+
+          {/* Staff Quick-Switch */}
+          <button
+            type="button"
+            onClick={onOpenStaffSwitch}
+            title="Đổi nhân viên bằng PIN"
+            className="flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 transition whitespace-nowrap"
+          >
+            <KeyRound size={14} />
+            <span className="hidden xl:inline max-w-[96px] truncate">
+              {authUser?.name || authUser?.phone || authUser?.email || "Đổi ca"}
+            </span>
+          </button>
+
+          {/* Logout Button */}
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={onLogout}
+            aria-label="Đăng xuất POS"
+            title="Đăng xuất"
+            className="flex h-8 shrink-0 items-center gap-1 rounded-lg bg-rose-600/90 px-2 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50 transition whitespace-nowrap"
+          >
+            <LogOut size={14} />
+            <span className="hidden md:inline">Thoát</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Row 2: Open Order Tabs (Phiếu mới strictly OUTSIDE scrollable role="tablist" so it never clips at 768px!) */}
+      <div className="flex h-10 items-center gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-3 overflow-hidden">
+        <div
+          role="tablist"
+          aria-label="Danh sách phiếu bán hàng"
+          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-1"
+        >
+          {drafts.map((draft) => {
+            const isSelected = draft.id === activeDraftId;
+            const unsentQty = Object.values(draft.lines).reduce((s, l) => s + l.quantity, 0);
+            return (
+              <div
+                key={draft.id}
+                role="tab"
+                aria-selected={isSelected}
+                className={`flex h-7 shrink-0 items-center rounded-lg border text-xs font-bold transition whitespace-nowrap ${
+                  isSelected
+                    ? "border-[#0066cc] bg-blue-50 text-[#0066cc]"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectDraft(draft.id)}
+                  className="flex h-full items-center gap-1.5 px-2.5 whitespace-nowrap"
+                >
+                  <ReceiptText size={13} />
+                  <span>{draft.name}</span>
+                  {unsentQty > 0 && (
+                    <span className="rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-black text-white">
+                      +{unsentQty}
+                    </span>
+                  )}
+                </button>
+                {drafts.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onCloseDraft(draft.id)}
+                    aria-label={`Đóng ${draft.name}`}
+                    className="flex h-full items-center px-1.5 text-slate-400 hover:text-rose-600 transition"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Outside role="tablist" -> never clips at 768px or 390px */}
+        <button
+          type="button"
+          onClick={onAddDraft}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2.5 text-xs font-bold text-slate-800 hover:bg-slate-200 transition whitespace-nowrap"
+        >
+          <FilePlus2 size={13} />
+          <span>Phiếu mới</span>
+        </button>
+
+        {authUser && (
+          <div className="hidden lg:flex shrink-0 items-center gap-1.5 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700 whitespace-nowrap">
+            <span className="max-w-[110px] truncate">
+              {authUser.name || authUser.phone || authUser.email}
+            </span>
+            <span className="rounded bg-[#0066cc]/10 px-1.5 py-0.5 text-[10px] font-black text-[#0066cc]">
+              {authUser.role}
+            </span>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+}
