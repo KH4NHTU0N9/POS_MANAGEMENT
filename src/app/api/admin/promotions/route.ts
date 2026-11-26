@@ -426,3 +426,309 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("promotion.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, UpdatePromotionSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const data = parsed.data;
+  const url = new URL(request.url);
+  const requestedBranchId =
+    typeof data.branchId === "string" && data.branchId.trim().length > 0
+      ? data.branchId.trim()
+      : url.searchParams.get("branchId");
+
+  const ipAddress = getClientIp(request);
+
+  try {
+    const row = await prisma.$transaction(async (tx) => {
+      const existing = await tx.promotion.findUnique({
+        where: { id: data.id },
+        include: {
+          branches: { select: { branchId: true } },
+        },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy chương trình khuyến mại");
+      }
+
+      const existingIsGlobal = existing.branchId === null && existing.branches.length === 0;
+      const existingBranchIds = new Set<string>([
+        ...(existing.branchId ? [existing.branchId] : []),
+        ...existing.branches.map((b) => b.branchId),
+      ]);
+
+      if (existingIsGlobal) {
+        if (auth.role !== Role.ADMIN) {
+          throw new ApiHttpError(
+            403,
+            "Chỉ Quản trị viên HQ (ADMIN) mới có quyền chỉnh sửa khuyến mại toàn hệ thống",
+          );
+        }
+      } else {
+        const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+        if (!branchScope.ok) {
+          const errBody = (await branchScope.response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new ApiHttpError(
+            branchScope.response.status,
+            errBody.error || "Không có quyền truy cập chi nhánh này",
+          );
+        }
+        if (!existingBranchIds.has(branchScope.branchId)) {
+          throw new ApiHttpError(404, "Không tìm thấy chương trình khuyến mại trong chi nhánh này");
+        }
+      }
+
+      // Resolve target scope (branch vs HQ global)
+      let nextBranchId: string | null =
+        existing.branchId ?? existing.branches[0]?.branchId ?? null;
+      if (data.isGlobal === true || data.branchId === null) {
+        if (auth.role !== Role.ADMIN) {
+          throw new ApiHttpError(
+            403,
+            "Chỉ Quản trị viên HQ (ADMIN) mới có quyền chuyển sang khuyến mại toàn hệ thống",
+          );
+        }
+        nextBranchId = null;
+      } else if (data.isGlobal === false || (typeof data.branchId === "string" && data.branchId.trim())) {
+        const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+        if (!branchScope.ok) {
+          const errBody = (await branchScope.response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new ApiHttpError(
+            branchScope.response.status,
+            errBody.error || "Chi nhánh không hợp lệ",
+          );
+        }
+        nextBranchId = branchScope.branchId;
+      }
+
+      const nextDiscountType = data.discountType ?? existing.discountType;
+      const nextDiscountValue =
+        data.discountValue ?? data.discount ?? toNumber(existing.discountValue, 0);
+
+      const discountErr = validateDiscountValue(nextDiscountType, nextDiscountValue);
+      if (discountErr) {
+        throw new ApiHttpError(400, discountErr);
+      }
+
+      let nextStartDate = existing.startDate;
+      if (data.startDate !== undefined) {
+        const parsedStart = parseDateInput(data.startDate, false);
+        if (!parsedStart) {
+          throw new ApiHttpError(400, "Ngày bắt đầu không hợp lệ");
+        }
+        nextStartDate = parsedStart;
+      }
+
+      let nextEndDate: Date | null | undefined = undefined;
+      if (data.endDate !== undefined) {
+        if (data.endDate === null || data.endDate === "") {
+          nextEndDate = null;
+        } else {
+          const parsedEnd = parseDateInput(data.endDate, false);
+          if (!parsedEnd) {
+            throw new ApiHttpError(400, "Ngày kết thúc không hợp lệ");
+          }
+          if (parsedEnd.getTime() < nextStartDate.getTime()) {
+            throw new ApiHttpError(400, "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu");
+          }
+          nextEndDate = parsedEnd;
+        }
+      }
+
+      const nextCode = data.code !== undefined ? data.code.toUpperCase() : existing.code;
+      if (nextBranchId === null) {
+        const duplicateGlobal = await tx.promotion.findFirst({
+          where: { branchId: null, code: nextCode, id: { not: existing.id } },
+          select: { id: true },
+        });
+        if (duplicateGlobal) {
+          throw new ApiHttpError(409, `Mã khuyến mại toàn hệ thống "${nextCode}" đã tồn tại`);
+        }
+      }
+
+      const existingMeta = extractRulesMeta(existing.rules);
+      const nextAutoApply = data.autoApply ?? existingMeta.autoApply;
+      const nextMinCartValue =
+        data.minCartValue !== undefined ? data.minCartValue : existingMeta.minCartValue;
+      const nextCustomerTier =
+        data.customerTier !== undefined ? data.customerTier : existingMeta.customerTier;
+
+      // Keep BranchPromotion join table synchronized with scope changes
+      if (nextBranchId === null && existing.branches.length > 0) {
+        await tx.branchPromotion.deleteMany({ where: { promotionId: existing.id } });
+      } else if (nextBranchId !== null && !existing.branches.some((b) => b.branchId === nextBranchId)) {
+        await tx.branchPromotion.deleteMany({ where: { promotionId: existing.id } });
+        await tx.branchPromotion.create({
+          data: { branchId: nextBranchId, promotionId: existing.id },
+        });
+      }
+
+      const updated = await tx.promotion.update({
+        where: { id: existing.id },
+        data: {
+          branchId: nextBranchId,
+          code: nextCode,
+          ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.scope !== undefined ? { scope: data.scope } : {}),
+          discountType: nextDiscountType,
+          discountValue: nextDiscountValue,
+          ...(data.status !== undefined ? { status: data.status } : {}),
+          ...(data.stackingRule !== undefined ? { stackingRule: data.stackingRule } : {}),
+          ...(data.priority !== undefined ? { priority: data.priority } : {}),
+          startDate: nextStartDate,
+          ...(nextEndDate !== undefined ? { endDate: nextEndDate } : {}),
+          rules: toAuditJson(
+            buildPromotionRules({
+              branchId: nextBranchId,
+              discountType: nextDiscountType,
+              discountValue: nextDiscountValue,
+              autoApply: nextAutoApply,
+              minCartValue: nextMinCartValue,
+              customerTier: nextCustomerTier,
+              baseConditions: existingMeta.conditions,
+            }),
+          ) as object,
+        },
+        include: {
+          branches: { select: { branchId: true } },
+        },
+      });
+
+      const oldSerialized = serializePromotion(existing);
+      const newSerialized = serializePromotion(updated);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: nextBranchId,
+          userId: auth.userId,
+          action: "promotion.update",
+          entity: "Promotion",
+          entityId: updated.id,
+          oldValue: toAuditJson(oldSerialized),
+          newValue: toAuditJson(newSerialized),
+          ipAddress,
+        },
+      });
+
+      return newSerialized;
+    });
+
+    return Response.json({ row });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.promotions.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("promotion.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeletePromotionSchema, (url) => {
+    const id = url.searchParams.get("id");
+    return id ? { id } : undefined;
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const requestedBranchId = url.searchParams.get("branchId");
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.promotion.findUnique({
+        where: { id },
+        include: {
+          branches: { select: { branchId: true } },
+        },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy chương trình khuyến mại");
+      }
+
+      const existingIsGlobal = existing.branchId === null && existing.branches.length === 0;
+      if (existingIsGlobal) {
+        if (auth.role !== Role.ADMIN) {
+          throw new ApiHttpError(
+            403,
+            "Chỉ Quản trị viên HQ (ADMIN) mới có quyền xóa khuyến mại toàn hệ thống",
+          );
+        }
+        await tx.promotion.delete({ where: { id: existing.id } });
+        await tx.auditLog.create({
+          data: {
+            branchId: null,
+            userId: auth.userId,
+            action: "promotion.delete",
+            entity: "Promotion",
+            entityId: existing.id,
+            oldValue: toAuditJson(serializePromotion(existing)),
+            ipAddress,
+          },
+        });
+        return;
+      }
+
+      const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+      if (!branchScope.ok) {
+        const errBody = (await branchScope.response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new ApiHttpError(
+          branchScope.response.status,
+          errBody.error || "Không có quyền truy cập chi nhánh này",
+        );
+      }
+
+      const belongsToBranch =
+        existing.branchId === branchScope.branchId ||
+        existing.branches.some((b) => b.branchId === branchScope.branchId);
+      if (!belongsToBranch) {
+        throw new ApiHttpError(404, "Không tìm thấy chương trình khuyến mại trong chi nhánh này");
+      }
+
+      if (existing.branches.some((b) => b.branchId === branchScope.branchId)) {
+        await tx.branchPromotion.delete({
+          where: {
+            branchId_promotionId: {
+              branchId: branchScope.branchId,
+              promotionId: existing.id,
+            },
+          },
+        });
+      }
+
+      const remainingLinks = await tx.branchPromotion.count({
+        where: { promotionId: existing.id },
+      });
+      if (remainingLinks === 0) {
+        await tx.promotion.delete({ where: { id: existing.id } });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "promotion.delete",
+          entity: "Promotion",
+          entityId: existing.id,
+          oldValue: toAuditJson(serializePromotion(existing)),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, id });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.promotions.DELETE");
+  }
+}
