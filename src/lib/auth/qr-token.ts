@@ -49,3 +49,54 @@ export function signQrSession(
   return `${body}.${signature}`;
 }
 
+export function verifyQrSession(token: string): QrSessionPayload | null {
+  if (typeof token !== "string" || token.length === 0) return null;
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf(".")) return null;
+
+  const body = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  if (!body || !providedSig) return null;
+
+  const expectedSig = signBody(body);
+  const providedBuf = Buffer.from(providedSig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (providedBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(providedBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Partial<QrSessionPayload>;
+    if (
+      typeof parsed.tableId !== "string" ||
+      parsed.tableId.length === 0 ||
+      typeof parsed.branchId !== "string" ||
+      parsed.branchId.length === 0 ||
+      typeof parsed.qrToken !== "string" ||
+      parsed.qrToken.length === 0 ||
+      typeof parsed.iat !== "number" ||
+      !Number.isFinite(parsed.iat) ||
+      typeof parsed.exp !== "number" ||
+      !Number.isFinite(parsed.exp)
+    ) {
+      return null;
+    }
+
+    if (parsed.qrVersion !== undefined && !isPositiveInteger(parsed.qrVersion)) {
+      return null;
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    if (parsed.exp <= now) return null;
+
+    return {
+      tableId: parsed.tableId,
+      branchId: parsed.branchId,
+      qrToken: parsed.qrToken,
+      ...(parsed.qrVersion !== undefined ? { qrVersion: parsed.qrVersion } : {}),
+      iat: parsed.iat,
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
