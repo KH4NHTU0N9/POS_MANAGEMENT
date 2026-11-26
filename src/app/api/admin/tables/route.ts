@@ -196,3 +196,150 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("table.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, UpdateTableSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const requestedBranchId = parsed.data.branchId ?? url.searchParams.get("branchId");
+  const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+  if (!branchScope.ok) return branchScope.response;
+
+  const ipAddress = getClientIp(request);
+  const { id, name, qrToken, rotateQr, group, capacity, note, status } = parsed.data;
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.table.findFirst({
+        where: { id, branchId: branchScope.branchId },
+        select: TABLE_SELECT,
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy phòng/bàn trong chi nhánh này");
+      }
+
+      const normalizedNote =
+        note === undefined ? undefined : note && note.length > 0 ? note : null;
+
+      const isRotating = rotateQr === true;
+      const nextQrToken = isRotating ? generateSecureQrToken() : qrToken;
+      const qrTokenChanged = nextQrToken !== undefined && nextQrToken !== existing.qrToken;
+
+      const updated = await tx.table.update({
+        where: { id: existing.id },
+        data: {
+          ...(name !== undefined ? { name } : {}),
+          ...(nextQrToken !== undefined ? { qrToken: nextQrToken } : {}),
+          ...(isRotating || qrTokenChanged ? { qrVersion: { increment: 1 } } : {}),
+          ...(group !== undefined ? { group } : {}),
+          ...(capacity !== undefined ? { capacity } : {}),
+          ...(normalizedNote !== undefined ? { note: normalizedNote } : {}),
+          ...(status !== undefined ? { status } : {}),
+        },
+        select: TABLE_SELECT,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: isRotating ? "table.rotate_qr" : "table.update",
+          entity: "Table",
+          entityId: updated.id,
+          oldValue: toAuditJson(existing),
+          newValue: toAuditJson(updated),
+          ipAddress,
+        },
+      });
+
+      return { updated, qrRotated: isRotating || qrTokenChanged };
+    });
+
+    emitBranchEvent(branchScope.branchId, "table:updated", result.updated);
+    emitTableEvent(result.updated.id, "table:updated", result.updated);
+    if (result.qrRotated) {
+      void disconnectTableQrSockets(result.updated.id);
+    }
+
+    return Response.json({ table: result.updated });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.tables.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("table.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(auth, url.searchParams.get("branchId"));
+  if (!branchScope.ok) return branchScope.response;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteTableSchema, (u) => {
+    const id = u.searchParams.get("id");
+    return id ? { id } : undefined;
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.table.findFirst({
+        where: { id, branchId: branchScope.branchId },
+        select: TABLE_SELECT,
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy phòng/bàn trong chi nhánh này");
+      }
+
+      if (existing.status === TableStatus.OCCUPIED) {
+        throw new ApiHttpError(409, "Không thể xóa bàn đang có khách phục vụ");
+      }
+
+      const activeOrderCount = await tx.order.count({
+        where: {
+          tableId: existing.id,
+          status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+        },
+      });
+      if (activeOrderCount > 0) {
+        throw new ApiHttpError(409, "Không thể xóa bàn đang có đơn hàng chưa hoàn tất");
+      }
+
+      const historicalOrderCount = await tx.order.count({
+        where: { tableId: existing.id },
+      });
+      if (historicalOrderCount > 0) {
+        throw new ApiHttpError(
+          409,
+          "Bàn đã có lịch sử đơn hàng, không thể xóa để đảm bảo đối soát dữ liệu",
+        );
+      }
+
+      await tx.table.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "table.delete",
+          entity: "Table",
+          entityId: existing.id,
+          oldValue: toAuditJson(existing),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, id });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.tables.DELETE");
+  }
+}
