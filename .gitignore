@@ -41,3 +41,7 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# private/local restaurant dish photos & runtime uploads (never push personal media)
+/public/images/menu/
+/public/uploads/menu/
