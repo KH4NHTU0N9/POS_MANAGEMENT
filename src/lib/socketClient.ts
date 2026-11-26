@@ -170,3 +170,104 @@ export async function getSocket(
   return connectPromise;
 }
 
+export async function joinBranch(
+  branchId: string,
+  scope?: "all" | "pos" | "kds",
+): Promise<Socket> {
+  const expectedFingerprint = computeAuthFingerprint({});
+  const s = await getSocket();
+  const trimmed = branchId.trim();
+  if (!trimmed || s !== socket || currentAuthFingerprint !== expectedFingerprint) {
+    return s;
+  }
+
+  const effectiveScope: BranchScope = scope ?? "all";
+  joinedBranches.set(trimmed, effectiveScope);
+  if (s.connected) {
+    s.emit("join:branch", { branchId: trimmed, scope: effectiveScope });
+  }
+  return s;
+}
+
+export async function joinTable(
+  tableId: string,
+  qrToken?: string,
+): Promise<Socket> {
+  const expectedFingerprint = computeAuthFingerprint(normalizeAuthOptions(qrToken));
+  const s = await getSocket(qrToken);
+  const trimmed = tableId.trim();
+  if (!trimmed || s !== socket || currentAuthFingerprint !== expectedFingerprint) {
+    return s;
+  }
+
+  joinedTables.add(trimmed);
+  if (s.connected) {
+    s.emit("join:table", trimmed);
+  }
+  return s;
+}
+
+export async function joinOrder(
+  orderId: string,
+  tokenOrOpts?: string | SocketConnectOptions,
+): Promise<Socket> {
+  const expectedFingerprint = computeAuthFingerprint(normalizeAuthOptions(tokenOrOpts));
+  const s = await getSocket(tokenOrOpts);
+  const trimmed = orderId.trim();
+  if (!trimmed || s !== socket || currentAuthFingerprint !== expectedFingerprint) {
+    return s;
+  }
+
+  joinedOrders.add(trimmed);
+  if (s.connected) {
+    s.emit("join:order", trimmed);
+  }
+  return s;
+}
+
+export function disconnectSocket(): void {
+  connectionEpoch += 1;
+  pendingSocketPromise = null;
+  pendingAuthFingerprint = undefined;
+  pendingConnectionEpoch = 0;
+  if (socket) {
+    socket.disconnect();
+    socket = null;
+  }
+  currentAuthFingerprint = undefined;
+}
+
+export function resetSocketForSession(): void {
+  clearTrackedRooms();
+  disconnectSocket();
+}
+
+export function subscribeBfcacheResync(callback: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  const handlePageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      if (socket && !socket.connected) {
+        socket.connect();
+      }
+      callback();
+    }
+  };
+
+  const handleOnline = () => {
+    if (socket && !socket.connected) {
+      socket.connect();
+    }
+    callback();
+  };
+
+  window.addEventListener("pageshow", handlePageShow);
+  window.addEventListener("online", handleOnline);
+
+  return () => {
+    window.removeEventListener("pageshow", handlePageShow);
+    window.removeEventListener("online", handleOnline);
+  };
+}
