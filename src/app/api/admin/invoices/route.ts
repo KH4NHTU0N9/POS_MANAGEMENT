@@ -805,3 +805,406 @@ export async function PATCH(request: Request) {
               entityId: order.id,
               oldValue: toAuditJson({
                 status: order.status,
+                paymentStatus: order.paymentStatus,
+                debtAmount: previousOrderDebt,
+              }),
+              newValue: toAuditJson({
+                code,
+                status: OrderStatus.COMPLETED,
+                paymentStatus: PayStatus.PAID,
+                paymentMethod: effectiveMethod,
+                collected: remainingDebt,
+                pointsDelta,
+                releasedTableId: releasedTable?.id ?? null,
+              }),
+              ipAddress,
+            },
+          });
+        } else if (action === "cancel") {
+          if (order.status === OrderStatus.CANCELLED) {
+            throw new ApiHttpError(409, "Hóa đơn này đã bị hủy trước đó");
+          }
+
+          const isPaidOrPartial =
+            order.paymentStatus === PayStatus.PAID || order.paymentStatus === PayStatus.PARTIAL;
+          const cleanReason = (reason ?? "").trim() || "Hủy hóa đơn từ trang Quản trị";
+
+          if (isPaidOrPartial) {
+            if (!can(auth.role, "payment.refund")) {
+              throw new ApiHttpError(
+                403,
+                "Bạn không có quyền hoàn tiền/hủy hóa đơn đã thanh toán (yêu cầu quyền payment.refund)",
+              );
+            }
+
+            const succeededPayments = await tx.payment.findMany({
+              where: { orderId: order.id, status: PaymentStatus.SUCCEEDED },
+              select: { id: true, provider: true, amount: true },
+            });
+
+            let cashCollected = 0;
+            let bankCollected = 0;
+
+            if (succeededPayments.length > 0) {
+              for (const p of succeededPayments) {
+                const amt = Math.max(0, Math.round(toNumber(p.amount, 0)));
+                if (amt <= 0) continue;
+                if (p.provider === PaymentProvider.CASH) cashCollected += amt;
+                else if (p.provider !== PaymentProvider.DEBT) bankCollected += amt;
+              }
+              await tx.payment.updateMany({
+                where: {
+                  id: { in: succeededPayments.map((p) => p.id) },
+                  status: PaymentStatus.SUCCEEDED,
+                },
+                data: { status: PaymentStatus.REFUNDED },
+              });
+            } else {
+              const legacyCollected =
+                order.paymentStatus === PayStatus.PAID
+                  ? total
+                  : Math.max(0, total - previousOrderDebt);
+              if (
+                !order.paymentMethod ||
+                order.paymentMethod === PaymentMethod.CASH ||
+                order.paymentMethod === PaymentMethod.DEBT
+              ) {
+                cashCollected = legacyCollected;
+              } else {
+                bankCollected = legacyCollected;
+              }
+            }
+
+            const totalCollected = cashCollected + bankCollected;
+
+            // Append-only compensating reversal CashEntry(EXPENSE) rows
+            if (totalCollected > 0) {
+              const activeIncomeEntries = await tx.cashEntry.findMany({
+                where: {
+                  branchId,
+                  orderId: order.id,
+                  type: CashEntryType.INCOME,
+                  status: CashEntryStatus.ACTIVE,
+                  reversesEntryId: null,
+                  reversedBy: { is: null },
+                },
+                orderBy: { createdAt: "asc" },
+                select: { id: true, code: true, amount: true, partner: true },
+              });
+
+              let reversedSum = 0;
+              for (let i = 0; i < activeIncomeEntries.length; i += 1) {
+                const orig = activeIncomeEntries[i]!;
+                const origAmt = Math.max(0, Math.round(toNumber(orig.amount, 0)));
+                if (origAmt <= 0) continue;
+                const revCode = await resolveUniqueCashCode(tx, branchId, `REV-${orig.code}`);
+                await tx.cashEntry.create({
+                  data: {
+                    branchId,
+                    code: revCode,
+                    type: CashEntryType.EXPENSE,
+                    category: "Hoàn tiền đơn hàng",
+                    partner: orig.partner || partnerName,
+                    amount: origAmt,
+                    createdDate: vnDate,
+                    note: `Hoàn tiền hủy hóa đơn ${code} (đảo ${orig.code}): ${cleanReason}`,
+                    status: CashEntryStatus.ACTIVE,
+                    orderId: order.id,
+                    userId: auth.userId,
+                    reversesEntryId: orig.id,
+                  },
+                });
+                reversedSum += origAmt;
+              }
+
+              const remainderToReverse = Math.max(0, totalCollected - reversedSum);
+              if (remainderToReverse > 0) {
+                const revCode = await resolveUniqueCashCode(tx, branchId, `REF-${shortId}`);
+                await tx.cashEntry.create({
+                  data: {
+                    branchId,
+                    code: revCode,
+                    type: CashEntryType.EXPENSE,
+                    category: "Hoàn tiền đơn hàng",
+                    partner: partnerName,
+                    amount: remainderToReverse,
+                    createdDate: vnDate,
+                    note: `Hoàn tiền hủy hóa đơn ${code}: ${cleanReason}`,
+                    status: CashEntryStatus.ACTIVE,
+                    orderId: order.id,
+                    userId: auth.userId,
+                  },
+                });
+              }
+            }
+
+            // Balanced reversal AccountingEntry rows (5212/33311 vs 1111/1121/131)
+            const creditBaseTotal = cashCollected + bankCollected + previousOrderDebt;
+            const accountingTotal = Math.max(total, creditBaseTotal);
+            const taxToReverse = Math.min(accountingTotal, tax);
+            const revenueToReverse = Math.max(0, accountingTotal - taxToReverse);
+            const receivableToReverse =
+              creditBaseTotal < accountingTotal
+                ? previousOrderDebt + (accountingTotal - creditBaseTotal)
+                : previousOrderDebt;
+
+            const reversalRows = buildBalancedJournalEntries(
+              [
+                { account: "5212", amount: revenueToReverse, label: "giảm trừ doanh thu" },
+                { account: "33311", amount: taxToReverse, label: "đảo thuế GTGT đầu ra" },
+              ],
+              [
+                { account: "1111", amount: cashCollected, label: "hoàn tiền mặt" },
+                { account: "1121", amount: bankCollected, label: "hoàn chuyển khoản/thẻ/QR" },
+                { account: "131", amount: receivableToReverse, label: "hủy công nợ phải thu" },
+              ],
+              (debitLeg, creditLeg) =>
+                `Hoàn tiền hóa đơn ${code} (${debitLeg.label} / ${creditLeg.label}): ${cleanReason}`,
+            );
+
+            const created: ReturnType<typeof serializeLedgerEntry>[] = [];
+            for (const row of reversalRows) {
+              const entry = await tx.accountingEntry.create({
+                data: {
+                  branchId,
+                  doc: `REF-${shortId}`,
+                  debit: row.debit,
+                  credit: row.credit,
+                  amount: row.amount,
+                  note: row.note,
+                  orderId: order.id,
+                },
+              });
+              created.push(serializeLedgerEntry(entry));
+            }
+            createdLedgerEntries = created;
+
+            // Customer debt & points reversal
+            if (lockedCustomer) {
+              const currentCustomerDebt = Math.max(0, Math.round(toNumber(lockedCustomer.debt, 0)));
+              const debtDecrement = Math.min(currentCustomerDebt, previousOrderDebt);
+              const recordedPointsRaw = pricingRecord.pointsEarned;
+              const targetClawback =
+                typeof recordedPointsRaw === "number" && Number.isFinite(recordedPointsRaw)
+                  ? Math.max(0, Math.floor(recordedPointsRaw))
+                  : Math.floor(totalCollected / 10000);
+              const pointsClawback = Math.min(Math.max(0, lockedCustomer.points), targetClawback);
+
+              if (debtDecrement > 0 || pointsClawback > 0) {
+                await tx.customer.update({
+                  where: { id: lockedCustomer.id },
+                  data: {
+                    ...(debtDecrement > 0 ? { debt: currentCustomerDebt - debtDecrement } : {}),
+                    ...(pointsClawback > 0 ? { points: lockedCustomer.points - pointsClawback } : {}),
+                  },
+                });
+              }
+            }
+          } else if (lockedCustomer && previousOrderDebt > 0) {
+            const currentCustomerDebt = Math.max(0, Math.round(toNumber(lockedCustomer.debt, 0)));
+            await tx.customer.update({
+              where: { id: lockedCustomer.id },
+              data: { debt: Math.max(0, currentCustomerDebt - previousOrderDebt) },
+            });
+          }
+
+          // Optional inventory restore: defaults to true for UNPAID, explicit boolean for PAID/PARTIAL
+          const shouldRestoreInventory =
+            restoreInventory !== undefined ? restoreInventory : !isPaidOrPartial;
+          if (shouldRestoreInventory) {
+            await restoreOrderInventoryAll(tx, {
+              branchId,
+              orderId: order.id,
+              userId: auth.userId,
+            });
+          }
+
+          await tx.orderItem.updateMany({
+            where: {
+              orderId: order.id,
+              status: { not: ItemStatus.CANCELLED },
+            },
+            data: {
+              status: ItemStatus.CANCELLED,
+              voidedByUserId: auth.userId,
+              voidedAt: new Date(),
+            },
+          });
+
+          await tx.order.update({
+            where: { id: order.id },
+            data: {
+              status: OrderStatus.CANCELLED,
+              debtAmount: 0,
+              version: { increment: 1 },
+            },
+          });
+
+          releasedTable = await releaseTableIfEmptyInTx(tx, order.tableId, order.id);
+
+          await tx.auditLog.create({
+            data: {
+              branchId,
+              userId: auth.userId,
+              action: isPaidOrPartial ? "invoice.refund_cancel" : "invoice.cancel",
+              entity: "Order",
+              entityId: order.id,
+              oldValue: toAuditJson({
+                status: order.status,
+                paymentStatus: order.paymentStatus,
+                total,
+                debtAmount: previousOrderDebt,
+              }),
+              newValue: toAuditJson({
+                code,
+                status: OrderStatus.CANCELLED,
+                reason: cleanReason,
+                restoredInventory: shouldRestoreInventory,
+                releasedTableId: releasedTable?.id ?? null,
+              }),
+              ipAddress,
+            },
+          });
+        } else if (action === "post_ledger") {
+          if (order.status === OrderStatus.CANCELLED) {
+            throw new ApiHttpError(409, "Không thể hạch toán cho hóa đơn đã hủy");
+          }
+
+          const existingEntry = await tx.accountingEntry.findFirst({
+            where: { branchId, orderId: order.id, credit: { in: ["5111", "33311"] } },
+            select: { id: true },
+          });
+          if (existingEntry) {
+            throw new ApiHttpError(409, `Hóa đơn ${code} đã được hạch toán trước đó`);
+          }
+
+          const debitAccount =
+            order.paymentStatus === PayStatus.PAID
+              ? order.paymentMethod === PaymentMethod.CASH || !order.paymentMethod
+                ? "1111"
+                : "1121"
+              : "131";
+
+          const revenueEntry = await tx.accountingEntry.create({
+            data: {
+              branchId,
+              doc: code,
+              debit: debitAccount,
+              credit: "5111",
+              amount: net,
+              note:
+                order.paymentStatus === PayStatus.PAID
+                  ? "Ghi nhận doanh thu thuần"
+                  : "Công nợ phải thu khách hàng (doanh thu thuần)",
+              orderId: order.id,
+            },
+          });
+
+          const entries = [revenueEntry];
+
+          if (tax > 0) {
+            const taxEntry = await tx.accountingEntry.create({
+              data: {
+                branchId,
+                doc: code,
+                debit: debitAccount,
+                credit: "33311",
+                amount: tax,
+                note: "Ghi nhận thuế GTGT đầu ra",
+                orderId: order.id,
+              },
+            });
+            entries.push(taxEntry);
+          }
+
+          createdLedgerEntries = entries.map(serializeLedgerEntry);
+
+          await tx.auditLog.create({
+            data: {
+              branchId,
+              userId: auth.userId,
+              action: "invoice.post_ledger",
+              entity: "AccountingEntry",
+              entityId: order.id,
+              newValue: toAuditJson({
+                doc: code,
+                debit: debitAccount,
+                net,
+                tax,
+                entryCount: entries.length,
+              }),
+              ipAddress,
+            },
+          });
+        }
+
+        const fullOrder = await tx.order.findUniqueOrThrow({
+          where: { id: order.id },
+          include: ORDER_FULL_INCLUDE,
+        });
+
+        const isPosted =
+          action === "post_ledger"
+            ? true
+            : Boolean(
+                await tx.accountingEntry.findFirst({
+                  where: { branchId, orderId: order.id },
+                  select: { id: true },
+                }),
+              );
+
+        return {
+          fullOrder,
+          releasedTable,
+          invoice: {
+            id: fullOrder.id,
+            code,
+            customer:
+              fullOrder.customer?.name ??
+              (fullOrder.table ? `Khách bàn ${fullOrder.table.name}` : "Khách lẻ"),
+            channel: formatSaleChannel(fullOrder.channel),
+            rawChannel: fullOrder.channel,
+            total,
+            net,
+            tax,
+            debtAmount: Math.max(0, Math.round(toNumber(fullOrder.debtAmount, 0))),
+            status: formatInvoiceStatus(fullOrder.status, fullOrder.paymentStatus),
+            orderStatus: fullOrder.status,
+            paymentStatus: fullOrder.paymentStatus,
+            paymentMethod: fullOrder.paymentMethod,
+            isPosted,
+            createdDate: getVnDateKey(fullOrder.createdAt),
+          },
+          ledgerEntries: createdLedgerEntries,
+        };
+      }),
+    );
+
+    if (action === "mark_paid" || action === "cancel") {
+      const serializedOrder = serializeOrder(result.fullOrder);
+      emitOrderBroadcast({
+        branchId,
+        tableId: serializedOrder.tableId,
+        orderId: serializedOrder.id,
+        event: "order:updated",
+        payload: serializedOrder,
+        includeKds: true,
+      });
+
+      if (result.releasedTable) {
+        emitBranchEvent(result.releasedTable.branchId, "table:updated", result.releasedTable);
+        emitTableEvent(result.releasedTable.id, "table:updated", result.releasedTable);
+        void disconnectTableQrSockets(result.releasedTable.id);
+      }
+    }
+
+    return Response.json({
+      ok: true,
+      invoice: result.invoice,
+      order: serializeOrder(result.fullOrder),
+      ledgerEntries: result.ledgerEntries,
+    });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.invoices.PATCH");
+  }
+}
