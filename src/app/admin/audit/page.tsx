@@ -1050,3 +1050,529 @@ export default function AdminAuditPage() {
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* PRINT ANOMALIES TAB */}
+        {data && activeTab === "print_anomalies" && (
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">Thời gian</th>
+                    <th className="px-4 py-3 font-bold">Đơn hàng / Bàn</th>
+                    <th className="px-4 py-3 font-bold">Nhân viên in</th>
+                    <th className="px-4 py-3 font-bold text-center">Lần in</th>
+                    <th className="px-4 py-3 font-bold text-right">Tổng lúc in</th>
+                    <th className="px-4 py-3 font-bold text-right">Tổng hiện tại</th>
+                    <th className="px-4 py-3 font-bold text-right">Chênh lệch</th>
+                    <th className="px-4 py-3 font-bold">Trạng thái</th>
+                    <th className="px-4 py-3 font-bold">Cảnh báo rủi ro</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.printAnomalies.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-slate-500 font-medium">
+                        Không phát hiện bất thường in tạm tính trong kỳ lọc.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.printAnomalies.map((row) => (
+                      <tr key={row.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                          {formatDateTime(row.createdAt)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-slate-900">#{row.orderCode}</div>
+                          <div className="text-slate-500">
+                            {row.tableName} • {row.branchName}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-900">
+                            {row.user?.name ?? "—"}
+                          </div>
+                          {row.approvedBy && (
+                            <div className="text-[11px] text-emerald-700">
+                              Duyệt: {row.approvedBy.name}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 font-bold ${
+                              row.printSeq >= 2
+                                ? "bg-rose-100 text-rose-700"
+                                : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            #{row.printSeq}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right font-semibold text-slate-700 whitespace-nowrap">
+                          {formatVnd(row.orderTotalAtPrint)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                          {formatVnd(row.currentOrderTotal)}
+                        </td>
+                        <td
+                          className={`px-4 py-3 text-right font-bold whitespace-nowrap ${
+                            row.varianceAmount < 0
+                              ? "text-rose-700"
+                              : row.varianceAmount > 0
+                                ? "text-amber-700"
+                                : "text-slate-600"
+                          }`}
+                        >
+                          {formatVnd(row.varianceAmount)}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="font-semibold text-slate-800">
+                            {ORDER_STATUS_LABELS[row.orderStatus] ?? row.orderStatus}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {PAY_STATUS_LABELS[row.paymentStatus] ?? row.paymentStatus}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            {row.reasons.map((reason) => (
+                              <span
+                                key={reason}
+                                className="inline-flex rounded-lg bg-rose-50 border border-rose-200 px-2 py-0.5 text-[11px] font-bold text-rose-700"
+                              >
+                                {reason}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* POST-SEND VOIDS TAB */}
+        {data && activeTab === "voids" && (
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">Thời gian hủy</th>
+                    <th className="px-4 py-3 font-bold">Đơn hàng / Bàn</th>
+                    <th className="px-4 py-3 font-bold">Món bị hủy</th>
+                    <th className="px-4 py-3 font-bold text-center">SL</th>
+                    <th className="px-4 py-3 font-bold text-right">Giá trị hủy</th>
+                    <th className="px-4 py-3 font-bold">Lý do & Kho</th>
+                    <th className="px-4 py-3 font-bold">Người thực hiện</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.postSendVoids.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-medium">
+                        Không có món bị hủy sau khi báo bếp trong kỳ lọc.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.postSendVoids.map((row) => (
+                      <tr key={row.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                          {formatDateTime(row.voidedAt)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-slate-900">#{row.orderCode}</div>
+                          <div className="text-slate-500">
+                            {row.tableName} • {row.branchName}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-slate-900">{row.productName}</div>
+                          <div className="text-slate-500">
+                            {row.variantName ? `${row.variantName} • ` : ""}SKU: {row.sku}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-center font-bold text-slate-900">
+                          {row.quantity}
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-rose-700 whitespace-nowrap">
+                          {formatVnd(row.voidedAmount)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-800">
+                            {row.voidReason?.label ?? "Không có mã lý do"}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap gap-1">
+                            <span
+                              className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                row.voidReason?.restoresInventory
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : "bg-amber-50 text-amber-800"
+                              }`}
+                            >
+                              {row.voidReason?.restoresInventory
+                                ? "Đã hoàn tồn kho"
+                                : "Ghi nhận hao hụt"}
+                            </span>
+                            {row.note && (
+                              <span className="text-[11px] text-slate-500">({row.note})</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-slate-800">
+                          {row.voidedBy?.name ?? "—"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* CASH DRAWER EVENTS TAB */}
+        {data && activeTab === "drawer" && (
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">Thời gian</th>
+                    <th className="px-4 py-3 font-bold">Chi nhánh</th>
+                    <th className="px-4 py-3 font-bold">Loại sự kiện</th>
+                    <th className="px-4 py-3 font-bold text-right">Số tiền</th>
+                    <th className="px-4 py-3 font-bold">Lý do</th>
+                    <th className="px-4 py-3 font-bold">Nhân viên</th>
+                    <th className="px-4 py-3 font-bold">Quản lý duyệt</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.drawerEvents.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-medium">
+                        Chưa ghi nhận sự kiện két tiền mặt nào trong kỳ lọc.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.drawerEvents.map((row) => (
+                      <tr
+                        key={row.id}
+                        className={row.type === "NO_SALE" ? "bg-rose-50/40 hover:bg-rose-50/70" : "hover:bg-slate-50/70"}
+                      >
+                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                          {formatDateTime(row.createdAt)}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-slate-700">
+                          {row.branchName}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 font-bold ${
+                              row.type === "NO_SALE"
+                                ? "bg-rose-100 text-rose-700"
+                                : row.type === "PAY_OUT" || row.type === "CASH_DROP"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {DRAWER_EVENT_LABELS[row.type] ?? row.type}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                          {row.amount !== null ? formatVnd(row.amount) : "—"}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{row.reason || "—"}</td>
+                        <td className="px-4 py-3 font-semibold text-slate-900">
+                          {row.user?.name ?? "—"}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-emerald-700">
+                          {row.approvedBy?.name ?? "—"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* SHIFT VARIANCES TAB */}
+        {data && activeTab === "shifts" && (
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">Thời gian ca</th>
+                    <th className="px-4 py-3 font-bold">Chi nhánh</th>
+                    <th className="px-4 py-3 font-bold">Nhân sự ca</th>
+                    <th className="px-4 py-3 font-bold text-right">Đầu ca</th>
+                    <th className="px-4 py-3 font-bold text-right">Tiền lý thuyết</th>
+                    <th className="px-4 py-3 font-bold text-right">Tiền thực đếm</th>
+                    <th className="px-4 py-3 font-bold text-right">Chênh lệch</th>
+                    <th className="px-4 py-3 font-bold">Trạng thái</th>
+                    <th className="px-4 py-3 font-bold">Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.shiftVariances.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-slate-500 font-medium">
+                        Chưa có ca thu ngân nào được đóng trong kỳ lọc.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.shiftVariances.map((row) => {
+                      const variance = toNumber(row.cashVariance, 0);
+                      return (
+                        <tr key={row.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                            <div>Mở: {formatDateTime(row.openedAt)}</div>
+                            <div className="font-semibold text-slate-800">
+                              Chốt: {formatDateTime(row.closedAt)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-slate-700">
+                            {row.branchName}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div>Mở: {row.openedBy?.name ?? "—"}</div>
+                            <div className="text-slate-500">
+                              Chốt: {row.closedBy?.name ?? "—"}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap text-slate-700">
+                            {formatVnd(row.openingFloat)}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap font-semibold text-slate-800">
+                            {row.expectedCash !== null ? formatVnd(row.expectedCash) : "—"}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap font-semibold text-slate-900">
+                            {row.countedCash !== null ? formatVnd(row.countedCash) : "—"}
+                          </td>
+                          <td
+                            className={`px-4 py-3 text-right whitespace-nowrap font-black ${
+                              variance < 0
+                                ? "text-rose-700"
+                                : variance > 0
+                                  ? "text-amber-700"
+                                  : "text-emerald-700"
+                            }`}
+                          >
+                            {row.cashVariance !== null ? formatVnd(variance) : "—"}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 font-bold ${
+                                row.status === "REVIEWED"
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-blue-50 text-[#0066cc]"
+                              }`}
+                            >
+                              {SHIFT_STATUS_LABELS[row.status] ?? row.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 max-w-[200px] truncate" title={row.notes ?? ""}>
+                            {row.notes || "—"}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* AUDIT LOGS TAB */}
+        {data && activeTab === "logs" && (
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">Thời gian</th>
+                    <th className="px-4 py-3 font-bold">Chi nhánh</th>
+                    <th className="px-4 py-3 font-bold">Nhân viên</th>
+                    <th className="px-4 py-3 font-bold">Hành động</th>
+                    <th className="px-4 py-3 font-bold">Đối tượng</th>
+                    <th className="px-4 py-3 font-bold">IP</th>
+                    <th className="px-4 py-3 font-bold text-right">Dữ liệu</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.auditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-medium">
+                        Không tìm thấy bản ghi nhật ký hệ thống nào khớp điều kiện lọc.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.auditLogs.map((row) => (
+                      <tr key={row.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                          {formatDateTime(row.createdAt)}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{row.branchName}</td>
+                        <td className="px-4 py-3 font-semibold text-slate-900">
+                          {row.user?.name ?? "Hệ thống"}
+                        </td>
+                        <td className="px-4 py-3">
+                          <code className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-800">
+                            {row.action}
+                          </code>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          <span className="font-semibold">{row.entity}</span>
+                          {row.entityId && (
+                            <span className="ml-1.5 font-mono text-[11px] text-slate-500">
+                              {row.entityId.slice(0, 12)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
+                          {row.ipAddress || "—"}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setInspectLog(row)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-bold text-[#0066cc] hover:bg-blue-50"
+                          >
+                            <Eye size={13} />
+                            Chi tiết
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* Pagination Bar (shown on tabbed list views) */}
+        {data && activeTab !== "overview" && pagination && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs">
+            <div className="font-semibold text-slate-600">
+              Trang <span className="font-black text-slate-900">{pagination.page}</span> /{" "}
+              <span className="font-black text-slate-900">{pagination.totalPages}</span> • Tổng{" "}
+              <span className="font-black text-slate-900">
+                {pagination.total.toLocaleString("vi-VN")}
+              </span>{" "}
+              bản ghi
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pagination.page <= 1 || loading}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <ChevronLeft size={14} />
+                Trang trước
+              </button>
+              <button
+                type="button"
+                disabled={pagination.page >= pagination.totalPages || loading}
+                onClick={() => setPage((prev) => Math.min(pagination.totalPages, prev + 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Trang sau
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* AuditLog JSON Detail Modal */}
+      {inspectLog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chi tiết bản ghi nhật ký"
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
+            onClick={() => setInspectLog(null)}
+          />
+          <div className="relative z-10 w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-lg font-black text-slate-900">Chi tiết nhật ký kiểm toán</h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {inspectLog.action} • {inspectLog.entity}
+                  {inspectLog.entityId ? ` (${inspectLog.entityId})` : ""} •{" "}
+                  {formatDateTime(inspectLog.createdAt)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectLog(null)}
+                aria-label="Đóng hộp thoại"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
+                <div className="text-[11px] font-bold uppercase text-slate-500">Nhân viên</div>
+                <div className="mt-1 font-bold text-slate-900">
+                  {inspectLog.user?.name ?? "Hệ thống"}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
+                <div className="text-[11px] font-bold uppercase text-slate-500">Chi nhánh</div>
+                <div className="mt-1 font-bold text-slate-900">{inspectLog.branchName}</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
+                <div className="text-[11px] font-bold uppercase text-slate-500">Địa chỉ IP</div>
+                <div className="mt-1 font-mono font-bold text-slate-900">
+                  {inspectLog.ipAddress || "—"}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Giá trị trước (oldValue)
+                </div>
+                <pre className="mt-1.5 max-h-64 overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-3 text-[11px] text-slate-100">
+                  {inspectLog.oldValue !== null && inspectLog.oldValue !== undefined
+                    ? JSON.stringify(inspectLog.oldValue, null, 2)
+                    : "null"}
+                </pre>
+              </div>
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Giá trị sau (newValue)
+                </div>
+                <pre className="mt-1.5 max-h-64 overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-3 text-[11px] text-emerald-200">
+                  {inspectLog.newValue !== null && inspectLog.newValue !== undefined
+                    ? JSON.stringify(inspectLog.newValue, null, 2)
+                    : "null"}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
