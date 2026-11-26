@@ -417,3 +417,426 @@ export type OfflineQueuedOrder = {
   };
 };
 
+export type ToastMessage = {
+  type: "success" | "error" | "info";
+  text: string;
+};
+
+export type OverridePromptRequest = {
+  action: OverrideAction;
+  resourceType: string;
+  resourceId: string;
+  params?: Record<string, unknown>;
+  title: string;
+  description: string;
+  defaultReason?: string;
+  branchId?: string;
+  onApproved: (
+    overrideToken: string,
+    approvedBy: { id: string; name: string; role: string },
+  ) => void | Promise<void>;
+};
+
+export type PrintBillMeta = {
+  orderId: string;
+  mode?: "BILL" | "KITCHEN_DOCKET" | "KITCHEN_VOID";
+  printType?: BillPrintType;
+  paidAmount?: number;
+  changeAmount?: number;
+  subtotal?: number;
+  promotionDiscount?: number;
+  discount?: number;
+  serviceCharge?: number;
+  surcharge?: number;
+  tax?: number;
+  taxInclusive?: boolean;
+  hasUnsavedDraftChanges?: boolean;
+  voidReasonLabel?: string;
+  customItems?: Array<{
+    name: string;
+    quantity: number;
+    price: number;
+    note?: string | null;
+    course?: number;
+    holdState?: CourseHoldState;
+    seatLabel?: string | null;
+    station?: string;
+  }>;
+};
+
+export const OFFLINE_QUEUE_KEY = "krinnt_pos_offline_queue_v2";
+
+export const WALKIN_CUSTOMER: PosCustomer = {
+  id: "walkin",
+  name: "Khách lẻ",
+  phone: "",
+  group: "Thường",
+  points: 0,
+  debt: 0,
+};
+
+export const DEFAULT_SESSION_SETTINGS: PosSessionSettings = {
+  taxInclusive: false,
+  vatMode: "EXCLUSIVE",
+  vatRate: 0.08,
+  serviceChargeRate: 0,
+  serviceChargeTaxRate: 0,
+  qrRequireStaffApproval: true,
+  maxPreBillPrints: 2,
+  discountOverrideThresholdPct: 10,
+  allowMixedPayment: true,
+  autoCloseOnQrPaid: false,
+  autoKds: true,
+  allowNegativeStock: false,
+};
+
+export function createInitialDraft(id: string, index: number): DraftSale {
+  return {
+    id,
+    name: `Phiếu ${index}`,
+    tableId: null,
+    mode: "DINE_IN",
+    customerId: WALKIN_CUSTOMER.id,
+    guestCount: 1,
+    note: "",
+    discountType: "VND",
+    discountValue: 0,
+    surcharge: 0,
+    promoCode: "",
+    autoKitchen: true,
+    linkedOrderId: null,
+    lines: {},
+  };
+}
+
+export function makeLineKey(
+  variantId: string,
+  modifierOptionIds: string[],
+  options?: {
+    note?: string;
+    course?: number;
+    holdState?: CourseHoldState;
+    seatLabel?: string;
+    uniqueSuffix?: string;
+  },
+): string {
+  const mods = modifierOptionIds.length > 0 ? [...modifierOptionIds].sort().join(",") : "";
+  const note = (options?.note ?? "").trim().toLowerCase();
+  const course = options?.course ?? 1;
+  const hold = options?.holdState ?? "NONE";
+  const seat = (options?.seatLabel ?? "").trim().toLowerCase();
+  const suffix = options?.uniqueSuffix ? `::${options.uniqueSuffix}` : "";
+  return `${variantId}::m[${mods}]::c${course}::h${hold}::s[${seat}]::n[${note}]${suffix}`;
+}
+
+export function parseNonNegativeNumber(raw: string): number {
+  if (raw.trim() === "") return 0;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return 0;
+  return parsed;
+}
+
+export function extractApiError(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") return fallback;
+  const record = body as { error?: unknown; message?: unknown };
+  if (typeof record.error === "string" && record.error.trim()) return record.error;
+  if (record.error && typeof record.error === "object") {
+    const nested = record.error as { message?: unknown };
+    if (typeof nested.message === "string" && nested.message.trim()) return nested.message;
+  }
+  if (typeof record.message === "string" && record.message.trim()) return record.message;
+  return fallback;
+}
+
+export function extractApiCode(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as { code?: unknown; error?: unknown };
+  if (typeof record.code === "string" && record.code.trim()) return record.code;
+  if (record.error && typeof record.error === "object") {
+    const nested = record.error as { code?: unknown };
+    if (typeof nested.code === "string" && nested.code.trim()) return nested.code;
+  }
+  return null;
+}
+
+export function getOrderLocationLabel(
+  order: PosOrder | null | undefined,
+  draftMode?: SaleMode,
+): string {
+  if (order?.table?.name) return order.table.name;
+  const channel = order?.channel ?? draftMode;
+  if (channel === "TAKE_AWAY") return "Mang đi";
+  if (channel === "DELIVERY") return "Giao hàng";
+  return "Tại quầy";
+}
+
+export function isActiveUnpaidOrder(order: PosOrder): boolean {
+  return (
+    order.paymentStatus !== "PAID" &&
+    order.status !== "CANCELLED" &&
+    order.status !== "COMPLETED"
+  );
+}
+
+export function isUnapprovedQrOrder(order: PosOrder): boolean {
+  return (
+    isActiveUnpaidOrder(order) &&
+    order.qrApprovedAt === null &&
+    !order.userId
+  );
+}
+
+export function readOfflineQueue(): OfflineQueuedOrder[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OfflineQueuedOrder[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeOfflineQueue(queue: OfflineQueuedOrder[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function createClientUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function formatElapsedTimer(isoDate: string, nowMs: number): string {
+  const created = new Date(isoDate).getTime();
+  if (!Number.isFinite(created)) return "0p";
+  const diffSec = Math.max(0, Math.floor((nowMs - created) / 1000));
+  if (diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  return `${hrs}g${String(mins).padStart(2, "0")}p`;
+}
+
+export function playPaymentChime(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const notes = [880, 1318.51]; // A5 -> E6 crisp "ting-ting"
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.38);
+    });
+
+    window.setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 800);
+  } catch {
+    // Audio playback blocked or unavailable
+  }
+}
+
+export function extractOrderItemDiscount(modifiers: unknown): DiscountInput {
+  if (!modifiers || typeof modifiers !== "object" || Array.isArray(modifiers)) {
+    return { type: "NONE" };
+  }
+  const pricing = (modifiers as { pricing?: unknown }).pricing;
+  if (!pricing || typeof pricing !== "object") return { type: "NONE" };
+  const raw = (pricing as { discount?: unknown }).discount;
+  if (!raw || typeof raw !== "object") return { type: "NONE" };
+  const rec = raw as { type?: unknown; value?: unknown };
+  if (rec.type === "PERCENT" && typeof rec.value === "number" && Number.isFinite(rec.value)) {
+    return { type: "PERCENT", value: Math.max(0, Math.min(100, rec.value)) };
+  }
+  if (rec.type === "AMOUNT" && typeof rec.value === "number" && Number.isFinite(rec.value)) {
+    return { type: "AMOUNT", value: Math.max(0, rec.value) };
+  }
+  return { type: "NONE" };
+}
+
+export function buildDraftDiscountInput(draft: DraftSale | undefined): DiscountInput {
+  if (!draft) return { type: "NONE" };
+  const rawVal = Math.max(0, toNumber(draft.discountValue, 0));
+  if (rawVal <= 0) return { type: "NONE" };
+  if (draft.discountType === "PERCENT") {
+    return { type: "PERCENT", value: Math.min(100, rawVal) };
+  }
+  return { type: "AMOUNT", value: Math.round(rawVal) };
+}
+
+export type OrderPricingPreviewResult = {
+  pricing: OrderPricingResult;
+  appliedPromotions: AppliedPromotion[];
+  promoCode: string | null;
+};
+
+/**
+ * Browser-safe unified order pricing preview using `computeOrderPricing` from `@/lib/pos/pricing`
+ * and `evaluateOrderPromotions` from `@/lib/enterprise/promotions`.
+ * Mirrors server `calculateOrderTotalsInTx` to the exact VND!
+ */
+export function buildOrderPricingPreview(params: {
+  existingOrder: PosOrder | null;
+  draftLines: ResolvedDraftLine[];
+  draft: DraftSale | undefined;
+  branchId: string;
+  taxRules: Record<string, number>;
+  fallbackTaxRate: number;
+  settings: PosSessionSettings;
+  activePromotions: PosPromotion[];
+  customerGroup?: string | null;
+  variantLookup: Map<string, PosVariant & { product: PosProduct }>;
+}): OrderPricingPreviewResult {
+  const {
+    existingOrder,
+    draftLines,
+    draft,
+    branchId,
+    taxRules,
+    fallbackTaxRate,
+    settings,
+    activePromotions,
+    customerGroup,
+    variantLookup,
+  } = params;
+
+  const hasTaxRules = Object.keys(taxRules).length > 0;
+
+  const resolveTaxRate = (taxCategoryId?: string, productTaxRate?: number): number => {
+    if (taxCategoryId && hasTaxRules) {
+      return toNumber(taxRules[taxCategoryId], 0);
+    }
+    if (productTaxRate !== undefined && Number.isFinite(productTaxRate)) {
+      return Math.max(0, productTaxRate);
+    }
+    return Math.max(0, fallbackTaxRate);
+  };
+
+  const pricingLines: PricingLineInput[] = [];
+  const promoCartItems: PromotionCart["items"] = [];
+  let postLineDiscountTotal = 0;
+
+  // 1. Existing non-cancelled items on active server order
+  if (existingOrder) {
+    for (const item of existingOrder.items ?? []) {
+      if (item.status === "CANCELLED") continue;
+      const qty = sanitizeQty(item.quantity);
+      if (qty <= 0) continue;
+      const unitPrice = Math.max(0, toNumber(item.unitPrice ?? item.variant?.price, 0));
+      const discount = extractOrderItemDiscount(item.modifiers);
+      const lookupVariant = item.variantId ? variantLookup.get(item.variantId) : undefined;
+      const taxCatId =
+        item.variant?.product?.taxCategoryId ?? lookupVariant?.product.taxCategoryId;
+      const taxRate = resolveTaxRate(taxCatId, lookupVariant?.product.taxRate);
+
+      pricingLines.push({ qty, unitPrice, discount, taxRate });
+
+      const baseAmount = Math.round(qty * sanitizeAmount(unitPrice));
+      const lineDisc = Math.min(baseAmount, computeDiscount(baseAmount, discount));
+      const lineNet = Math.max(0, baseAmount - lineDisc);
+      postLineDiscountTotal += lineNet;
+
+      promoCartItems.push({
+        price: qty > 0 ? lineNet / qty : 0,
+        quantity: qty,
+        product: {
+          categoryId:
+            item.variant?.product?.categoryId ?? lookupVariant?.product.categoryId ?? "",
+        },
+      });
+    }
+  }
+
+  // 2. Unsent draft lines
+  for (const line of draftLines) {
+    const qty = sanitizeQty(line.quantity);
+    if (qty <= 0) continue;
+    const unitPrice =
+      Math.max(0, toNumber(line.variant.price, 0)) +
+      Math.max(0, toNumber(line.modifierExtraPrice, 0));
+    const discount: DiscountInput =
+      line.discount > 0
+        ? { type: "AMOUNT", value: Math.round(line.discount * qty) }
+        : { type: "NONE" };
+    const taxRate = resolveTaxRate(
+      line.variant.product.taxCategoryId,
+      line.variant.product.taxRate,
+    );
+
+    pricingLines.push({ qty, unitPrice, discount, taxRate });
+
+    const baseAmount = Math.round(qty * sanitizeAmount(unitPrice));
+    const lineDisc = Math.min(baseAmount, computeDiscount(baseAmount, discount));
+    const lineNet = Math.max(0, baseAmount - lineDisc);
+    postLineDiscountTotal += lineNet;
+
+    promoCartItems.push({
+      price: qty > 0 ? lineNet / qty : 0,
+      quantity: qty,
+      product: {
+        categoryId: line.variant.product.categoryId ?? "",
+      },
+    });
+  }
+
+  // 3. Evaluate promotions identically to server
+  const requestedPromoCode = draft?.promoCode?.trim() || null;
+  const promoResolution = evaluateOrderPromotions(
+    {
+      subtotal: postLineDiscountTotal,
+      branchId,
+      customerTier: customerGroup ?? null,
+      items: promoCartItems,
+    },
+    activePromotions,
+    {
+      promoCode: requestedPromoCode,
+      strictPromoCode: false,
+    },
+  );
+
+  // 4. Manual order discount & surcharge
+  const orderDiscount = buildDraftDiscountInput(draft);
+  const surcharge = Math.max(0, Math.round(toNumber(draft?.surcharge, 0)));
+
+  const pricing = computeOrderPricing({
+    lines: pricingLines,
+    promotionDiscount: promoResolution.promotionDiscount,
+    orderDiscount,
+    serviceChargeRate: settings.serviceChargeRate,
+    serviceChargeTaxRate: settings.serviceChargeTaxRate,
+    taxInclusive: settings.taxInclusive,
+    surcharge,
+  });
+
+  return {
+    pricing,
+    appliedPromotions: promoResolution.appliedPromotions,
+    promoCode: promoResolution.promoCode,
+  };
+}
