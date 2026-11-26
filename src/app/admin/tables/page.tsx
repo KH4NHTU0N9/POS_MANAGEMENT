@@ -409,3 +409,669 @@ async function extractError(res: Response, fallback: string): Promise<string> {
   return `${fallback} (HTTP ${res.status})`;
 }
 
+export default function AdminTablesPage() {
+  const { branches, effectiveBranchId, withBranchParam } = useAdminBranch();
+
+  const [tables, setTables] = useState<TableRecord[]>([]);
+  const [pageState, setPageState] = useState<{ scope: string; page: number }>({
+    scope: "",
+    page: 1,
+  });
+  const [total, setTotal] = useState(0);
+
+  const pageScope = effectiveBranchId ?? "";
+  const page = pageState.scope === pageScope ? pageState.page : 1;
+  const setPage = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      setPageState((prev) => {
+        const current = prev.scope === pageScope ? prev.page : 1;
+        const next = typeof updater === "function" ? updater(current) : updater;
+        return { scope: pageScope, page: next };
+      });
+    },
+    [pageScope],
+  );
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("Sẵn sàng điều phối phòng/bàn");
+
+  const [search, setSearch] = useState("");
+  const [groupFilter, setGroupFilter] = useState("Tất cả");
+  const [statusFilter, setStatusFilter] = useState<"Tất cả" | TableStatus>("Tất cả");
+
+  const [draft, setDraft] = useState({
+    name: "",
+    qrToken: "",
+    group: "Tầng 1",
+    capacity: "4",
+    note: "",
+  });
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const [editing, setEditing] = useState<TableRecord | null>(null);
+  const [editCapacity, setEditCapacity] = useState("4");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [rotatingId, setRotatingId] = useState<string | null>(null);
+  const [deletingTable, setDeletingTable] = useState<TableRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const [standeeTable, setStandeeTable] = useState<TableRecord | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const standeeSvgRef = useRef<SVGSVGElement | null>(null);
+
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => "",
+  );
+
+  const activeBranchName = useMemo(() => {
+    const found = branches.find((b) => b.id === effectiveBranchId);
+    return found?.name ?? "KRINNT POS";
+  }, [branches, effectiveBranchId]);
+
+  const fetchTables = useCallback(
+    async (targetPage: number, signal?: AbortSignal) => {
+      const params = new URLSearchParams({
+        page: String(targetPage),
+        pageSize: String(PAGE_SIZE),
+      });
+      const url = withBranchParam(`/api/admin/tables?${params.toString()}`);
+      const res = await fetch(url, { signal, cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await extractError(res, "Không thể tải danh sách phòng/bàn"));
+      }
+      const data = (await res.json()) as { tables?: Partial<TableRecord>[]; total?: number };
+      const list = (Array.isArray(data.tables) ? data.tables : []).map((item) => ({
+        id: String(item.id ?? ""),
+        name: String(item.name ?? ""),
+        qrToken: String(item.qrToken ?? ""),
+        qrVersion: Math.max(1, Math.round(toNumber(item.qrVersion, 1))),
+        status: (item.status === "OCCUPIED" ? "OCCUPIED" : "AVAILABLE") as TableStatus,
+        group: item.group && item.group.trim() ? item.group : "Tầng 1",
+        capacity: Math.max(1, Math.round(toNumber(item.capacity, 4))),
+        note: item.note ?? "",
+        branchId: item.branchId,
+      }));
+      return {
+        tables: list,
+        total: typeof data.total === "number" ? data.total : list.length,
+      };
+    },
+    [withBranchParam],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+
+    async function init() {
+      try {
+        const result = await fetchTables(page, controller.signal);
+        if (!alive) return;
+        setTables(result.tables);
+        setTotal(result.total);
+        setError(null);
+      } catch (err) {
+        if (!alive || controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Không thể tải danh sách phòng/bàn.");
+      } finally {
+        if (alive) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    }
+
+    void init();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [effectiveBranchId, fetchTables, page]);
+
+  useEffect(() => {
+    if (!editing && !deletingTable && !standeeTable) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (deletingTable && !deleting) {
+        setDeletingTable(null);
+        setDeleteError(null);
+      } else if (editing && !savingEdit) {
+        setEditing(null);
+        setEditError(null);
+      } else if (standeeTable) {
+        setStandeeTable(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing, deletingTable, standeeTable, deleting, savingEdit]);
+
+  const groupOptions = useMemo(() => {
+    const set = new Set<string>(DEFAULT_GROUPS);
+    for (const t of tables) {
+      if (t.group) set.add(t.group);
+    }
+    return [...set];
+  }, [tables]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tables.filter((table) => {
+      const byText =
+        !q || `${table.name} ${table.qrToken} ${table.note ?? ""}`.toLowerCase().includes(q);
+      const byGroup = groupFilter === "Tất cả" || table.group === groupFilter;
+      const byStatus = statusFilter === "Tất cả" || table.status === statusFilter;
+      return byText && byGroup && byStatus;
+    });
+  }, [groupFilter, search, statusFilter, tables]);
+
+  const summary = useMemo(
+    () => ({
+      all: filtered.length,
+      available: filtered.filter((item) => item.status === "AVAILABLE").length,
+      occupied: filtered.filter((item) => item.status === "OCCUPIED").length,
+    }),
+    [filtered],
+  );
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const standeeOrderPath = standeeTable ? `/order/${encodeURIComponent(standeeTable.qrToken)}` : "";
+  const standeeFullUrl = standeeTable
+    ? origin
+      ? `${origin}${standeeOrderPath}`
+      : standeeOrderPath
+    : "";
+
+  const standeeQr = useMemo(() => {
+    if (!standeeTable) return null;
+    const targetText = standeeFullUrl || standeeOrderPath;
+    const matrix = generateQrMatrix(targetText) ?? generateQrMatrix(standeeOrderPath);
+    if (!matrix) return null;
+    return {
+      size: matrix.length + 8,
+      path: buildQrSvgPath(matrix),
+    };
+  }, [standeeTable, standeeFullUrl, standeeOrderPath]);
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      const result = await fetchTables(page);
+      setTables(result.tables);
+      setTotal(result.total);
+      setError(null);
+      setNotice("Đã đồng bộ danh sách phòng/bàn mới nhất");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể tải lại phòng/bàn.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (creating) return;
+
+    const name = draft.name.trim();
+    const qrToken = draft.qrToken.trim();
+    const capacity = Math.round(Number(draft.capacity));
+    if (!name) {
+      setCreateError("Vui lòng nhập tên bàn.");
+      return;
+    }
+    if (qrToken.length > 0 && qrToken.length < 2) {
+      setCreateError("QR token phải có ít nhất 2 ký tự (hoặc để trống để tự sinh mã 128-bit).");
+      return;
+    }
+    if (qrToken.length > 0 && !QR_TOKEN_REGEX.test(qrToken)) {
+      setCreateError("QR token chỉ được chứa chữ cái, chữ số, dấu '-' và '_'.");
+      return;
+    }
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100) {
+      setCreateError("Sức chứa phải là số nguyên từ 1 đến 100.");
+      return;
+    }
+
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const url = withBranchParam("/api/admin/tables");
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          ...(qrToken ? { qrToken } : {}),
+          group: draft.group,
+          capacity,
+          note: draft.note.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        setCreateError(await extractError(res, "Không thể tạo bàn mới"));
+        return;
+      }
+
+      const result = await fetchTables(page);
+      setTables(result.tables);
+      setTotal(result.total);
+      setDraft({ name: "", qrToken: "", group: "Tầng 1", capacity: "4", note: "" });
+      setNotice(`Đã tạo bàn "${name}" với mã QR bảo mật 128-bit`);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleUpdate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing || savingEdit) return;
+
+    const name = editing.name.trim();
+    const qrToken = editing.qrToken.trim();
+    const capacity = Math.round(Number(editCapacity));
+    if (!name) {
+      setEditError("Tên bàn không được để trống.");
+      return;
+    }
+    if (qrToken.length < 2) {
+      setEditError("QR token phải có ít nhất 2 ký tự.");
+      return;
+    }
+    if (!QR_TOKEN_REGEX.test(qrToken)) {
+      setEditError("QR token chỉ được chứa chữ cái, chữ số, dấu '-' và '_'.");
+      return;
+    }
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100) {
+      setEditError("Sức chứa phải là số nguyên từ 1 đến 100.");
+      return;
+    }
+
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const url = withBranchParam("/api/admin/tables");
+      const res = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editing.id,
+          name,
+          qrToken,
+          group: editing.group,
+          capacity,
+          note: (editing.note ?? "").trim() || null,
+          status: editing.status,
+        }),
+      });
+      if (!res.ok) {
+        setEditError(await extractError(res, "Không thể cập nhật bàn"));
+        return;
+      }
+
+      const result = await fetchTables(page);
+      setTables(result.tables);
+      setTotal(result.total);
+      setEditing(null);
+      setNotice(`Đã cập nhật ${name}`);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function toggleStatus(table: TableRecord) {
+    if (togglingId) return;
+    const nextStatus: TableStatus = table.status === "AVAILABLE" ? "OCCUPIED" : "AVAILABLE";
+    setTogglingId(table.id);
+    setError(null);
+    try {
+      const url = withBranchParam("/api/admin/tables");
+      const res = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: table.id, status: nextStatus }),
+      });
+      if (!res.ok) {
+        setError(await extractError(res, "Không thể đổi trạng thái bàn"));
+        return;
+      }
+      const result = await fetchTables(page);
+      setTables(result.tables);
+      setTotal(result.total);
+      setNotice(`Đã chuyển ${table.name} sang trạng thái ${formatTableStatusLabel(nextStatus)}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi kết nối khi cập nhật trạng thái.");
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function handleRotateQr(table: TableRecord) {
+    if (rotatingId) return;
+    setRotatingId(table.id);
+    setError(null);
+    try {
+      const url = withBranchParam("/api/admin/tables");
+      const res = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: table.id, rotateQr: true }),
+      });
+      if (!res.ok) {
+        setError(await extractError(res, "Không thể đổi mã QR bàn"));
+        return;
+      }
+      const body = (await res.json()) as { table?: Partial<TableRecord> };
+      const result = await fetchTables(page);
+      setTables(result.tables);
+      setTotal(result.total);
+      if (standeeTable && standeeTable.id === table.id && body.table?.qrToken) {
+        setStandeeTable({
+          ...table,
+          qrToken: String(body.table.qrToken),
+          qrVersion: Math.max(1, Math.round(toNumber(body.table.qrVersion, table.qrVersion + 1))),
+        });
+      }
+      setNotice(`Đã cấp mới mã QR 128-bit cho ${table.name} (phiên bản v${body.table?.qrVersion ?? table.qrVersion + 1})`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi kết nối khi đổi mã QR.");
+    } finally {
+      setRotatingId(null);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deletingTable || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const url = withBranchParam("/api/admin/tables");
+      const res = await fetch(url, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: deletingTable.id }),
+      });
+      if (!res.ok) {
+        setDeleteError(await extractError(res, "Không thể xóa bàn"));
+        return;
+      }
+      const result = await fetchTables(page);
+      setTables(result.tables);
+      setTotal(result.total);
+      setNotice(`Đã xóa "${deletingTable.name}" khỏi danh sách điều phối`);
+      setDeletingTable(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Lỗi kết nối khi xóa bàn.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function copyStandeeLink() {
+    if (!standeeFullUrl) return;
+    try {
+      await navigator.clipboard.writeText(standeeFullUrl);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      setError("Không thể sao chép liên kết vào bộ nhớ tạm.");
+    }
+  }
+
+  function printStandeeCard() {
+    if (!standeeTable) return;
+    const svgHtml = standeeSvgRef.current ? standeeSvgRef.current.outerHTML : "";
+    const w = window.open("", "_blank", "width=460,height=680");
+    if (!w) {
+      setError("Trình duyệt đang chặn cửa sổ in (popup). Vui lòng cho phép popup rồi thử lại.");
+      return;
+    }
+
+    const safeBranch = escapeHtml(activeBranchName);
+    const safeName = escapeHtml(standeeTable.name);
+    const safeGroup = escapeHtml(`${standeeTable.group} · ${standeeTable.capacity} khách`);
+    const safeUrl = escapeHtml(standeeFullUrl || standeeOrderPath);
+
+    w.document.open();
+    w.document.write(`<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>Standee QR - ${safeName}</title>
+  <style>
+    @page { size: A6 portrait; margin: 8mm; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      background: #fff;
+      color: #0f172a;
+      padding: 16px;
+    }
+    .standee {
+      width: 92mm;
+      border: 2px solid #0066cc;
+      border-radius: 16px;
+      padding: 18px 14px;
+      text-align: center;
+    }
+    .brand { font-size: 12px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #0066cc; }
+    .title { font-size: 26px; font-weight: 900; margin-top: 6px; color: #0f172a; }
+    .meta { font-size: 12px; font-weight: 600; color: #475569; margin-top: 2px; }
+    .cta {
+      display: inline-block;
+      margin-top: 10px;
+      background: #eff6ff;
+      color: #0066cc;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 12px;
+      border-radius: 999px;
+    }
+    .qr-wrap {
+      margin: 14px auto 10px;
+      width: 210px;
+      height: 210px;
+      padding: 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      background: #fff;
+    }
+    .qr-wrap svg { width: 100%; height: 100%; display: block; }
+    .url { font-family: monospace; font-size: 10px; color: #475569; word-break: break-all; margin-top: 6px; }
+    .footer { font-size: 11px; color: #64748b; margin-top: 10px; border-top: 1px dashed #cbd5e1; padding-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="standee">
+    <div class="brand">${safeBranch}</div>
+    <div class="title">${safeName}</div>
+    <div class="meta">${safeGroup}</div>
+    <div class="cta">QUÉT MÃ QR ĐỂ GỌI MÓN TẠI BÀN</div>
+    <div class="qr-wrap">${svgHtml}</div>
+    <div class="url">${safeUrl}</div>
+    <div class="footer">Mở Camera điện thoại hoặc Zalo để quét mã · Phiên bản QR v${standeeTable.qrVersion}</div>
+  </div>
+</body>
+</html>`);
+    w.document.close();
+    window.setTimeout(() => {
+      if (!w.closed) {
+        w.focus();
+        w.print();
+      }
+    }, 200);
+  }
+
+  return (
+    <AppShell
+      title="Phòng/Bàn"
+      subtitle="Điều phối bàn theo khu vực, trạng thái phục vụ, mã QR 128-bit đặt món tại bàn và in standee QR."
+      right={
+        <button
+          type="button"
+          onClick={() => void handleRefresh()}
+          disabled={refreshing}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+          title="Làm mới danh sách bàn"
+          aria-label="Làm mới danh sách phòng/bàn"
+        >
+          <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
+        </button>
+      }
+    >
+      <div className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle size={18} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              className="rounded-md bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800"
+            >
+              Thử lại
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng bàn</div>
+            <div className="mt-2 text-2xl font-black text-slate-900">{summary.all}</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Bàn trống</div>
+            <div className="mt-2 text-2xl font-black text-emerald-700">{summary.available}</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Đang phục vụ</div>
+            <div className="mt-2 text-2xl font-black text-amber-700">{summary.occupied}</div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Thông báo</div>
+            <div className="mt-2 text-sm font-bold text-[#0066cc]">{notice}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[340px_1fr]">
+          <form
+            onSubmit={(event) => void handleCreate(event)}
+            noValidate
+            className="h-fit rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+          >
+            <h3 className="text-base font-black text-slate-900">Tạo phòng/bàn mới</h3>
+            <p className="mt-1 text-xs font-medium text-slate-600">
+              Để trống QR token để hệ thống tự sinh mã bảo mật 128-bit ngẫu nhiên.
+            </p>
+            <div className="mt-4 space-y-3">
+              {createError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                >
+                  <AlertCircle size={15} className="shrink-0" />
+                  <span>{createError}</span>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="table-create-name" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Tên bàn <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="table-create-name"
+                  required
+                  value={draft.name}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, name: event.target.value }))}
+                  placeholder="VD: Bàn 05"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="table-create-qr" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  QR token (tùy chọn)
+                </label>
+                <input
+                  id="table-create-qr"
+                  value={draft.qrToken}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, qrToken: event.target.value }))}
+                  placeholder="Tự sinh mã 128-bit nếu để trống"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="table-create-group" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Khu vực
+                  </label>
+                  <select
+                    id="table-create-group"
+                    value={draft.group}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, group: event.target.value }))}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  >
+                    {groupOptions.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="table-create-cap" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Sức chứa
+                  </label>
+                  <input
+                    id="table-create-cap"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={draft.capacity}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, capacity: event.target.value }))}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="table-create-note" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Ghi chú
+                </label>
+                <input
+                  id="table-create-note"
+                  value={draft.note}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
+                  placeholder="Gần cửa sổ, có ổ cắm..."
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0066cc] text-sm font-black text-white hover:bg-[#0052a3] disabled:opacity-50"
+              >
+                {creating && <Loader2 size={16} className="animate-spin" />}
