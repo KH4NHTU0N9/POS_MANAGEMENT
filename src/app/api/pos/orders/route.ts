@@ -269,3 +269,571 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  try {
+    const authResult = await requirePosPermission("order.write");
+    if (!authResult.ok) return authResult.response;
+    const auth = authResult.auth;
+
+    const parsedBody = await parseJsonBody(request, CreateOrderSchema);
+    if (!parsedBody.ok) return parsedBody.response;
+    const data = parsedBody.data;
+
+    const tableId = data.tableId ?? null;
+    if (data.channel === SaleChannel.DINE_IN && !tableId) {
+      return posError("VALIDATION_ERROR", "tableId is required for DINE_IN orders", 400);
+    }
+
+    const rawItems = data.items ?? [];
+    if (
+      rawItems.some((item) => item.unitPrice !== undefined) &&
+      !can(auth.role, "price.override")
+    ) {
+      return posError("FORBIDDEN", "Insufficient permission to override unit price", 403);
+    }
+
+    const effectiveOrderDiscount: DiscountInput =
+      data.orderDiscount ?? data.discount ?? { type: "NONE" };
+    const safeSurcharge = Math.max(0, Math.round(data.surcharge ?? 0));
+    const effectivePromoCode = data.promoCode?.trim() || null;
+
+    const idempotencyKey =
+      request.headers.get("idempotency-key")?.trim() ||
+      request.headers.get("x-idempotency-key")?.trim() ||
+      null;
+
+    type FullOrderRow = Prisma.OrderGetPayload<{ include: typeof ORDER_FULL_INCLUDE }>;
+    type SerializedFullOrder = ReturnType<typeof serializeOrder<FullOrderRow>>;
+
+    type PosOrderSuccessEnvelope = {
+      success: true;
+      data: { order: SerializedFullOrder };
+      meta: { serverTime: string };
+    };
+
+    type SideEffectPayload = {
+      serialized: SerializedFullOrder;
+      updatedTable: { id: string; name: string; status: TableStatus; qrVersion: number } | null;
+    };
+
+    const sideEffects: { payload: SideEffectPayload | null } = { payload: null };
+
+    const idemResult = await withIdempotency<PosOrderSuccessEnvelope>({
+      scope: `POST:/api/pos/orders:${auth.branchId}`,
+      key: idempotencyKey,
+      userId: auth.userId,
+      requestHash: hashRequestPayload({
+        userId: auth.userId,
+        branchId: auth.branchId,
+        data,
+      }),
+      execute: async () => {
+        const txResult = await withSerializableRetry(() =>
+          prisma.$transaction(async (tx) => {
+            // 1. Deterministic Lock Order: lock Table FOR UPDATE FIRST when tableId is present
+            if (tableId) {
+              const lockedTables = await tx.$queryRaw<
+                Array<{ id: string; branchId: string; status: TableStatus; name: string }>
+              >(
+                Prisma.sql`
+                  SELECT "id", "branchId", "status", "name"
+                  FROM "Table"
+                  WHERE "id" = ${tableId} AND "branchId" = ${auth.branchId}
+                  FOR UPDATE
+                `,
+              );
+              if (lockedTables.length === 0) {
+                throw new PosOrderError(404, "NOT_FOUND", "Table not found");
+              }
+
+              const existingActivePrimary = await tx.order.findFirst({
+                where: {
+                  tableId,
+                  splitParentOrderId: null,
+                  status: { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] },
+                },
+                select: { id: true },
+              });
+              if (existingActivePrimary) {
+                throw new PosOrderError(
+                  409,
+                  "TABLE_ALREADY_HAS_ACTIVE_ORDER",
+                  "Bàn này hiện đã có đơn hàng đang phục vụ",
+                  { existingOrderId: existingActivePrimary.id },
+                );
+              }
+            }
+
+            if (data.priceBookId) {
+              const priceBook = await tx.priceBook.findFirst({
+                where: {
+                  id: data.priceBookId,
+                  isActive: true,
+                  OR: [{ branchId: auth.branchId }, { branchId: null }],
+                },
+                select: { id: true },
+              });
+              if (!priceBook) {
+                throw new PosOrderError(404, "NOT_FOUND", "Price book not found for this branch");
+              }
+            }
+
+            if (data.customerId) {
+              const customer = await tx.customer.findFirst({
+                where: { id: data.customerId, branchId: auth.branchId },
+                select: { id: true },
+              });
+              if (!customer) {
+                throw new PosOrderError(404, "NOT_FOUND", "Customer not found for this branch");
+              }
+            }
+
+            // 2. Enforce discount override permission or supervisor OverrideApproval
+            let discountApprovedByUserId: string | null = null;
+            if (hasPositiveManualDiscount(effectiveOrderDiscount)) {
+              if (can(auth.role, "discount.override")) {
+                discountApprovedByUserId = auth.userId;
+              } else {
+                const overrideResourceId = tableId ?? auth.branchId;
+                if (data.overrideToken) {
+                  const consumed = await consumeOverrideApproval(tx, {
+                    overrideToken: data.overrideToken,
+                    branchId: auth.branchId,
+                    action: OverrideAction.DISCOUNT_OVERRIDE,
+                    resourceType: "Order",
+                    resourceId: overrideResourceId,
+                  });
+                  discountApprovedByUserId = consumed.approvedByUserId;
+                } else {
+                  throw new PosOrderError(
+                    403,
+                    "OVERRIDE_REQUIRED",
+                    "Cần quyền giảm giá hoặc mã PIN quản lý để áp dụng giảm giá thủ công",
+                    {
+                      action: OverrideAction.DISCOUNT_OVERRIDE,
+                      resourceType: "Order",
+                      resourceId: overrideResourceId,
+                    },
+                  );
+                }
+              }
+            }
+
+            // 3. Find active open Shift on branch
+            const openShift = await tx.shift.findFirst({
+              where: { branchId: auth.branchId, status: ShiftStatus.OPEN },
+              orderBy: { openedAt: "desc" },
+              select: { id: true },
+            });
+
+            // 4. Validate items, availability, modifier options, and modifier group constraints
+            const now = new Date();
+            const preparedItems: Array<{
+              variantId: string;
+              quantity: number;
+              unitPrice: number;
+              note: string | null;
+              course: number;
+              holdState: CourseHoldState;
+              firedAt: Date | null;
+              seatLabel: string | null;
+              modifiers: NormalizedModifierSelection[];
+              itemModifiersCreate: Array<{
+                modifierOptionId: string;
+                nameSnapshot: string;
+                extraPriceSnapshot: number;
+              }>;
+              modifiersJson: Prisma.InputJsonValue;
+            }> = [];
+
+            if (rawItems.length > 0) {
+              const variantIds = [...new Set(rawItems.map((i) => i.variantId))];
+              const variants = await tx.productVariant.findMany({
+                where: { id: { in: variantIds } },
+                include: { product: true },
+              });
+              const variantMap = new Map(variants.map((v) => [v.id, v]));
+
+              const productIds = [...new Set(variants.map((v) => v.productId))];
+              const allModIds = [
+                ...new Set(
+                  rawItems.flatMap((i) =>
+                    normalizeModifierSelections(i.modifiers).map((m) => m.modifierOptionId),
+                  ),
+                ),
+              ];
+
+              const [modifierGroups, modifierOptions, priceMap] = await Promise.all([
+                productIds.length > 0
+                  ? tx.modifierGroup.findMany({
+                      where: { productId: { in: productIds } },
+                      select: {
+                        id: true,
+                        productId: true,
+                        name: true,
+                        minSelect: true,
+                        maxSelect: true,
+                      },
+                    })
+                  : Promise.resolve([]),
+                allModIds.length > 0
+                  ? tx.modifierOption.findMany({
+                      where: { id: { in: allModIds } },
+                      include: { group: { select: { id: true, productId: true, name: true } } },
+                    })
+                  : Promise.resolve([]),
+                resolvePricesMapInTx(tx, auth.branchId, variantIds, data.priceBookId),
+              ]);
+
+              const modifierMap = new Map(modifierOptions.map((m) => [m.id, m]));
+              const groupsByProductId = new Map<string, (typeof modifierGroups)[number][]>();
+              for (const g of modifierGroups) {
+                const list = groupsByProductId.get(g.productId) ?? [];
+                list.push(g);
+                groupsByProductId.set(g.productId, list);
+              }
+
+              for (const rawItem of rawItems) {
+                const variant = variantMap.get(rawItem.variantId);
+                if (!variant) {
+                  throw new PosOrderError(404, "NOT_FOUND", "Variant not found");
+                }
+                if (!variant.isActive || !variant.product.isActive || !variant.isAvailable) {
+                  const label = variant.name
+                    ? `${variant.product.name} (${variant.name})`
+                    : variant.product.name;
+                  throw new PosOrderError(
+                    409,
+                    "ITEM_SOLD_OUT",
+                    `Món "${label}" hiện đã hết hàng hoặc ngừng bán`,
+                    { variantId: variant.id, productId: variant.productId },
+                  );
+                }
+
+                const mods = normalizeModifierSelections(rawItem.modifiers);
+                const groupCounts = new Map<string, number>();
+
+                for (const sel of mods) {
+                  const opt = modifierMap.get(sel.modifierOptionId);
+                  if (!opt || opt.group.productId !== variant.productId) {
+                    throw new PosOrderError(
+                      400,
+                      "VALIDATION_ERROR",
+                      "Modifier option does not belong to product",
+                    );
+                  }
+                  if (!opt.isAvailable) {
+                    throw new PosOrderError(
+                      409,
+                      "MODIFIER_SOLD_OUT",
+                      `Tùy chọn "${opt.name}" hiện đã hết hàng`,
+                      { modifierOptionId: opt.id },
+                    );
+                  }
+                  groupCounts.set(opt.group.id, (groupCounts.get(opt.group.id) ?? 0) + sel.qty);
+                }
+
+                const productGroups = groupsByProductId.get(variant.productId) ?? [];
+                for (const group of productGroups) {
+                  const count = groupCounts.get(group.id) ?? 0;
+                  if (group.minSelect > 0 && count < group.minSelect) {
+                    throw new PosOrderError(
+                      400,
+                      "MODIFIER_CONSTRAINT_VIOLATION",
+                      `Món "${variant.product.name}" yêu cầu chọn tối thiểu ${group.minSelect} tùy chọn cho "${group.name}"`,
+                      { modifierGroupId: group.id, minSelect: group.minSelect, selected: count },
+                    );
+                  }
+                  if (group.maxSelect >= 0 && count > group.maxSelect) {
+                    throw new PosOrderError(
+                      400,
+                      "MODIFIER_CONSTRAINT_VIOLATION",
+                      `Món "${variant.product.name}" chỉ cho phép chọn tối đa ${group.maxSelect} tùy chọn cho "${group.name}"`,
+                      { modifierGroupId: group.id, maxSelect: group.maxSelect, selected: count },
+                    );
+                  }
+                }
+
+                const qty = rawItem.qty ?? rawItem.quantity ?? 1;
+                const basePrice =
+                  rawItem.unitPrice !== undefined
+                    ? rawItem.unitPrice
+                    : toNumber(priceMap.get(variant.id), 0);
+
+                const itemModifiersCreate = mods.map((sel) => {
+                  const opt = modifierMap.get(sel.modifierOptionId)!;
+                  const unitExtra = Math.max(0, toNumber(opt.extraPrice, 0));
+                  return {
+                    modifierOptionId: opt.id,
+                    nameSnapshot: sel.qty > 1 ? `${opt.name} x${sel.qty}` : opt.name,
+                    extraPriceSnapshot: unitExtra * sel.qty,
+                  };
+                });
+                const modExtra = itemModifiersCreate.reduce(
+                  (sum, m) => sum + m.extraPriceSnapshot,
+                  0,
+                );
+                const effectiveUnitPrice = basePrice + modExtra;
+                const lineDiscount: DiscountInput = rawItem.discount ?? { type: "NONE" };
+                const holdState = rawItem.holdState ?? CourseHoldState.NONE;
+
+                preparedItems.push({
+                  variantId: variant.id,
+                  quantity: qty,
+                  unitPrice: effectiveUnitPrice,
+                  note: rawItem.note ?? null,
+                  course: rawItem.course ?? 1,
+                  holdState,
+                  firedAt: holdState === CourseHoldState.FIRED ? now : null,
+                  seatLabel: rawItem.seatLabel?.trim() || null,
+                  modifiers: mods,
+                  itemModifiersCreate,
+                  modifiersJson: {
+                    selected: mods,
+                    pricing: {
+                      unitPrice: basePrice,
+                      discount: lineDiscount,
+                    },
+                  } as Prisma.InputJsonValue,
+                });
+              }
+            }
+
+            // 5. Create order & items
+            const initialOrder = await tx.order.create({
+              data: {
+                branchId: auth.branchId,
+                tableId,
+                userId: auth.userId,
+                customerId: data.customerId ?? null,
+                shiftId: openShift?.id ?? null,
+                channel: data.channel,
+                guestCount: data.guestCount,
+                note: data.note ?? null,
+                status: OrderStatus.PENDING,
+                totalAmount: 0,
+                debtAmount: 0,
+                paymentStatus: PayStatus.UNPAID,
+                qrApprovedAt: now,
+                qrApprovedById: auth.userId,
+                pricing: {
+                  priceBookId: data.priceBookId ?? null,
+                } as Prisma.InputJsonValue,
+                ...(preparedItems.length > 0
+                  ? {
+                      items: {
+                        create: preparedItems.map((item) => ({
+                          variantId: item.variantId,
+                          quantity: item.quantity,
+                          unitPrice: item.unitPrice,
+                          modifiers: item.modifiersJson,
+                          status: ItemStatus.PENDING,
+                          note: item.note,
+                          course: item.course,
+                          holdState: item.holdState,
+                          firedAt: item.firedAt,
+                          seatLabel: item.seatLabel,
+                          ...(item.itemModifiersCreate.length > 0
+                            ? {
+                                itemModifiers: {
+                                  create: item.itemModifiersCreate,
+                                },
+                              }
+                            : {}),
+                        })),
+                      },
+                    }
+                  : {}),
+              },
+              include: {
+                items: {
+                  orderBy: { createdAt: "asc" },
+                  select: { id: true, variantId: true, quantity: true, modifiers: true },
+                },
+              },
+            });
+
+            let updatedTable: {
+              id: string;
+              name: string;
+              status: TableStatus;
+              qrVersion: number;
+            } | null = null;
+
+            if (tableId) {
+              updatedTable = await tx.table.update({
+                where: { id: tableId },
+                data: { status: TableStatus.OCCUPIED },
+                select: { id: true, name: true, status: true, qrVersion: true },
+              });
+            }
+
+            // 6. Deduct inventory atomically
+            if (preparedItems.length > 0) {
+              const allowNegative = await getAllowNegativeStock(tx, auth.branchId);
+              const itemsToDeduct = initialOrder.items.map((createdItem) => {
+                const rawSelected =
+                  createdItem.modifiers &&
+                  typeof createdItem.modifiers === "object" &&
+                  !Array.isArray(createdItem.modifiers) &&
+                  "selected" in createdItem.modifiers &&
+                  Array.isArray((createdItem.modifiers as { selected?: unknown }).selected)
+                    ? ((createdItem.modifiers as { selected: NormalizedModifierSelection[] })
+                        .selected)
+                    : [];
+                return {
+                  id: createdItem.id,
+                  variantId: createdItem.variantId,
+                  quantity: createdItem.quantity,
+                  modifierOptionIds: rawSelected,
+                };
+              });
+              await deductOrderItemsInventoryInTx(tx, {
+                branchId: auth.branchId,
+                orderId: initialOrder.id,
+                items: itemsToDeduct,
+                userId: auth.userId,
+                allowNegative,
+              });
+            }
+
+            // 7. Authoritative unified order total calculation
+            const {
+              computed,
+              orderDiscount,
+              surcharge,
+              promoCode,
+              appliedPromotions,
+              finalGrandTotal,
+            } = await calculateOrderTotalsInTx(tx, initialOrder.id, {
+              orderDiscount: effectiveOrderDiscount,
+              surcharge: safeSurcharge,
+              promoCode: effectivePromoCode,
+            });
+
+            const finalizedOrder = await tx.order.update({
+              where: { id: initialOrder.id },
+              data: {
+                totalAmount: finalGrandTotal,
+                pricing: buildMergedOrderPricing(initialOrder.pricing, computed, {
+                  channel: data.channel,
+                  customerId: data.customerId ?? null,
+                  guestCount: data.guestCount,
+                  priceBookId: data.priceBookId ?? null,
+                  note: data.note ?? null,
+                  orderDiscount,
+                  surcharge,
+                  promoCode,
+                  appliedPromotions,
+                }),
+              },
+              include: ORDER_FULL_INCLUDE,
+            });
+
+            await tx.auditLog.create({
+              data: {
+                branchId: auth.branchId,
+                userId: auth.userId,
+                action: "CREATE_POS_ORDER",
+                entity: "Order",
+                entityId: finalizedOrder.id,
+                newValue: {
+                  tableId,
+                  channel: data.channel,
+                  itemCount: preparedItems.length,
+                  totalAmount: finalGrandTotal,
+                  shiftId: openShift?.id ?? null,
+                  promoCode,
+                  discountApprovedByUserId,
+                },
+              },
+            });
+
+            return { order: finalizedOrder, updatedTable };
+          }),
+        );
+
+        const serialized = serializeOrder(txResult.order);
+        sideEffects.payload = {
+          serialized,
+          updatedTable: txResult.updatedTable,
+        };
+
+        return {
+          status: 201,
+          body: {
+            success: true as const,
+            data: { order: serialized },
+            meta: { serverTime: new Date().toISOString() },
+          },
+        };
+      },
+    });
+
+    if (!idemResult.replayed && (idemResult.status === 409 || idemResult.status === 422)) {
+      const errMsg =
+        (idemResult.body as unknown as { error?: string })?.error ??
+        "Idempotency conflict";
+      return posError(
+        idemResult.status === 422 ? "IDEMPOTENCY_PAYLOAD_MISMATCH" : "IDEMPOTENCY_IN_PROGRESS",
+        errMsg,
+        idemResult.status,
+      );
+    }
+
+    if (!idemResult.replayed && sideEffects.payload) {
+      emitFullOrderRealtime("order:created", sideEffects.payload.serialized);
+      if (sideEffects.payload.updatedTable) {
+        emitTableUpdatedRealtime(auth.branchId, sideEffects.payload.updatedTable);
+      }
+    }
+
+    return Response.json(idemResult.body, {
+      status: idemResult.status,
+      headers: idemResult.replayed ? { "X-Idempotent-Replay": "true" } : undefined,
+    });
+  } catch (error) {
+    if (error instanceof InsufficientInventoryError) {
+      return posError(
+        "INSUFFICIENT_INVENTORY",
+        `Không đủ tồn kho nguyên liệu (${error.materialId}): còn ${error.available}, cần ${error.required}`,
+        409,
+        {
+          materialId: error.materialId,
+          available: error.available,
+          required: error.required,
+        },
+      );
+    }
+    if (error instanceof ExpiredInventoryError) {
+      return posError(
+        "EXPIRED_INVENTORY",
+        `Nguyên liệu (${error.materialId}) đã hết hạn sử dụng: còn ${error.available} khả dụng, cần ${error.required}`,
+        409,
+        {
+          materialId: error.materialId,
+          available: error.available,
+          required: error.required,
+          expiredQuantity: error.expiredQuantity,
+        },
+      );
+    }
+    if (error instanceof OverrideError) {
+      return posError(error.code, error.message, error.status);
+    }
+    if (error instanceof PromotionCodeError) {
+      return posError(error.code, error.message, error.status);
+    }
+    if (isActiveTableUniqueViolation(error)) {
+      return posError(
+        "TABLE_ALREADY_HAS_ACTIVE_ORDER",
+        "Bàn này hiện đã có đơn hàng đang phục vụ",
+        409,
+      );
+    }
+    if (error instanceof PosOrderError) {
+      return posError(error.code, error.message, error.status, error.details);
+    }
+    return mapPrismaError(error, "POST /api/pos/orders");
+  }
+}
