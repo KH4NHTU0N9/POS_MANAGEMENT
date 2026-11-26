@@ -788,3 +788,398 @@ export function KiotModulePage({ moduleKey }: { moduleKey: KiotModuleKey | strin
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {kpiCards.map((card) => (
             <div key={card.label} className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-600">{card.label}</div>
+              <div className="mt-2 text-2xl font-black text-slate-900">{card.value}</div>
+              {card.hint && <div className="mt-1 text-xs font-medium text-slate-600">{card.hint}</div>}
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4 lg:flex-row lg:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Tìm theo mã, tên, đối tượng..."
+              aria-label="Tìm kiếm bản ghi"
+              className="h-11 w-full rounded-lg border border-slate-200 pl-10 pr-4 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+            />
+          </div>
+          {config.statusOptions && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
+              <Filter size={18} className="shrink-0 text-slate-600" aria-hidden="true" />
+              {["Tất cả", ...config.statusOptions].map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setStatus(option)}
+                  className={`h-10 shrink-0 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
+                    status === option
+                      ? "bg-[#0066cc] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+                <tr>
+                  {config.fields.map((field) => (
+                    <th
+                      key={field.key}
+                      className={`whitespace-nowrap px-4 py-3 font-black ${
+                        field.type === "number" ? "text-right" : ""
+                      }`}
+                    >
+                      {field.label}
+                    </th>
+                  ))}
+                  <th className="w-28 whitespace-nowrap px-4 py-3 text-right font-black">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr>
+                    <td colSpan={config.fields.length + 1} className="px-4 py-12 text-center text-slate-600">
+                      <span className="inline-flex items-center gap-2 font-semibold">
+                        <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                        Đang tải dữ liệu...
+                      </span>
+                    </td>
+                  </tr>
+                ) : filteredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={config.fields.length + 1} className="px-4 py-12 text-center text-sm font-semibold text-slate-600">
+                      {rows.length === 0
+                        ? "Chưa có dữ liệu nào. Nhấn \"Thêm mới\" để tạo bản ghi đầu tiên."
+                        : "Không có dữ liệu phù hợp bộ lọc hiện tại."}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRows.map((row) => (
+                    <tr key={row.id} className="hover:bg-blue-50/40">
+                      {config.fields.map((field) => {
+                        const formatted = formatFieldValue(row[field.key], field, row);
+                        return (
+                          <td
+                            key={field.key}
+                            className={`whitespace-nowrap px-4 py-3.5 font-semibold text-slate-800 ${
+                              field.type === "number" ? "text-right tabular-nums" : ""
+                            }`}
+                          >
+                            {field.key === config.statusKey ? (
+                              <span
+                                className={`inline-flex rounded-md px-2.5 py-1 text-xs font-bold ${getStatusBadgeClass(
+                                  formatted,
+                                )}`}
+                              >
+                                {formatted}
+                              </span>
+                            ) : (
+                              formatted || "—"
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="px-4 py-3.5">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(row)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                            title="Chỉnh sửa"
+                            aria-label={`Chỉnh sửa ${String(row[config.primary] ?? row.id)}`}
+                          >
+                            <Pencil size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeletingRow(row);
+                            }}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:border-rose-300 hover:text-rose-700"
+                            title="Xóa"
+                            aria-label={`Xóa ${String(row[config.primary] ?? row.id)}`}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {total !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700">
+              <span>
+                Trang {page} / {totalPages} · Tổng {total.toLocaleString("vi-VN")} bản ghi
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1 || loading || refreshing}
+                  onClick={() => {
+                    setRefreshing(true);
+                    setPage((p) => Math.max(1, p - 1));
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                >
+                  <ChevronLeft size={14} />
+                  Trước
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages || loading || refreshing}
+                  onClick={() => {
+                    setRefreshing(true);
+                    setPage((p) => Math.min(totalPages, p + 1));
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                >
+                  Sau
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {modalMode && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kiot-modal-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !saving) {
+              setModalMode(null);
+              setFormError(null);
+            }
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-[#0066cc]">{config.title}</div>
+                <h2 id="kiot-modal-title" className="text-xl font-black text-slate-900">
+                  {modalMode === "create"
+                    ? "Thêm mới"
+                    : `Cập nhật: ${String(formValues[config.primary] || "").trim() || "Bản ghi"}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!saving) {
+                    setModalMode(null);
+                    setFormError(null);
+                  }
+                }}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                title="Đóng"
+                aria-label="Đóng hộp thoại"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={(event) => void handleSubmit(event)} noValidate className="flex flex-col overflow-y-auto">
+              <div className="space-y-4 p-6">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
+                  >
+                    <AlertCircle size={16} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  {config.fields.map((field) => {
+                    const inputId = `kiot-field-${field.key}`;
+                    const isDiscountValueField =
+                      hasDiscountTypeField && (field.key === "discount" || field.key === "discountValue");
+                    const dynamicLabel = isDiscountValueField
+                      ? currentDiscountType === "FIXED"
+                        ? "Giá trị giảm (VND)"
+                        : "Giá trị giảm (%)"
+                      : field.label;
+                    const dynamicMax = isDiscountValueField
+                      ? currentDiscountType === "FIXED"
+                        ? MAX_FIXED_DISCOUNT_VND
+                        : 100
+                      : field.max;
+                    const dynamicStep = isDiscountValueField
+                      ? currentDiscountType === "FIXED"
+                        ? 1000
+                        : "any"
+                      : field.type === "number"
+                        ? field.integer
+                          ? 1
+                          : "any"
+                        : undefined;
+
+                    return (
+                      <div key={field.key} className="space-y-1.5">
+                        <label htmlFor={inputId} className="block text-sm font-bold text-slate-700">
+                          {dynamicLabel}
+                          {field.required && (
+                            <span className="ml-1 text-rose-600" aria-hidden="true">
+                              *
+                            </span>
+                          )}
+                        </label>
+                        {field.type === "select" ? (
+                          <select
+                            id={inputId}
+                            value={formValues[field.key] ?? ""}
+                            onChange={(event) =>
+                              setFormValues((prev) => ({ ...prev, [field.key]: event.target.value }))
+                            }
+                            className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                          >
+                            {field.options?.map((option) => {
+                              const val = optionValue(option);
+                              return (
+                                <option key={val} value={val}>
+                                  {optionLabel(option)}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        ) : (
+                          <input
+                            id={inputId}
+                            type={field.type}
+                            required={field.required}
+                            min={field.min}
+                            max={dynamicMax}
+                            step={dynamicStep}
+                            placeholder={field.placeholder}
+                            value={formValues[field.key] ?? ""}
+                            onChange={(event) =>
+                              setFormValues((prev) => ({ ...prev, [field.key]: event.target.value }))
+                            }
+                            className="h-11 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setModalMode(null);
+                    setFormError(null);
+                  }}
+                  className="h-11 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex h-11 items-center gap-2 rounded-lg bg-[#0066cc] px-5 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {saving ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />}
+                  {saving ? "Đang lưu..." : "Lưu"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deletingRow && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kiot-delete-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deleting) {
+              setDeletingRow(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="kiot-delete-title" className="text-lg font-black text-slate-900">
+                Xác nhận xóa
+              </h2>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingRow(null);
+                  setDeleteError(null);
+                }}
+                aria-label="Đóng hộp thoại xác nhận"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-sm text-slate-700">
+              <p>
+                Bạn có chắc chắn muốn xóa bản ghi{" "}
+                <strong className="font-black text-slate-900">
+                  {String(deletingRow[config.primary] ?? deletingRow.id)}
+                </strong>
+                ? Thao tác này không thể hoàn tác.
+              </p>
+              {deleteError && (
+                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingRow(null);
+                  setDeleteError(null);
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleting && <Loader2 size={16} className="animate-spin" />}
+                {deleting ? "Đang xóa..." : "Xác nhận xóa"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
