@@ -186,3 +186,173 @@ export function evaluatePromotion(
   return 0;
 }
 
+/**
+ * Evaluates a set of promotions taking priority and EXCLUSIVE/STACKABLE stacking rules into account.
+ */
+export function evaluatePromotions(
+  cart: PromotionCart,
+  promotions: PromotionLike[],
+  now: Date = new Date(),
+): PromotionEvaluationResult {
+  const maxCartDiscount = Number.isFinite(cart.subtotal) ? Math.max(0, Math.round(cart.subtotal)) : 0;
+  if (maxCartDiscount <= 0 || promotions.length === 0) {
+    return { totalDiscount: 0, applied: [] };
+  }
+
+  const candidates = promotions
+    .map((promo) => ({
+      promo,
+      stackingRule: normalizeStackingRule(promo.stackingRule),
+      priority: typeof promo.priority === "number" && Number.isFinite(promo.priority) ? promo.priority : 0,
+      discount: evaluatePromotion(cart, promo, now),
+    }))
+    .filter((entry) => entry.discount > 0)
+    .sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return b.discount - a.discount;
+    });
+
+  if (candidates.length === 0) {
+    return { totalDiscount: 0, applied: [] };
+  }
+
+  const top = candidates[0]!;
+  if (top.stackingRule === "EXCLUSIVE") {
+    const discount = Math.min(maxCartDiscount, top.discount);
+    return {
+      totalDiscount: discount,
+      applied: [
+        {
+          id: top.promo.id,
+          code: top.promo.code,
+          name: top.promo.name,
+          stackingRule: "EXCLUSIVE",
+          priority: top.priority,
+          discount,
+        },
+      ],
+    };
+  }
+
+  // Top priority promotion is STACKABLE: accumulate all STACKABLE candidates up to cart subtotal
+  const applied: AppliedPromotion[] = [];
+  let remaining = maxCartDiscount;
+  let totalDiscount = 0;
+
+  for (const candidate of candidates) {
+    if (remaining <= 0) break;
+    if (candidate.stackingRule !== "STACKABLE") continue;
+
+    const grant = Math.min(remaining, candidate.discount);
+    if (grant <= 0) continue;
+
+    applied.push({
+      id: candidate.promo.id,
+      code: candidate.promo.code,
+      name: candidate.promo.name,
+      stackingRule: "STACKABLE",
+      priority: candidate.priority,
+      discount: grant,
+    });
+    totalDiscount += grant;
+    remaining -= grant;
+  }
+
+  return { totalDiscount, applied };
+}
+
+export type OrderPromotionResolution = {
+  promotionDiscount: number;
+  appliedPromotions: AppliedPromotion[];
+  promoCode: string | null;
+};
+
+/**
+ * Resolves promotions for an order against active branch promotions.
+ * - Explicit `promoCode` (case-insensitive) is matched and evaluated; when `strictPromoCode`
+ *   is true and the code does not match any active/eligible promotion, throws `PromotionCodeError`
+ *   with code `PROMO_INVALID_OR_INELIGIBLE`.
+ * - Without `promoCode`, evaluates promotions marked `rules.autoApply === true` (or all active
+ *   promotions when `autoApplyPromotions === true`).
+ */
+export function evaluateOrderPromotions(
+  cart: PromotionCart,
+  activeBranchPromotions: PromotionLike[],
+  options?: {
+    promoCode?: string | null;
+    strictPromoCode?: boolean;
+    autoApplyPromotions?: boolean;
+    now?: Date;
+  },
+): OrderPromotionResolution {
+  const now = options?.now ?? new Date();
+  const normalizedCode = normalizePromoCode(options?.promoCode);
+  const strict = Boolean(options?.strictPromoCode);
+  const autoApplyAll = Boolean(options?.autoApplyPromotions);
+
+  if (normalizedCode) {
+    const matched = activeBranchPromotions.filter(
+      (promo) => normalizePromoCode(promo.code) === normalizedCode,
+    );
+    if (matched.length === 0) {
+      if (strict) {
+        throw new PromotionCodeError(
+          `Mã khuyến mại "${normalizedCode}" không tồn tại, đã hết hạn hoặc không áp dụng tại chi nhánh này.`,
+          normalizedCode,
+        );
+      }
+      return { promotionDiscount: 0, appliedPromotions: [], promoCode: null };
+    }
+
+    const matchedEval = evaluatePromotions(cart, matched, now);
+    if (matchedEval.totalDiscount <= 0) {
+      if (strict) {
+        throw new PromotionCodeError(
+          `Đơn hàng chưa đủ điều kiện áp dụng mã khuyến mại "${normalizedCode}".`,
+          normalizedCode,
+        );
+      }
+      return { promotionDiscount: 0, appliedPromotions: [], promoCode: null };
+    }
+
+    if (matchedEval.applied[0]?.stackingRule === "STACKABLE") {
+      const matchedIds = new Set(matched.map((p) => p.id).filter(Boolean));
+      const autoStackable = activeBranchPromotions.filter((promo) => {
+        if (promo.id && matchedIds.has(promo.id)) return false;
+        if (normalizePromoCode(promo.code) === normalizedCode) return false;
+        if (normalizeStackingRule(promo.stackingRule) !== "STACKABLE") return false;
+        return autoApplyAll || isPromotionAutoApply(promo);
+      });
+
+      if (autoStackable.length > 0) {
+        const combinedEval = evaluatePromotions(cart, [...matched, ...autoStackable], now);
+        return {
+          promotionDiscount: combinedEval.totalDiscount,
+          appliedPromotions: combinedEval.applied,
+          promoCode: normalizedCode,
+        };
+      }
+    }
+
+    return {
+      promotionDiscount: matchedEval.totalDiscount,
+      appliedPromotions: matchedEval.applied,
+      promoCode: normalizedCode,
+    };
+  }
+
+  const autoCandidates = autoApplyAll
+    ? activeBranchPromotions
+    : activeBranchPromotions.filter(isPromotionAutoApply);
+
+  if (autoCandidates.length === 0) {
+    return { promotionDiscount: 0, appliedPromotions: [], promoCode: null };
+  }
+
+  const autoEval = evaluatePromotions(cart, autoCandidates, now);
+  return {
+    promotionDiscount: autoEval.totalDiscount,
+    appliedPromotions: autoEval.applied,
+    promoCode: null,
+  };
+}
