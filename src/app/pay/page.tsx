@@ -1,123 +1,220 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AppShell } from "@/components/AppShell";
+import type { Socket } from "socket.io-client";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  QrCode,
+  Receipt,
+  RefreshCw,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
+import { formatVnd, toNumber } from "@/lib/format";
+import {
+  getSocket,
+  joinOrder,
+  subscribeBfcacheResync,
+  type SocketConnectOptions,
+} from "@/lib/socketClient";
 
-export default function FakePaymentPage() {
+type PaymentItemModifier = {
+  name: string;
+  extraPrice: number;
+};
+
+type PaymentOrderItem = {
+  name: string;
+  variantName: string | null;
+  quantity: number;
+  unitPrice: number;
+  modifiers: PaymentItemModifier[];
+};
+
+type PaymentOrderSummary = {
+  orderId: string;
+  orderCode: string;
+  tableName: string | null;
+  orderStatus: string;
+  paymentStatus: string;
+  totalAmount: number;
+  balanceDue: number;
+  items: PaymentOrderItem[];
+};
+
+type PaymentDetail = {
+  id: string;
+  orderId: string;
+  provider: "VIETQR" | "MOMO" | "VNPAY" | string;
+  status: "INITIATED" | "PENDING" | "SUCCEEDED" | "FAILED" | "REFUNDED" | string;
+  amount: number;
+  currency?: string;
+  qrCode?: string | null;
+  vietQrImageUrl?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+type PaymentApiResponse = {
+  payment?: PaymentDetail;
+  order?: PaymentOrderSummary;
+  vietQrImageUrl?: string | null;
+  simulatorEnabled?: boolean;
+};
+
+type ParsedVietQrBankInfo = {
+  bankBin: string | null;
+  bankLabel: string | null;
+  accountNo: string | null;
+  accountName: string | null;
+  addInfo: string | null;
+};
+
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  INITIATED: "Đang khởi tạo",
+  PENDING: "Đang chờ thanh toán",
+  SUCCEEDED: "Đã thanh toán thành công",
+  FAILED: "Thanh toán thất bại / Đã hủy",
+  REFUNDED: "Đã hoàn tiền",
+};
+
+const PROVIDER_LABELS: Record<string, string> = {
+  VIETQR: "Chuyển khoản VietQR",
+  MOMO: "Ví điện tử MoMo",
+  VNPAY: "Cổng thanh toán VNPay",
+};
+
+const BANK_BIN_NAMES: Record<string, string> = {
+  "970436": "Vietcombank (VCB)",
+  "970407": "Techcombank (TCB)",
+  "970422": "MB Bank (MB)",
+  "970416": "ACB",
+  "970418": "BIDV",
+  "970415": "VietinBank (ICB)",
+  "970432": "VPBank",
+  "970423": "TPBank",
+  "970403": "Sacombank",
+  "970405": "Agribank",
+  "970441": "VIB",
+  "970437": "HDBank",
+  "970448": "OCB",
+  "970426": "MSB",
+  "970443": "SHB",
+  "970431": "Eximbank",
+};
+
+const UNAUTHORIZED_MSG =
+  "Phiên thanh toán đã hết hạn hoặc không hợp lệ. Vui lòng quét lại mã QR tại bàn.";
+
+function parseVietQrBankInfo(
+  vietQrImageUrl: string | null | undefined,
+  orderId: string | undefined,
+): ParsedVietQrBankInfo {
+  let bankBin: string | null = null;
+  let accountNo: string | null = null;
+  let accountName: string | null = null;
+  let addInfo: string | null = null;
+
+  if (vietQrImageUrl) {
+    try {
+      const parsed = new URL(vietQrImageUrl);
+      // Path format: /image/<bankBin>-<accountNo>-<template>.png
+      const match = parsed.pathname.match(/\/image\/([^-/]+)-([^-/.]+)-[^/]+\.png$/i);
+      if (match) {
+        bankBin = decodeURIComponent(match[1] ?? "").trim() || null;
+        accountNo = decodeURIComponent(match[2] ?? "").trim() || null;
+      }
+      accountName = parsed.searchParams.get("accountName")?.trim() || null;
+      addInfo = parsed.searchParams.get("addInfo")?.trim() || null;
+    } catch {
+      // Fall back to public env / order code below
+    }
+  }
+
+  if (!bankBin) {
+    const envBank = process.env.NEXT_PUBLIC_VIETQR_BANK_ID?.trim();
+    bankBin = envBank || null;
+  }
+  if (!accountNo) {
+    const envAcc = process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NO?.trim();
+    accountNo = envAcc || null;
+  }
+  if (!accountName) {
+    const envName = process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME?.trim();
+    accountName = envName || null;
+  }
+  if (!addInfo && orderId) {
+    addInfo = `POS${orderId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+  }
+
+  const bankLabel = bankBin
+    ? (BANK_BIN_NAMES[bankBin] ?? `Ngân hàng (${bankBin})`)
+    : null;
+
+  return { bankBin, bankLabel, accountNo, accountName, addInfo };
+}
+
+function playPaymentSuccessChime(audioCtxRef: { current: AudioContext | null }) {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+      audioCtxRef.current = new AudioCtx();
+    }
+    const ctx = audioCtxRef.current;
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 523.25, start: 0, dur: 0.14 }, // C5
+      { freq: 659.25, start: 0.11, dur: 0.14 }, // E5
+      { freq: 783.99, start: 0.22, dur: 0.16 }, // G5
+      { freq: 1046.5, start: 0.34, dur: 0.35 }, // C6
+    ];
+
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(note.freq, now + note.start);
+
+      gain.gain.setValueAtTime(0.0001, now + note.start);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + note.start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.dur);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + note.start);
+      osc.stop(now + note.start + note.dur + 0.02);
+    }
+  } catch {
+    // Ignore autoplay errors
+  }
+}
+
+export default function CustomerPaymentPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-slate-500">Đang tải cổng thanh toán...</div>}>
-      <FakePaymentInner />
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-6 text-slate-600 text-sm font-semibold">
+          Đang tải cổng thanh toán...
+        </div>
+      }
+    >
+      <CustomerPaymentInner />
     </Suspense>
   );
 }
 
-function FakePaymentInner() {
-  const search = useSearchParams();
-  const paymentId = search?.get("paymentId");
-  const provider = search?.get("provider") || "MOMO";
-  const router = useRouter();
-
-  const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handlePayment(isSuccess: boolean) {
-    if (!paymentId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/payments", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          paymentId,
-          status: isSuccess ? "SUCCEEDED" : "FAILED",
-          providerRef: `TXN_${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-        }),
-      });
-      if (!res.ok) throw new Error("Không thể cập nhật trạng thái thanh toán.");
-      setSuccess(isSuccess);
-      setDone(true);
-      setTimeout(() => router.push("/"), 2500);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  const providerLabel = provider === "MOMO" ? "MoMo" : "VNPay";
-
-  if (!paymentId) {
-    return (
-      <AppShell title="Payment Gateway" subtitle="Lỗi">
-        <div className="max-w-md mx-auto mt-10 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-rose-700 text-sm">
-          Thiếu paymentId trong URL.
-        </div>
-      </AppShell>
-    );
-  }
-
-  if (done) {
-    return (
-      <AppShell title="Kết quả thanh toán" subtitle={providerLabel}>
-        <div className="max-w-md mx-auto mt-10 rounded-2xl border border-slate-200 bg-white p-8 shadow-sm text-center">
-          {success ? (
-            <>
-              <div className="text-5xl mb-4">✅</div>
-              <h2 className="text-xl font-semibold text-emerald-700">Thanh toán thành công!</h2>
-              <p className="text-sm text-slate-500 mt-2">Đang chuyển về trang chủ...</p>
-            </>
-          ) : (
-            <>
-              <div className="text-5xl mb-4">❌</div>
-              <h2 className="text-xl font-semibold text-rose-700">Thanh toán thất bại</h2>
-              <p className="text-sm text-slate-500 mt-2">Đang chuyển về trang chủ...</p>
-            </>
-          )}
-        </div>
-      </AppShell>
-    );
-  }
-
-  return (
-    <AppShell title={`Cổng thanh toán ${providerLabel}`} subtitle="Mô phỏng cổng thanh toán thực tế">
-      <div className="max-w-md mx-auto mt-10 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-full bg-slate-900 flex items-center justify-center text-white font-bold text-sm">
-            {provider === "MOMO" ? "M" : "V"}
-          </div>
-          <div>
-            <div className="font-semibold text-slate-900">{providerLabel}</div>
-            <div className="text-xs text-slate-500">Mã giao dịch: {paymentId.slice(0, 16)}…</div>
-          </div>
-        </div>
-
-        <p className="text-sm text-slate-600 mb-6 border rounded-xl border-slate-200 bg-slate-50 p-3">
-          Đây là cổng thanh toán <strong>giả lập</strong> cho mục đích demo. Vui lòng chọn kết quả giao dịch bên dưới.
-        </p>
-
-        {error && <div className="mb-4 text-sm text-rose-600 rounded-xl bg-rose-50 p-3">{error}</div>}
-
-        <div className="space-y-3">
-          <button
-            onClick={() => handlePayment(true)}
-            disabled={loading}
-            className="w-full rounded-xl bg-emerald-600 px-4 py-3 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 transition"
-          >
-            {loading ? "Đang xử lý..." : "✅ Xác nhận thanh toán thành công"}
-          </button>
-          <button
-            onClick={() => handlePayment(false)}
-            disabled={loading}
-            className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition"
-          >
-            {loading ? "Đang xử lý..." : "❌ Hủy giao dịch"}
-          </button>
-        </div>
-      </div>
-    </AppShell>
-  );
-}
