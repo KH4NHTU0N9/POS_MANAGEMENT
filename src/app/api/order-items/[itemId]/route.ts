@@ -1,47 +1,79 @@
+import { CourseHoldState, ItemStatus, OrderStatus, Prisma } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getIO } from "@/lib/realtime";
-import { ItemStatus, OrderStatus } from "@prisma/client";
+import { requirePermission } from "@/lib/auth/guard";
+import { isBranchScopeAllowed } from "@/lib/auth/policy";
+import { can } from "@/lib/auth/rbac";
+import { withSerializableRetry } from "@/lib/db-retry";
+import { mapPrismaError, parseJsonBody } from "@/lib/http";
+import { emitBranchEvent, emitOrderEvent, emitTableEvent, getIO } from "@/lib/realtime";
+import {
+  emitOrderRealtime,
+  ORDER_FULL_INCLUDE,
+  serializeOrder,
+  serializeOrderItem,
+} from "@/app/api/orders/_serialize";
 
 export const runtime = "nodejs";
 
-type PatchItemBody = {
-  status: ItemStatus;
+const ItemIdSchema = z.string().uuid();
+
+const PatchItemBodySchema = z
+  .object({
+    status: z.nativeEnum(ItemStatus),
+    action: z.enum(["ADVANCE", "RECALL"]).optional(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+const FORWARD_STATUS_RANK: Record<Exclude<ItemStatus, "CANCELLED">, number> = {
+  [ItemStatus.PENDING]: 0,
+  [ItemStatus.PREPARING]: 1,
+  [ItemStatus.READY]: 2,
+  [ItemStatus.SERVED]: 3,
 };
 
-export async function PATCH(request: Request, ctx: RouteContext<"/api/order-items/[itemId]">) {
-  const { itemId } = await ctx.params;
-  const body = (await request.json()) as PatchItemBody;
+class PatchItemError extends Error {
+  readonly status: number;
+  readonly code: string;
 
-  const item = await prisma.orderItem.update({
-    where: { id: itemId },
-    data: { status: body.status },
-    include: { order: true, variant: { include: { product: true } } },
-  });
-
-  // Best-effort order status rollup
-  const allItems = await prisma.orderItem.findMany({
-    where: { orderId: item.orderId },
-    select: { status: true },
-  });
-  const statuses = allItems.map((i) => i.status);
-  const nextOrderStatus =
-    statuses.every((s) => s === ItemStatus.SERVED)
-      ? OrderStatus.SERVED
-      : statuses.some((s) => s === ItemStatus.PREPARING || s === ItemStatus.READY)
-        ? OrderStatus.PREPARING
-        : OrderStatus.PENDING;
-
-  const order = await prisma.order.update({
-    where: { id: item.orderId },
-    data: { status: nextOrderStatus },
-    include: { table: true, items: { include: { variant: { include: { product: true } } } } },
-  });
-
-  const io = getIO();
-  io?.emit("item:updated", item);
-  io?.to(`branch:${order.branchId}`).emit("order:updated", order);
-  io?.to(`order:${item.orderId}`).emit("order:updated", order);
-  io?.to(`table:${order.tableId}`).emit("order:updated", order);
-
-  return Response.json({ item, order });
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
 }
+
+type SerializedFullOrder = {
+  id: string;
+  branchId: string;
+  tableId: string | null;
+  [key: string]: unknown;
+};
+
+function emitKdsItemAndOrderRealtime(
+  serializedItem: ReturnType<typeof serializeOrderItem>,
+  serializedOrder: SerializedFullOrder,
+) {
+  const io = getIO();
+  if (io) {
+    let broadcast = io
+      .to(`branch:${serializedOrder.branchId}`)
+      .to(`branch:${serializedOrder.branchId}:pos`)
+      .to(`branch:${serializedOrder.branchId}:kds`)
+      .to(`order:${serializedOrder.id}`);
+    if (serializedOrder.tableId) {
+      broadcast = broadcast.to(`table:${serializedOrder.tableId}`);
+    }
+    broadcast.emit("item:updated", serializedItem);
+    broadcast.emit("order:updated", serializedOrder);
+  } else {
+    emitBranchEvent(serializedOrder.branchId, "item:updated", serializedItem);
+    emitOrderEvent(serializedOrder.id, "item:updated", serializedItem);
+    if (serializedOrder.tableId) {
+      emitTableEvent(serializedOrder.tableId, "item:updated", serializedItem);
+    }
+    emitOrderRealtime("order:updated", serializedOrder);
+  }
+}
+
