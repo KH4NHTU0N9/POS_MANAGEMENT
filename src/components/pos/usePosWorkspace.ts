@@ -89,3 +89,1022 @@ type PosSnapshot = {
   customers: PosCustomer[] | null;
 };
 
+export function usePosWorkspace() {
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const draftCounterRef = useRef(1);
+
+  // Auth, Session Context & Core Data
+  const [authUser, setAuthUser] = useState<PosAuthUser | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [staffSwitchOpen, setStaffSwitchOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const [branches, setBranches] = useState<PosBranch[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState<string>("");
+  const [branchName, setBranchName] = useState<string>("KRINNT POS ENTERPRISE");
+  const [fallbackTaxRate, setFallbackTaxRate] = useState<number>(0.08);
+  const [settings, setSettings] = useState<PosSessionSettings>(DEFAULT_SESSION_SETTINGS);
+  const [taxRules, setTaxRules] = useState<Record<string, number>>({});
+  const [activePromotions, setActivePromotions] = useState<PosPromotion[]>([]);
+  const [voidReasons, setVoidReasons] = useState<PosVoidReason[]>([]);
+  const [activeShift, setActiveShift] = useState<PosShift | null>(null);
+
+  const [tables, setTables] = useState<PosTable[]>([]);
+  const [products, setProducts] = useState<PosProduct[]>([]);
+  const [orders, setOrders] = useState<PosOrder[]>([]);
+  const [customerList, setCustomerList] = useState<PosCustomer[]>([WALKIN_CUSTOMER]);
+  const [loadingData, setLoadingData] = useState(true);
+
+  // Drafts & UI Panels
+  const [drafts, setDrafts] = useState<DraftSale[]>(() => [createInitialDraft("draft-1", 1)]);
+  const [activeDraftId, setActiveDraftId] = useState<string>("draft-1");
+  const [mobilePanel, setMobilePanel] = useState<MobilePanel>("MENU");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedLineKey, setSelectedLineKey] = useState<string | null>(null);
+
+  // Operational Modals & Drawers
+  const [customizingProduct, setCustomizingProduct] = useState<PosProduct | null>(null);
+  const [smtModalOpen, setSmtModalOpen] = useState(false);
+  const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
+  const [shiftDrawerOpen, setShiftDrawerOpen] = useState(false);
+  const [qrDrawerOpen, setQrDrawerOpen] = useState(false);
+  const [offlineDrawerOpen, setOfflineDrawerOpen] = useState(false);
+  const [overrideRequest, setOverrideRequest] = useState<OverridePromptRequest | null>(null);
+  const [printMeta, setPrintMeta] = useState<PrintBillMeta | null>(null);
+
+  // Live Alerts, Offline & Mutation Flags
+  const [serviceRequests, setServiceRequests] = useState<QrServiceRequestAlert[]>([]);
+  const [syncMode, setSyncMode] = useState<"online" | "offline">("online");
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedOrder[]>([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [recalculatingPricing, setRecalculatingPricing] = useState(false);
+  const [firingItemId, setFiringItemId] = useState<string | null>(null);
+  const [voidingItemId, setVoidingItemId] = useState<string | null>(null);
+  const [toggling86Id, setToggling86Id] = useState<string | null>(null);
+
+  // Toast
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((type: ToastMessage["type"], text: string) => {
+    setToast({ type, text });
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOfflineQueue(readOfflineQueue()), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const effectiveBranchId = authUser?.branchId ?? selectedBranchId ?? branches[0]?.id ?? "";
+
+  const activeDraft = drafts.find((d) => d.id === activeDraftId) ?? drafts[0];
+  const activeTable = tables.find((t) => t.id === activeDraft?.tableId) ?? null;
+  const activeCustomer =
+    customerList.find((c) => c.id === activeDraft?.customerId) ?? WALKIN_CUSTOMER;
+
+  const variantMap = useMemo(() => {
+    const map = new Map<string, PosVariant & { product: PosProduct }>();
+    for (const product of products) {
+      for (const variant of product.variants ?? []) {
+        map.set(variant.id, { ...variant, price: toNumber(variant.price, 0), product });
+      }
+    }
+    return map;
+  }, [products]);
+
+  const draftLines = useMemo<ResolvedDraftLine[]>(() => {
+    if (!activeDraft) return [];
+    return Object.values(activeDraft.lines)
+      .map((line) => ({ ...line, variant: variantMap.get(line.variantId) }))
+      .filter((l): l is ResolvedDraftLine => Boolean(l.variant));
+  }, [activeDraft, variantMap]);
+
+  const tableOrders = useMemo(() => {
+    if (!activeDraft?.tableId || activeDraft.mode !== "DINE_IN") return [];
+    return orders.filter((o) => o.tableId === activeDraft.tableId && isActiveUnpaidOrder(o));
+  }, [activeDraft, orders]);
+
+  const activeOrder = useMemo(() => {
+    if (activeDraft?.linkedOrderId) {
+      const linked = orders.find(
+        (o) => o.id === activeDraft.linkedOrderId && isActiveUnpaidOrder(o),
+      );
+      if (linked) return linked;
+    }
+    if (activeDraft?.mode === "DINE_IN" && tableOrders.length > 0) {
+      return tableOrders.find((o) => !o.splitParentOrderId) ?? tableOrders[0] ?? null;
+    }
+    return null;
+  }, [activeDraft, orders, tableOrders]);
+
+  const pendingQrOrders = useMemo(() => orders.filter(isUnapprovedQrOrder), [orders]);
+  const checkoutOrder = orders.find((o) => o.id === checkoutOrderId) ?? null;
+  const printOrder = printMeta ? orders.find((o) => o.id === printMeta.orderId) ?? null : null;
+
+  const canManage86 = useMemo(() => {
+    if (!authUser) return false;
+    if (authUser.permissions?.includes("menu.86")) return true;
+    return authUser.role === "ADMIN" || authUser.role === "MANAGER" || authUser.role === "CHEF";
+  }, [authUser]);
+
+  // Unified browser-safe pricing preview (exact VND parity with server calculateOrderTotalsInTx!)
+  const pricingPreview = useMemo(
+    () =>
+      buildOrderPricingPreview({
+        existingOrder: activeOrder,
+        draftLines,
+        draft: activeDraft,
+        branchId: effectiveBranchId,
+        taxRules,
+        fallbackTaxRate,
+        settings,
+        activePromotions,
+        customerGroup: activeCustomer.group,
+        variantLookup: variantMap,
+      }),
+    [
+      activeCustomer.group,
+      activeDraft,
+      activeOrder,
+      activePromotions,
+      draftLines,
+      effectiveBranchId,
+      fallbackTaxRate,
+      settings,
+      taxRules,
+      variantMap,
+    ],
+  );
+
+  const checkoutPricingPreview = useMemo(
+    () =>
+      buildOrderPricingPreview({
+        existingOrder: checkoutOrder,
+        draftLines: [],
+        draft: activeDraft,
+        branchId: effectiveBranchId,
+        taxRules,
+        fallbackTaxRate,
+        settings,
+        activePromotions,
+        customerGroup: activeCustomer.group,
+        variantLookup: variantMap,
+      }),
+    [
+      activeCustomer.group,
+      activeDraft,
+      activePromotions,
+      checkoutOrder,
+      effectiveBranchId,
+      fallbackTaxRate,
+      settings,
+      taxRules,
+      variantMap,
+    ],
+  );
+
+  // Pure async fetcher (never calls setState synchronously before await -> React 19 lint compliant)
+  const fetchPosSnapshot = useCallback(
+    async (branchOverride?: string): Promise<PosSnapshot> => {
+      const [meRes, bRes] = await Promise.all([
+        fetch("/api/auth/me", { credentials: "include" }),
+        fetch("/api/branches", { credentials: "include" }).catch(() => null),
+      ]);
+
+      let currentUser: PosAuthUser | null = null;
+      if (meRes.ok) {
+        const meJson = (await meRes.json().catch(() => ({}))) as { user?: PosAuthUser | null };
+        currentUser = meJson.user ?? null;
+      }
+
+      let branchList: PosBranch[] = [];
+      if (bRes && bRes.ok) {
+        const bJson = (await bRes.json().catch(() => ({}))) as { branches?: PosBranch[] };
+        branchList = Array.isArray(bJson.branches) ? bJson.branches : [];
+      }
+
+      const resolvedBranch =
+        branchOverride ||
+        currentUser?.branchId ||
+        selectedBranchId ||
+        branchList[0]?.id ||
+        "";
+      const bq = resolvedBranch ? `?branchId=${encodeURIComponent(resolvedBranch)}` : "";
+
+      const [ctxRes, tRes, mRes, oRes, cRes, shiftRes] = await Promise.all([
+        fetch(`/api/pos/session-context${bq}`, { credentials: "include" }).catch(() => null),
+        fetch(`/api/tables${bq}`, { credentials: "include" }),
+        fetch(`/api/menu${bq}`, { credentials: "include" }),
+        fetch(`/api/orders${bq}`, { credentials: "include" }),
+        fetch(`/api/admin/customers${bq}`, { credentials: "include" }).catch(() => null),
+        fetch(`/api/pos/shifts${bq}`, { credentials: "include" }).catch(() => null),
+      ]);
+
+      let nextProducts: PosProduct[] | null = null;
+      if (mRes.ok) {
+        const mData = (await mRes.json().catch(() => ({}))) as { products?: PosProduct[] };
+        nextProducts = Array.isArray(mData.products) ? mData.products : [];
+      }
+
+      const requiresAuth = !currentUser || tRes.status === 401 || oRes.status === 401;
+      if (requiresAuth) {
+        return {
+          currentUser,
+          branchList,
+          resolvedBranch,
+          products: nextProducts,
+          requiresAuth: true,
+          sessionContext: null,
+          fallbackShift: null,
+          tables: [],
+          orders: [],
+          customers: [WALKIN_CUSTOMER],
+        };
+      }
+
+      let sessionContext: PosSessionContext | null = null;
+      if (ctxRes && ctxRes.ok) {
+        const ctxJson = (await ctxRes.json().catch(() => ({}))) as {
+          data?: PosSessionContext;
+        };
+        sessionContext = ctxJson.data ?? null;
+      }
+
+      let fallbackShift: PosShift | null = null;
+      if (!sessionContext && shiftRes && shiftRes.ok) {
+        const sJson = (await shiftRes.json().catch(() => ({}))) as {
+          activeShift?: PosShift | null;
+        };
+        fallbackShift = sJson.activeShift ?? null;
+      }
+
+      let nextTables: PosTable[] | null = null;
+      if (tRes.ok) {
+        const tData = (await tRes.json().catch(() => ({}))) as { tables?: PosTable[] };
+        nextTables = Array.isArray(tData.tables) ? tData.tables : [];
+      }
+
+      let nextOrders: PosOrder[] | null = null;
+      if (oRes.ok) {
+        const oData = (await oRes.json().catch(() => ({}))) as { orders?: PosOrder[] };
+        nextOrders = Array.isArray(oData.orders) ? oData.orders : [];
+      }
+
+      let nextCustomers: PosCustomer[] = [WALKIN_CUSTOMER];
+      if (cRes && cRes.ok) {
+        const cData = (await cRes.json().catch(() => ({}))) as {
+          rows?: PosCustomer[];
+          customers?: PosCustomer[];
+        };
+        const rawRows = Array.isArray(cData.rows)
+          ? cData.rows
+          : Array.isArray(cData.customers)
+            ? cData.customers
+            : [];
+        const normalized: PosCustomer[] = rawRows.map((c) => ({
+          id: c.id,
+          name: c.name,
+          phone: c.phone || "",
+          group: c.group || "Thường",
+          points: Math.round(toNumber(c.points, 0)),
+          debt: toNumber(c.debt, 0),
+        }));
+        nextCustomers = [
+          WALKIN_CUSTOMER,
+          ...normalized.filter((c) => c.id !== WALKIN_CUSTOMER.id),
+        ];
+      }
+
+      return {
+        currentUser,
+        branchList,
+        resolvedBranch,
+        products: nextProducts,
+        requiresAuth: false,
+        sessionContext,
+        fallbackShift,
+        tables: nextTables,
+        orders: nextOrders,
+        customers: nextCustomers,
+      };
+    },
+    [selectedBranchId],
+  );
+
+  const applyPosSnapshot = useCallback((snap: PosSnapshot) => {
+    setAuthUser(snap.currentUser);
+    setBranches(snap.branchList);
+    if (snap.resolvedBranch) {
+      setSelectedBranchId((prev) => prev || snap.resolvedBranch);
+    }
+    if (snap.products !== null) setProducts(snap.products);
+    setAuthRequired(snap.requiresAuth);
+
+    if (snap.requiresAuth) {
+      setTables([]);
+      setOrders([]);
+      setActiveShift(null);
+      return;
+    }
+
+    if (snap.sessionContext) {
+      const ctx = snap.sessionContext;
+      setBranchName(ctx.branch.name || "KRINNT POS ENTERPRISE");
+      setFallbackTaxRate(toNumber(ctx.branch.taxRate, 0.08));
+      setSettings(ctx.settings ?? DEFAULT_SESSION_SETTINGS);
+      setTaxRules(ctx.taxRules ?? {});
+      setActivePromotions(Array.isArray(ctx.activePromotions) ? ctx.activePromotions : []);
+      setVoidReasons(Array.isArray(ctx.voidReasons) ? ctx.voidReasons : []);
+      setActiveShift(ctx.activeShift ?? null);
+    } else {
+      const matched =
+        snap.branchList.find((b) => b.id === snap.resolvedBranch) ?? snap.branchList[0];
+      if (matched) {
+        setBranchName(matched.name);
+        setFallbackTaxRate(toNumber(matched.taxRate, 0.08));
+        setSettings((prev) => ({
+          ...prev,
+          serviceChargeRate: toNumber(matched.serviceChargeRate, 0),
+        }));
+      }
+      setActiveShift(snap.fallbackShift);
+    }
+
+    if (snap.tables !== null) setTables(snap.tables);
+    if (snap.orders !== null) setOrders(snap.orders);
+    if (snap.customers !== null) setCustomerList(snap.customers);
+  }, []);
+
+  const loadData = useCallback(
+    async (branchOverride?: string) => {
+      setLoadingData(true);
+      try {
+        const snap = await fetchPosSnapshot(branchOverride);
+        applyPosSnapshot(snap);
+      } catch {
+        setSyncMode("offline");
+        showToast("error", "Mất kết nối máy chủ. Đã chuyển sang chế độ Offline.");
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [applyPosSnapshot, fetchPosSnapshot, showToast],
+  );
+
+  // Initial client data load (pure async inside effect, zero synchronous setState)
+  useEffect(() => {
+    let alive = true;
+    async function init() {
+      try {
+        const snap = await fetchPosSnapshot();
+        if (!alive) return;
+        applyPosSnapshot(snap);
+      } catch {
+        if (!alive) return;
+        setSyncMode("offline");
+        showToast("error", "Mất kết nối máy chủ. Đã chuyển sang chế độ Offline.");
+      } finally {
+        if (alive) setLoadingData(false);
+      }
+    }
+    void init();
+    return () => {
+      alive = false;
+    };
+  }, [applyPosSnapshot, fetchPosSnapshot, showToast]);
+
+  // bfcache restore & browser online resync
+  useEffect(() => {
+    return subscribeBfcacheResync(() => {
+      setSyncMode("online");
+      void loadData();
+    });
+  }, [loadData]);
+
+  // Fetch single full order when a partial socket stub arrives
+  const fetchSingleOrder = useCallback(async (orderId: string) => {
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, {
+        credentials: "include",
+      });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as { order?: PosOrder };
+      if (data.order && Array.isArray(data.order.items)) {
+        const full = data.order;
+        setOrders((prev) => [full, ...prev.filter((o) => o.id !== full.id)].slice(0, 150));
+      }
+    } catch {
+      // Best effort
+    }
+  }, []);
+
+  // React 19 useEffectEvent Socket.IO handlers (zero stale closures, clean stub guards!)
+  const onOrderCreatedEvent = useEffectEvent((incoming: Partial<PosOrder> | null) => {
+    if (!incoming?.id) return;
+    if (!Array.isArray(incoming.items)) {
+      void fetchSingleOrder(incoming.id);
+      return;
+    }
+    const full = incoming as PosOrder;
+    setOrders((prev) => [full, ...prev.filter((o) => o.id !== full.id)].slice(0, 150));
+    if (full.tableId && isActiveUnpaidOrder(full)) {
+      setTables((prev) =>
+        prev.map((t) => (t.id === full.tableId ? { ...t, status: "OCCUPIED" } : t)),
+      );
+    }
+  });
+
+  const onOrderUpdatedEvent = useEffectEvent((incoming: Partial<PosOrder> | null) => {
+    if (!incoming?.id) return;
+    if (!Array.isArray(incoming.items)) {
+      void fetchSingleOrder(incoming.id);
+      return;
+    }
+    const full = incoming as PosOrder;
+    setOrders((prev) => {
+      const exists = prev.some((o) => o.id === full.id);
+      const nextList = exists
+        ? prev.map((o) => (o.id === full.id ? full : o))
+        : [full, ...prev].slice(0, 150);
+
+      if (full.tableId && !isActiveUnpaidOrder(full)) {
+        const stillHasActive = nextList.some(
+          (o) => o.tableId === full.tableId && o.id !== full.id && isActiveUnpaidOrder(o),
+        );
+        if (!stillHasActive) {
+          setTables((tPrev) =>
+            tPrev.map((t) => (t.id === full.tableId ? { ...t, status: "AVAILABLE" } : t)),
+          );
+        }
+      }
+      return nextList;
+    });
+  });
+
+  const onTableUpdatedEvent = useEffectEvent(
+    (payload: { id?: string; status?: "AVAILABLE" | "OCCUPIED"; qrVersion?: number } | null) => {
+      if (!payload?.id) return;
+      setTables((prev) =>
+        prev.map((t) =>
+          t.id === payload.id
+            ? {
+                ...t,
+                ...(payload.status ? { status: payload.status } : {}),
+                ...(payload.qrVersion !== undefined ? { qrVersion: payload.qrVersion } : {}),
+              }
+            : t,
+        ),
+      );
+    },
+  );
+
+  const onMenuAvailabilityEvent = useEffectEvent(
+    (payload: {
+      targetType?: "VARIANT" | "MODIFIER_OPTION";
+      targetId?: string;
+      isAvailable?: boolean;
+    } | null) => {
+      if (!payload?.targetId || typeof payload.isAvailable !== "boolean") return;
+      if (payload.targetType === "VARIANT") {
+        setProducts((prev) =>
+          prev.map((p) => ({
+            ...p,
+            variants: p.variants.map((v) =>
+              v.id === payload.targetId ? { ...v, isAvailable: payload.isAvailable } : v,
+            ),
+          })),
+        );
+      } else if (payload.targetType === "MODIFIER_OPTION") {
+        setProducts((prev) =>
+          prev.map((p) => ({
+            ...p,
+            modifierGroups: p.modifierGroups?.map((g) => ({
+              ...g,
+              options: g.options.map((opt) =>
+                opt.id === payload.targetId ? { ...opt, isAvailable: payload.isAvailable } : opt,
+              ),
+            })),
+          })),
+        );
+      }
+    },
+  );
+
+  const onQrPendingEvent = useEffectEvent((incoming: Partial<PosOrder> | null) => {
+    if (incoming?.id) {
+      if (Array.isArray(incoming.items)) onOrderCreatedEvent(incoming);
+      else void fetchSingleOrder(incoming.id);
+    }
+    playPaymentChime();
+    showToast("info", "Có đơn đặt món QR mới chờ nhân viên duyệt!");
+  });
+
+  const onQrServiceRequestEvent = useEffectEvent(
+    (payload: {
+      tableId?: string;
+      tableName?: string;
+      group?: string;
+      type?: QrServiceRequestAlert["type"];
+      note?: string | null;
+      createdAt?: string;
+    } | null) => {
+      if (!payload?.tableId || !payload.type) return;
+      const alert: QrServiceRequestAlert = {
+        id: `${payload.tableId}-${payload.createdAt ?? Date.now()}`,
+        tableId: payload.tableId,
+        tableName: payload.tableName ?? "Bàn",
+        group: payload.group,
+        type: payload.type,
+        note: payload.note ?? null,
+        createdAt: payload.createdAt ?? new Date().toISOString(),
+      };
+      setServiceRequests((prev) => [alert, ...prev.slice(0, 29)]);
+      playPaymentChime();
+      showToast(
+        "info",
+        `${alert.tableName}: ${alert.type === "CALL_WAITER" ? "Khách gọi nhân viên" : "Khách yêu cầu tính tiền"}!`,
+      );
+    },
+  );
+
+  const onPaymentUpdatedEvent = useEffectEvent(
+    (payload: { orderId?: string; status?: string } | null) => {
+      if (!payload?.orderId) return;
+      if (payload.status === "SUCCEEDED") {
+        playPaymentChime();
+        void fetchSingleOrder(payload.orderId);
+      }
+    },
+  );
+
+  // Realtime Socket.IO subscription using locked Wave 3 contract
+  useEffect(() => {
+    if (authRequired || !authUser || syncMode === "offline") return;
+    let alive = true;
+    let activeSocket: Socket | null = null;
+
+    const handleCreated = (p: Partial<PosOrder>) => onOrderCreatedEvent(p);
+    const handleUpdated = (p: Partial<PosOrder>) => onOrderUpdatedEvent(p);
+    const handleTable = (p: { id?: string; status?: "AVAILABLE" | "OCCUPIED"; qrVersion?: number }) =>
+      onTableUpdatedEvent(p);
+    const handleAvail = (p: {
+      targetType?: "VARIANT" | "MODIFIER_OPTION";
+      targetId?: string;
+      isAvailable?: boolean;
+    }) => onMenuAvailabilityEvent(p);
+    const handleQrPending = (p: Partial<PosOrder>) => onQrPendingEvent(p);
+    const handleQrService = (p: {
+      tableId?: string;
+      tableName?: string;
+      group?: string;
+      type?: QrServiceRequestAlert["type"];
+      note?: string | null;
+      createdAt?: string;
+    }) => onQrServiceRequestEvent(p);
+    const handlePayment = (p: { orderId?: string; status?: string }) => onPaymentUpdatedEvent(p);
+
+    async function connect() {
+      try {
+        const socket = effectiveBranchId
+          ? await joinBranch(effectiveBranchId, "pos")
+          : await getSocket();
+        if (!alive) return;
+        activeSocket = socket;
+        socket.on("order:created", handleCreated);
+        socket.on("order:updated", handleUpdated);
+        socket.on("table:updated", handleTable);
+        socket.on("menu:availability", handleAvail);
+        socket.on("qr:order_pending", handleQrPending);
+        socket.on("qr:service_request", handleQrService);
+        socket.on("payment:updated", handlePayment);
+      } catch {
+        // Best effort realtime
+      }
+    }
+
+    void connect();
+    return () => {
+      alive = false;
+      if (activeSocket) {
+        activeSocket.off("order:created", handleCreated);
+        activeSocket.off("order:updated", handleUpdated);
+        activeSocket.off("table:updated", handleTable);
+        activeSocket.off("menu:availability", handleAvail);
+        activeSocket.off("qr:order_pending", handleQrPending);
+        activeSocket.off("qr:service_request", handleQrService);
+        activeSocket.off("payment:updated", handlePayment);
+      }
+    };
+  }, [authRequired, authUser, effectiveBranchId, syncMode]);
+
+  // Draft Mutations
+  function updateDraft(next: Partial<DraftSale>) {
+    if (!activeDraft) return;
+    setDrafts((cur) => cur.map((d) => (d.id === activeDraft.id ? { ...d, ...next } : d)));
+  }
+
+  function updateLine(lineKey: string, next: Partial<DraftLine>) {
+    if (!activeDraft) return;
+    setDrafts((cur) =>
+      cur.map((d) => {
+        if (d.id !== activeDraft.id || !d.lines[lineKey]) return d;
+        return { ...d, lines: { ...d.lines, [lineKey]: { ...d.lines[lineKey], ...next } } };
+      }),
+    );
+  }
+
+  function removeLine(lineKey: string) {
+    if (!activeDraft) return;
+    setDrafts((cur) =>
+      cur.map((d) => {
+        if (d.id !== activeDraft.id) return d;
+        const copy = { ...d.lines };
+        delete copy[lineKey];
+        return { ...d, lines: copy };
+      }),
+    );
+    if (selectedLineKey === lineKey) setSelectedLineKey(null);
+  }
+
+  function addDraft() {
+    const idx = ++draftCounterRef.current;
+    const next = createInitialDraft(`draft-${idx}`, idx);
+    setDrafts((cur) => [...cur, next]);
+    setActiveDraftId(next.id);
+    setSelectedLineKey(null);
+  }
+
+  function closeDraft(id: string) {
+    setDrafts((cur) => {
+      if (cur.length <= 1) return cur;
+      const remaining = cur.filter((d) => d.id !== id);
+      if (activeDraftId === id) {
+        setActiveDraftId(remaining[0]?.id ?? "");
+        setSelectedLineKey(null);
+      }
+      return remaining;
+    });
+  }
+
+  // Table & Mode switching (CLEARS draft discount/surcharge/promo/customer/note to fix draft leak bug!)
+  function handleSelectTable(tableId: string) {
+    const targetOrder =
+      orders.find((o) => o.tableId === tableId && !o.splitParentOrderId && isActiveUnpaidOrder(o)) ??
+      orders.find((o) => o.tableId === tableId && isActiveUnpaidOrder(o)) ??
+      null;
+
+    updateDraft({
+      mode: "DINE_IN",
+      tableId,
+      ...extractDraftPricingPatchFromOrder(targetOrder),
+    });
+    setSelectedLineKey(null);
+    if (mobilePanel === "TABLES") setMobilePanel("MENU");
+  }
+
+  function handleSelectMode(mode: SaleMode) {
+    updateDraft({
+      mode,
+      tableId: mode === "DINE_IN" ? activeDraft?.tableId ?? null : null,
+      ...extractDraftPricingPatchFromOrder(null),
+    });
+    setSelectedLineKey(null);
+  }
+
+  function handleSelectOrderOnTable(orderId: string) {
+    const target = orders.find((o) => o.id === orderId) ?? null;
+    updateDraft(extractDraftPricingPatchFromOrder(target));
+    setSelectedLineKey(null);
+  }
+
+  function addLineToCart(params: {
+    variantId: string;
+    quantity: number;
+    note: string;
+    course: number;
+    holdState: CourseHoldState;
+    seatLabel: string;
+    modifierOptionIds: string[];
+    modifierNames: string[];
+    modifierExtraPrice: number;
+    forceNewLine?: boolean;
+  }) {
+    if (!activeDraft) return;
+    const lineKey = makeLineKey(params.variantId, params.modifierOptionIds, {
+      note: params.note,
+      course: params.course,
+      holdState: params.holdState,
+      seatLabel: params.seatLabel,
+      uniqueSuffix: params.forceNewLine ? Date.now().toString(36) : undefined,
+    });
+    setSelectedLineKey(lineKey);
+    setDrafts((cur) =>
+      cur.map((d) => {
+        if (d.id !== activeDraft.id) return d;
+        const existing = d.lines[lineKey];
+        return {
+          ...d,
+          lines: {
+            ...d.lines,
+            [lineKey]: existing
+              ? { ...existing, quantity: existing.quantity + params.quantity }
+              : {
+                  lineKey,
+                  variantId: params.variantId,
+                  quantity: params.quantity,
+                  note: params.note,
+                  discount: 0,
+                  course: params.course,
+                  holdState: params.holdState,
+                  seatLabel: params.seatLabel,
+                  modifierOptionIds: params.modifierOptionIds,
+                  modifierNames: params.modifierNames,
+                  modifierExtraPrice: params.modifierExtraPrice,
+                },
+          },
+        };
+      }),
+    );
+  }
+
+  function handleProductClick(product: PosProduct) {
+    const availableVariants = (product.variants ?? []).filter((v) => v.isAvailable !== false);
+    if (availableVariants.length === 0) {
+      showToast("error", `Món "${product.name}" hiện đã hết hàng.`);
+      return;
+    }
+    const hasChoices =
+      (product.variants?.length ?? 0) > 1 || (product.modifierGroups?.length ?? 0) > 0;
+    if (hasChoices) {
+      setCustomizingProduct(product);
+      return;
+    }
+    addLineToCart({
+      variantId: availableVariants[0]!.id,
+      quantity: 1,
+      note: "",
+      course: 1,
+      holdState: "NONE",
+      seatLabel: "",
+      modifierOptionIds: [],
+      modifierNames: [],
+      modifierExtraPrice: 0,
+    });
+  }
+
+  function handleSkuEnterAdd(rawQuery: string) {
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) return;
+
+    for (const product of products) {
+      const exactVariant = (product.variants ?? []).find((v) => v.sku.toLowerCase() === q);
+      if (exactVariant) {
+        if (exactVariant.isAvailable === false) {
+          showToast("error", `Mã SKU "${exactVariant.sku}" (${product.name}) hiện đã hết hàng.`);
+          return;
+        }
+        const requiresMod = (product.modifierGroups ?? []).some((g) => g.minSelect > 0);
+        if (requiresMod) {
+          setCustomizingProduct(product);
+        } else {
+          addLineToCart({
+            variantId: exactVariant.id,
+            quantity: 1,
+            note: "",
+            course: 1,
+            holdState: "NONE",
+            seatLabel: "",
+            modifierOptionIds: [],
+            modifierNames: [],
+            modifierExtraPrice: 0,
+          });
+          setSearchQuery("");
+          showToast("success", `Đã thêm nhanh ${product.name} (${exactVariant.sku}).`);
+        }
+        return;
+      }
+    }
+    showToast("info", `Không tìm thấy mã SKU/barcode khớp chính xác "${rawQuery}".`);
+  }
+
+  function handleRepeatLine(line: ResolvedDraftLine) {
+    addLineToCart({
+      variantId: line.variantId,
+      quantity: 1,
+      note: line.note,
+      course: line.course,
+      holdState: line.holdState,
+      seatLabel: line.seatLabel,
+      modifierOptionIds: line.modifierOptionIds,
+      modifierNames: line.modifierNames,
+      modifierExtraPrice: line.modifierExtraPrice,
+      forceNewLine: true,
+    });
+  }
+
+  function enqueueOfflineOrder(entry: OfflineQueuedOrder) {
+    const nextQueue = [...readOfflineQueue(), entry];
+    writeOfflineQueue(nextQueue);
+    setOfflineQueue(nextQueue);
+    updateDraft({ lines: {}, note: "", discountValue: 0, surcharge: 0, promoCode: "" });
+    setSelectedLineKey(null);
+    showToast("info", `Đã lưu đơn vào hàng đợi Offline (${nextQueue.length} đơn chờ đồng bộ).`);
+  }
+
+  // Single Atomic Batch sendToKitchen (ZERO sequential for loops!)
+  async function sendToKitchen(overrideToken?: string): Promise<PosOrder | null> {
+    if (!activeDraft || draftLines.length === 0) return null;
+    if (!activeShift) {
+      showToast("error", "Chưa mở ca làm việc. Vui lòng mở ca (F7) trước khi báo bếp.");
+      setShiftDrawerOpen(true);
+      return null;
+    }
+    if (activeDraft.mode === "DINE_IN" && !activeDraft.tableId) {
+      showToast("error", "Vui lòng chọn Phòng/Bàn hoặc chuyển sang Mang đi / Giao hàng.");
+      return null;
+    }
+
+    const realCustomerId =
+      activeDraft.customerId && activeDraft.customerId !== WALKIN_CUSTOMER.id
+        ? activeDraft.customerId
+        : null;
+    const orderDiscount = buildDraftDiscountInput(activeDraft);
+    const surcharge = Math.max(0, Math.round(toNumber(activeDraft.surcharge, 0)));
+    const promoCode = activeDraft.promoCode.trim() || null;
+    const idempotencyKey = createClientUuid();
+
+    const serializedItems = draftLines.map((line) => ({
+      variantId: line.variantId,
+      quantity: line.quantity,
+      discount:
+        line.discount > 0
+          ? ({ type: "AMOUNT" as const, value: Math.round(line.discount * line.quantity) })
+          : ({ type: "NONE" as const }),
+      note: line.note.trim() || undefined,
+      course: line.course,
+      holdState: line.holdState,
+      seatLabel: line.seatLabel.trim() || undefined,
+      modifiers:
+        line.modifierOptionIds.length > 0
+          ? line.modifierOptionIds.map((id) => ({ modifierOptionId: id, qty: 1 }))
+          : undefined,
+    }));
+
+    const offlineEntry: OfflineQueuedOrder = {
+      queuedId: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      idempotencyKey,
+      queuedAt: new Date().toISOString(),
+      label:
+        activeTable?.name ?? (activeDraft.mode === "TAKE_AWAY" ? "Mang đi" : "Giao hàng"),
+      targetOrderId: activeOrder?.id ?? null,
+      expectedVersion: activeOrder?.version,
+      payload: {
+        branchId: effectiveBranchId || null,
+        tableId: activeDraft.mode === "DINE_IN" ? activeDraft.tableId : null,
+        channel: activeDraft.mode,
+        customerId: realCustomerId,
+        guestCount: Math.max(1, Math.round(toNumber(activeDraft.guestCount, 1))),
+        note: activeDraft.note.trim() || undefined,
+        promoCode,
+        orderDiscount,
+        surcharge,
+        items: serializedItems,
+      },
+    };
+
+    if (syncMode === "offline") {
+      enqueueOfflineOrder(offlineEntry);
+      return null;
+    }
+
+    setSubmittingOrder(true);
+    try {
+      if (activeOrder) {
+        const res = await fetch(
+          `/api/pos/orders/${encodeURIComponent(activeOrder.id)}/items`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": idempotencyKey,
+            },
+            credentials: "include",
+            body: JSON.stringify({
+              items: serializedItems,
+              ...(activeOrder.version !== undefined
+                ? { expectedVersion: activeOrder.version }
+                : {}),
+              ...(overrideToken ? { overrideToken } : {}),
+            }),
+          },
+        );
+
+        if (res.status >= 500) {
+          setSyncMode("offline");
+          enqueueOfflineOrder({ ...offlineEntry, lastError: `Lỗi máy chủ (${res.status})` });
+          return null;
+        }
+
+        const body = (await res.json().catch(() => ({}))) as {
+          data?: { order?: PosOrder };
+          order?: PosOrder;
+          error?: unknown;
+          code?: string;
+        };
+
+        if (!res.ok) {
+          if (res.status === 401) {
+            setAuthRequired(true);
+            showToast("error", "Phiên đăng nhập đã hết hạn.");
+            return null;
+          }
+          if (res.status === 403 && extractApiCode(body) === "OVERRIDE_REQUIRED") {
+            setOverrideRequest({
+              action: "DISCOUNT_OVERRIDE",
+              resourceType: "Order",
+              resourceId: activeOrder.id,
+              title: "Phê duyệt giảm giá theo món",
+              description: "Cần Quản lý phê duyệt để áp dụng giảm giá trên dòng món.",
+              defaultReason: "Giảm giá dòng món tại POS",
+              branchId: effectiveBranchId,
+              onApproved: async (token) => {
+                await sendToKitchen(token);
+              },
+            });
+            return null;
+          }
+          if (res.status === 409 && extractApiCode(body) === "ORDER_VERSION_CONFLICT") {
+            void loadData();
+          }
+          showToast("error", extractApiError(body, "Không thể thêm món vào đơn hiện tại."));
+          return null;
+        }
+
+        const updatedOrder = body.data?.order ?? body.order ?? null;
+        if (updatedOrder) {
+          setOrders((prev) => [updatedOrder, ...prev.filter((o) => o.id !== updatedOrder.id)]);
+        } else {
+          await loadData();
+        }
+        updateDraft({ lines: {} });
+        setSelectedLineKey(null);
+        showToast(
+          "success",
+          `Đã gửi bếp ${draftLines.length} dòng món vào đơn #${activeOrder.id.slice(0, 8).toUpperCase()}!`,
+        );
+        return updatedOrder ?? activeOrder;
+      }
+
+      const createEndpoint = authUser?.branchId ? "/api/pos/orders" : "/api/orders";
+      const res = await fetch(createEndpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          ...(!authUser?.branchId && effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+          tableId: activeDraft.mode === "DINE_IN" ? activeDraft.tableId : null,
+          channel: activeDraft.mode,
+          customerId: realCustomerId,
+          guestCount: Math.max(1, Math.round(toNumber(activeDraft.guestCount, 1))),
+          note: activeDraft.note.trim() || undefined,
+          promoCode,
+          orderDiscount,
+          surcharge,
+          ...(overrideToken ? { overrideToken } : {}),
+          items: serializedItems,
+        }),
+      });
+
+      if (res.status >= 500) {
+        setSyncMode("offline");
+        enqueueOfflineOrder({ ...offlineEntry, lastError: `Lỗi máy chủ (${res.status})` });
+        return null;
+      }
+
+      const body = (await res.json().catch(() => ({}))) as {
+        data?: { order?: PosOrder };
+        order?: PosOrder;
+        error?: unknown;
+        code?: string;
+      };
+
+      if (!res.ok) {
+        if (res.status === 401) {
+          setAuthRequired(true);
+          showToast("error", "Phiên đăng nhập đã hết hạn.");
+          return null;
+        }
+        if (res.status === 403 && extractApiCode(body) === "OVERRIDE_REQUIRED") {
+          setOverrideRequest({
