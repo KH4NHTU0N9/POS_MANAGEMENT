@@ -445,3 +445,476 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const guard = await requirePermission("inventory.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, CreateDocumentSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(
+    auth,
+    parsed.data.branchId ?? url.searchParams.get("branchId"),
+  );
+  if (!branchScope.ok) return branchScope.response;
+
+  const queryType = parseDocumentType(url.searchParams.get("type"));
+  const docType = parsed.data.type ?? queryType;
+  if (!docType) {
+    return Response.json(
+      { error: "Thiếu loại chứng từ (type: PO, GRN, TRANSFER, ADJUSTMENT, PURCHASE_RETURN, STOCKTAKE hoặc WASTE)" },
+      { status: 400 },
+    );
+  }
+
+  const parsedStatus = parseDocumentStatus(parsed.data.status, docType);
+  if (!parsedStatus) {
+    return Response.json({ error: "Trạng thái chứng từ không hợp lệ" }, { status: 400 });
+  }
+
+  const effectiveFromBranchId =
+    docType === DocumentType.TRANSFER
+      ? (parsed.data.fromBranchId ?? branchScope.branchId)
+      : (parsed.data.fromBranchId ?? null);
+  const effectiveToBranchId = parsed.data.toBranchId ?? null;
+
+  if (docType === DocumentType.TRANSFER) {
+    if (auth.branchId && effectiveFromBranchId !== auth.branchId) {
+      return Response.json(
+        { error: "Không có quyền xuất chuyển kho từ chi nhánh khác" },
+        { status: 403 },
+      );
+    }
+    if (effectiveFromBranchId && effectiveToBranchId && effectiveFromBranchId === effectiveToBranchId) {
+      return Response.json(
+        { error: "Chi nhánh xuất và chi nhánh nhận phải khác nhau" },
+        { status: 400 },
+      );
+    }
+  }
+
+  const ipAddress = getClientIp(request);
+
+  try {
+    const row = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const supplierRecord = await resolveSupplierInTx(
+          tx,
+          branchScope.branchId,
+          parsed.data.supplierId,
+        );
+
+        const hasLinesInput = Array.isArray(parsed.data.lines);
+        const prepared = hasLinesInput
+          ? await validateAndPrepareLines(tx, branchScope.branchId, docType, parsed.data.lines!)
+          : null;
+
+        const itemCount =
+          prepared && prepared.preparedLines.length > 0
+            ? prepared.itemCount
+            : (parsed.data.itemCount ?? parsed.data.items ?? 0);
+        const totalAmount =
+          prepared && prepared.preparedLines.length > 0
+            ? prepared.totalAmount
+            : (parsed.data.totalAmount ?? parsed.data.total ?? parsed.data.refund ?? 0);
+        const initialVariance =
+          prepared &&
+          prepared.preparedLines.length > 0 &&
+          (docType === DocumentType.STOCKTAKE || docType === DocumentType.ADJUSTMENT)
+            ? prepared.previewVariance
+            : (parsed.data.variance ?? 0);
+
+        const supplierText =
+          normalizeNullableText(parsed.data.supplier) ?? supplierRecord?.name ?? null;
+
+        let created = await tx.inventoryDocument.create({
+          data: {
+            branchId: branchScope.branchId,
+            type: docType,
+            code: parsed.data.code,
+            status: parsedStatus,
+            fromBranchId: effectiveFromBranchId,
+            toBranchId: effectiveToBranchId,
+            supplierId: supplierRecord?.id ?? null,
+            supplier: supplierText,
+            warehouse: normalizeNullableText(parsed.data.warehouse) ?? null,
+            reason: normalizeNullableText(parsed.data.reason) ?? null,
+            auditor: normalizeNullableText(parsed.data.auditor) ?? null,
+            itemCount,
+            totalAmount,
+            variance: initialVariance,
+            createdDate: parsed.data.createdDate ?? getVnDateKey(),
+            ...(prepared && prepared.preparedLines.length > 0
+              ? {
+                  lines: {
+                    create: prepared.preparedLines,
+                  },
+                }
+              : {}),
+          },
+          include: DOCUMENT_INCLUDE,
+        });
+
+        let stockExecuted = false;
+        if (parsedStatus === DocumentStatus.COMPLETED && created.lines.length > 0) {
+          await tx.$queryRaw(
+            Prisma.sql`SELECT "id" FROM "InventoryDocument" WHERE "id" = ${created.id} FOR UPDATE`,
+          );
+
+          const stockResult = await applyInventoryDocumentStockInTx(tx, {
+            document: {
+              id: created.id,
+              branchId: created.branchId,
+              type: created.type,
+              fromBranchId: created.fromBranchId,
+              toBranchId: created.toBranchId,
+            },
+            lines: created.lines,
+            userId: auth.userId,
+          });
+          stockExecuted = stockResult.applied;
+
+          if (
+            stockResult.applied &&
+            (created.type === DocumentType.STOCKTAKE || created.type === DocumentType.ADJUSTMENT)
+          ) {
+            created = await tx.inventoryDocument.update({
+              where: { id: created.id },
+              data: { variance: stockResult.totalVariance },
+              include: DOCUMENT_INCLUDE,
+            });
+          } else {
+            const reloaded = await tx.inventoryDocument.findUnique({
+              where: { id: created.id },
+              include: DOCUMENT_INCLUDE,
+            });
+            if (reloaded) created = reloaded;
+          }
+        }
+
+        const serialized = serializeDocument(created);
+
+        await tx.auditLog.create({
+          data: {
+            branchId: branchScope.branchId,
+            userId: auth.userId,
+            action: stockExecuted ? "document.create_and_complete" : "document.create",
+            entity: "InventoryDocument",
+            entityId: created.id,
+            newValue: toAuditJson(serialized),
+            ipAddress,
+          },
+        });
+
+        return serialized;
+      }),
+    );
+
+    return Response.json({ row }, { status: 201 });
+  } catch (error) {
+    return handleDocumentRouteError(error, "admin.documents.POST");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("inventory.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, UpdateDocumentSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(
+    auth,
+    parsed.data.branchId ?? url.searchParams.get("branchId"),
+  );
+  if (!branchScope.ok) return branchScope.response;
+
+  const queryType = parseDocumentType(url.searchParams.get("type"));
+  const expectedType = parsed.data.type ?? queryType ?? undefined;
+  const ipAddress = getClientIp(request);
+  const data = parsed.data;
+
+  try {
+    const row = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        // Lock InventoryDocument row FOR UPDATE before checking status to prevent double-execution
+        const locked = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "InventoryDocument" WHERE "id" = ${data.id} FOR UPDATE`,
+        );
+        if (locked.length === 0) {
+          throw new ApiHttpError(404, "Không tìm thấy chứng từ kho trong chi nhánh này");
+        }
+
+        const existing = await tx.inventoryDocument.findFirst({
+          where: {
+            id: data.id,
+            branchId: branchScope.branchId,
+            ...(expectedType ? { type: expectedType } : {}),
+          },
+          include: DOCUMENT_INCLUDE,
+        });
+        if (!existing) {
+          throw new ApiHttpError(404, "Không tìm thấy chứng từ kho trong chi nhánh này");
+        }
+
+        let nextStatus: DocumentStatus | undefined;
+        if (data.status !== undefined) {
+          const mapped = parseDocumentStatus(data.status, existing.type);
+          if (!mapped) {
+            throw new ApiHttpError(400, "Trạng thái chứng từ không hợp lệ");
+          }
+          nextStatus = mapped;
+        }
+
+        const alreadyCompleted = existing.status === DocumentStatus.COMPLETED;
+        if (alreadyCompleted) {
+          if (nextStatus !== undefined && nextStatus !== DocumentStatus.COMPLETED) {
+            throw new ApiHttpError(
+              409,
+              "Chứng từ đã hoàn thành, không thể thay đổi trạng thái",
+              "DOCUMENT_ALREADY_COMPLETED",
+            );
+          }
+          if (data.lines !== undefined) {
+            throw new ApiHttpError(
+              409,
+              "Chứng từ đã hoàn thành, không thể chỉnh sửa chi tiết dòng",
+              "DOCUMENT_ALREADY_COMPLETED",
+            );
+          }
+        }
+
+        if (
+          existing.status === DocumentStatus.CANCELLED &&
+          nextStatus === DocumentStatus.COMPLETED
+        ) {
+          throw new ApiHttpError(
+            409,
+            "Không thể hoàn thành chứng từ đã hủy",
+            "DOCUMENT_CANCELLED",
+          );
+        }
+
+        const nextFromBranchId =
+          data.fromBranchId !== undefined ? data.fromBranchId : existing.fromBranchId;
+        const nextToBranchId =
+          data.toBranchId !== undefined ? data.toBranchId : existing.toBranchId;
+
+        if (existing.type === DocumentType.TRANSFER) {
+          if (auth.branchId && nextFromBranchId && nextFromBranchId !== auth.branchId) {
+            throw new ApiHttpError(403, "Không có quyền xuất chuyển kho từ chi nhánh khác");
+          }
+          if (nextFromBranchId && nextToBranchId && nextFromBranchId === nextToBranchId) {
+            throw new ApiHttpError(400, "Chi nhánh xuất và chi nhánh nhận phải khác nhau");
+          }
+        }
+
+        let nextSupplierId: string | null | undefined = undefined;
+        let resolvedSupplierName: string | null | undefined = undefined;
+        if (data.supplierId !== undefined) {
+          if (data.supplierId === null) {
+            nextSupplierId = null;
+          } else {
+            const supplierRecord = await resolveSupplierInTx(
+              tx,
+              branchScope.branchId,
+              data.supplierId,
+            );
+            nextSupplierId = supplierRecord?.id ?? null;
+            resolvedSupplierName = supplierRecord?.name;
+          }
+        }
+
+        const prepared =
+          data.lines !== undefined
+            ? await validateAndPrepareLines(tx, branchScope.branchId, existing.type, data.lines)
+            : null;
+
+        if (prepared) {
+          await tx.inventoryDocumentLine.deleteMany({
+            where: { documentId: existing.id },
+          });
+        }
+
+        const nextItemCount =
+          prepared !== null ? prepared.itemCount : (data.itemCount ?? data.items);
+        const nextTotalAmount =
+          prepared !== null ? prepared.totalAmount : (data.totalAmount ?? data.total ?? data.refund);
+        const nextVariance =
+          prepared !== null &&
+          (existing.type === DocumentType.STOCKTAKE || existing.type === DocumentType.ADJUSTMENT)
+            ? prepared.previewVariance
+            : data.variance;
+
+        const nextSupplier =
+          data.supplier !== undefined
+            ? normalizeNullableText(data.supplier)
+            : resolvedSupplierName;
+        const nextWarehouse = normalizeNullableText(data.warehouse);
+        const nextReason = normalizeNullableText(data.reason);
+        const nextAuditor = normalizeNullableText(data.auditor);
+
+        let updated = await tx.inventoryDocument.update({
+          where: { id: existing.id },
+          data: {
+            ...(data.code !== undefined ? { code: data.code } : {}),
+            ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+            ...(data.fromBranchId !== undefined ? { fromBranchId: data.fromBranchId } : {}),
+            ...(data.toBranchId !== undefined ? { toBranchId: data.toBranchId } : {}),
+            ...(nextSupplierId !== undefined ? { supplierId: nextSupplierId } : {}),
+            ...(nextSupplier !== undefined ? { supplier: nextSupplier } : {}),
+            ...(nextWarehouse !== undefined ? { warehouse: nextWarehouse } : {}),
+            ...(nextReason !== undefined ? { reason: nextReason } : {}),
+            ...(nextAuditor !== undefined ? { auditor: nextAuditor } : {}),
+            ...(nextItemCount !== undefined ? { itemCount: nextItemCount } : {}),
+            ...(nextTotalAmount !== undefined ? { totalAmount: nextTotalAmount } : {}),
+            ...(nextVariance !== undefined ? { variance: nextVariance } : {}),
+            ...(data.createdDate !== undefined ? { createdDate: data.createdDate } : {}),
+            ...(prepared && prepared.preparedLines.length > 0
+              ? {
+                  lines: {
+                    create: prepared.preparedLines,
+                  },
+                }
+              : {}),
+          },
+          include: DOCUMENT_INCLUDE,
+        });
+
+        const isTransitioningToCompleted =
+          !alreadyCompleted && nextStatus === DocumentStatus.COMPLETED;
+        let stockExecuted = false;
+
+        if (isTransitioningToCompleted && updated.lines.length > 0) {
+          const stockResult = await applyInventoryDocumentStockInTx(tx, {
+            document: {
+              id: updated.id,
+              branchId: updated.branchId,
+              type: updated.type,
+              fromBranchId: updated.fromBranchId,
+              toBranchId: updated.toBranchId,
+            },
+            lines: updated.lines,
+            userId: auth.userId,
+          });
+          stockExecuted = stockResult.applied;
+
+          if (
+            stockResult.applied &&
+            (updated.type === DocumentType.STOCKTAKE || updated.type === DocumentType.ADJUSTMENT)
+          ) {
+            updated = await tx.inventoryDocument.update({
+              where: { id: updated.id },
+              data: { variance: stockResult.totalVariance },
+              include: DOCUMENT_INCLUDE,
+            });
+          } else {
+            const reloaded = await tx.inventoryDocument.findUnique({
+              where: { id: updated.id },
+              include: DOCUMENT_INCLUDE,
+            });
+            if (reloaded) updated = reloaded;
+          }
+        }
+
+        const oldSerialized = serializeDocument(existing);
+        const newSerialized = serializeDocument(updated);
+
+        await tx.auditLog.create({
+          data: {
+            branchId: branchScope.branchId,
+            userId: auth.userId,
+            action: stockExecuted ? "document.complete" : "document.update",
+            entity: "InventoryDocument",
+            entityId: updated.id,
+            oldValue: toAuditJson(oldSerialized),
+            newValue: toAuditJson(newSerialized),
+            ipAddress,
+          },
+        });
+
+        return newSerialized;
+      }),
+    );
+
+    return Response.json({ row });
+  } catch (error) {
+    return handleDocumentRouteError(error, "admin.documents.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("inventory.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(auth, url.searchParams.get("branchId"));
+  if (!branchScope.ok) return branchScope.response;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteDocumentSchema, (u) => {
+    const id = u.searchParams.get("id");
+    const type = parseDocumentType(u.searchParams.get("type"));
+    if (!id) return undefined;
+    return type ? { id, type } : { id };
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const queryType = parseDocumentType(url.searchParams.get("type"));
+  const expectedType = parsed.data.type ?? queryType ?? undefined;
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "InventoryDocument" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      if (locked.length === 0) {
+        throw new ApiHttpError(404, "Không tìm thấy chứng từ kho trong chi nhánh này");
+      }
+
+      const existing = await tx.inventoryDocument.findFirst({
+        where: {
+          id,
+          branchId: branchScope.branchId,
+          ...(expectedType ? { type: expectedType } : {}),
+        },
+        include: DOCUMENT_INCLUDE,
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy chứng từ kho trong chi nhánh này");
+      }
+
+      if (existing.status === DocumentStatus.COMPLETED && existing.lines.length > 0) {
+        throw new ApiHttpError(
+          409,
+          "Không thể xóa chứng từ đã hoàn thành và đã ghi sổ tồn kho",
+          "DOCUMENT_COMPLETED_IMMUTABLE",
+        );
+      }
+
+      await tx.inventoryDocument.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "document.delete",
+          entity: "InventoryDocument",
+          entityId: existing.id,
+          oldValue: toAuditJson(serializeDocument(existing)),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, id });
+  } catch (error) {
+    return handleDocumentRouteError(error, "admin.documents.DELETE");
+  }
+}
