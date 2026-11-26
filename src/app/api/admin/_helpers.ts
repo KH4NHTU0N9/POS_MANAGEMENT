@@ -105,3 +105,136 @@ export type ScopedBranchResult =
   | { ok: true; branchId: string }
   | { ok: false; response: Response };
 
+/**
+ * Resolves and authorizes the active branchId for branch-scoped admin endpoints.
+ * - Non-null auth.branchId: enforces strict branch scope match (403 on cross-branch access).
+ * - Null auth.branchId (HQ ADMIN):
+ *   - If requestedBranchId is omitted (`undefined`) and `request` is provided, extracts `?branchId=`.
+ *   - Validates explicit branchId exists and `isActive === true`.
+ *   - On read-only `GET` requests when branchId is omitted or `"ALL"`, safely falls back to the
+ *     first active branch so legacy GET callers do not fail with `400 Branch not selected`.
+ *   - On non-GET mutations without an explicit concrete branchId, returns `400 Branch not selected`.
+ */
+export async function resolveScopedBranchId(
+  auth: AuthContext,
+  requestedBranchId?: string | null,
+  request?: Request,
+): Promise<ScopedBranchResult> {
+  let effectiveRequested = requestedBranchId;
+  if (effectiveRequested === undefined && request) {
+    try {
+      effectiveRequested = new URL(request.url).searchParams.get("branchId");
+    } catch {
+      effectiveRequested = null;
+    }
+  }
+
+  const cleanedRequested =
+    typeof effectiveRequested === "string" && effectiveRequested.trim().length > 0
+      ? effectiveRequested.trim()
+      : null;
+
+  if (
+    cleanedRequested &&
+    !isBranchScopeAllowed({
+      role: auth.role,
+      userBranchId: auth.branchId,
+      requestedBranchId: cleanedRequested,
+    })
+  ) {
+    return {
+      ok: false,
+      response: Response.json({ error: "Branch access denied" }, { status: 403 }),
+    };
+  }
+
+  if (auth.branchId) {
+    return { ok: true, branchId: auth.branchId };
+  }
+
+  if (auth.role === Role.ADMIN) {
+    const isAllRequested = cleanedRequested?.toUpperCase() === "ALL";
+
+    if (cleanedRequested && !isAllRequested) {
+      const branch = await prisma.branch.findUnique({
+        where: { id: cleanedRequested },
+        select: { id: true, isActive: true },
+      });
+      if (!branch) {
+        return {
+          ok: false,
+          response: Response.json({ error: "Branch not found" }, { status: 404 }),
+        };
+      }
+      if (!branch.isActive) {
+        return {
+          ok: false,
+          response: Response.json({ error: "Branch is archived" }, { status: 400 }),
+        };
+      }
+      return { ok: true, branchId: branch.id };
+    }
+
+    if (request?.method?.toUpperCase() === "GET") {
+      const firstActiveBranch = await prisma.branch.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      });
+      if (firstActiveBranch) {
+        return { ok: true, branchId: firstActiveBranch.id };
+      }
+      return {
+        ok: false,
+        response: Response.json({ error: "No active branch found" }, { status: 404 }),
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    response: Response.json({ error: "Branch not selected" }, { status: 400 }),
+  };
+}
+
+/**
+ * Parses DELETE payload via parseJsonBody, with fallback to query parameter (?id=...)
+ * only when the caller sends a query parameter without a JSON body.
+ */
+export async function parseDeleteJsonOrQuery<T>(
+  request: Request,
+  schema: z.ZodType<T>,
+  extractFromQuery: (url: URL) => unknown,
+): Promise<ParsedJsonBodyResult<T>> {
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  const contentLength = request.headers.get("content-length");
+  const hasJsonContent =
+    contentType.includes("application/json") || (contentLength !== null && contentLength !== "0");
+
+  if (!hasJsonContent) {
+    const url = new URL(request.url);
+    const candidate = extractFromQuery(url);
+    if (candidate !== undefined) {
+      const parsed = schema.safeParse(candidate);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          response: Response.json(
+            { error: "Invalid payload", details: parsed.error.flatten() },
+            { status: 400 },
+          ),
+        };
+      }
+      return { ok: true, data: parsed.data };
+    }
+  }
+
+  return parseJsonBody(request, schema);
+}
+
+export function toAuditJson(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+  if (value === null || value === undefined) {
+    return Prisma.JsonNull;
+  }
+  return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+}
