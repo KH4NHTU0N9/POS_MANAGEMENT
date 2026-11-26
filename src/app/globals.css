@@ -1,7 +1,7 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
 @import "tailwindcss";
 
 @theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --color-kv-primary: #0066cc;
   --color-kv-bg: #f8fafc;
 }
@@ -9,11 +9,22 @@
 @layer base {
   body {
     background-color: #f8fafc;
-    font-family: 'Inter', sans-serif;
+    color: #0f172a;
+    font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #0066cc;
+    outline-offset: 2px;
   }
 }
 
-/* Premium KiotViet Palette & Utility Classes */
+/* KrinnT POS Enterprise Palette & Utility Classes */
 :root {
   --kv-primary: #0066cc;
   --kv-primary-dark: #0052a3;
@@ -23,7 +34,7 @@
   --kv-warning: #ff9800;
   --kv-danger: #f44336;
   --kv-text: #1e293b;
-  --kv-text-muted: #64748b;
+  --kv-text-muted: #475569;
   --kv-bg: #f8fafc;
   --kv-border: #e2e8f0;
   --kv-card-bg: #ffffff;
@@ -58,10 +69,10 @@
 
 /* Glassmorphism & Effects */
 .glass {
-  background: rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.85);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 .hover-lift {
@@ -72,7 +83,7 @@
   box-shadow: var(--kv-shadow-lg);
 }
 
-/* Premium Button Styles */
+/* Button Styles */
 .btn-kv {
   display: inline-flex;
   align-items: center;
@@ -87,76 +98,3 @@
   gap: 0.5rem;
 }
 
-.btn-kv-primary {
-  background: var(--kv-primary);
-  color: white;
-  box-shadow: 0 4px 12px rgba(0, 102, 204, 0.2);
-}
-.btn-kv-primary:hover {
-  background: var(--kv-primary-dark);
-  box-shadow: 0 6px 16px rgba(0, 102, 204, 0.3);
-}
-
-.btn-kv-outline {
-  background: white;
-  border: 1px solid var(--kv-border);
-  color: var(--kv-text);
-}
-.btn-kv-outline:hover {
-  background: var(--kv-bg);
-  border-color: var(--kv-text-muted);
-}
-
-/* Table Design */
-.kv-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-.kv-table th {
-  padding: 1rem;
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--kv-text-muted);
-  background: var(--kv-bg);
-  border-bottom: 1px solid var(--kv-border);
-}
-.kv-table td {
-  padding: 1rem;
-  font-size: 0.875rem;
-  border-bottom: 1px solid var(--kv-border);
-  transition: background 0.1s;
-}
-.kv-table tr:last-child td {
-  border-bottom: none;
-}
-.kv-table tr:hover td {
-  background: var(--kv-primary-light);
-}
-
-/* Input Styles */
-.kv-input {
-  width: 100%;
-  padding: 0.625rem 1rem;
-  font-size: 0.875rem;
-  border: 1px solid var(--kv-border);
-  border-radius: 0.75rem;
-  background: white;
-  transition: all 0.2s;
-}
-.kv-input:focus {
-  outline: none;
-  border-color: var(--kv-primary);
-  box-shadow: 0 0 0 3px rgba(0, 102, 204, 0.1);
-}
-
-/* Utilities */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
