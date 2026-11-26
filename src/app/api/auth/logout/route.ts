@@ -10,11 +10,11 @@ export async function POST() {
     try {
       const payload = await verifySessionToken(token);
       const jti = payload.jti;
-      if (typeof jti === "string") {
+      if (typeof jti === "string" && jti.length > 0) {
         await prisma.session.deleteMany({ where: { jti } });
       }
     } catch {
-      // ignore
+      // Ignore expired or invalid token on logout
     }
   }
   await clearSessionCookie();
