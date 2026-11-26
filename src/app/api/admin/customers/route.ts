@@ -205,3 +205,278 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("customer.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, UpdateCustomerSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const requestedBranchId = parsed.data.branchId ?? url.searchParams.get("branchId");
+  const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+  if (!branchScope.ok) return branchScope.response;
+
+  const ipAddress = getClientIp(request);
+  const {
+    id,
+    code,
+    name,
+    phone,
+    group,
+    points,
+    debt,
+    settleDebtAmount,
+    paymentMethod,
+    adjustmentReason,
+    status,
+  } = parsed.data;
+
+  try {
+    const result = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const lockedRows = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "Customer" WHERE "id" = ${id} AND "branchId" = ${branchScope.branchId} FOR UPDATE`,
+        );
+        if (lockedRows.length === 0) {
+          throw new ApiHttpError(404, "Không tìm thấy khách hàng trong chi nhánh này");
+        }
+
+        const existing = await tx.customer.findFirst({
+          where: { id, branchId: branchScope.branchId },
+        });
+        if (!existing) {
+          throw new ApiHttpError(404, "Không tìm thấy khách hàng trong chi nhánh này");
+        }
+
+        const currentDebt = Math.max(0, Math.round(toNumber(existing.debt, 0)));
+        const currentPoints = existing.points;
+
+        let nextDebt: number | undefined;
+        let debtDecreaseForLedger = 0;
+
+        if (settleDebtAmount !== undefined) {
+          const roundedSettle = Math.round(settleDebtAmount);
+          if (roundedSettle <= 0) {
+            throw new ApiHttpError(400, "Số tiền thu công nợ phải lớn hơn 0");
+          }
+          if (roundedSettle > currentDebt) {
+            throw new ApiHttpError(
+              400,
+              `Số tiền thu (${roundedSettle.toLocaleString("vi-VN")} đ) vượt quá công nợ hiện tại (${currentDebt.toLocaleString("vi-VN")} đ)`,
+            );
+          }
+          nextDebt = currentDebt - roundedSettle;
+          debtDecreaseForLedger = roundedSettle;
+        } else if (debt !== undefined) {
+          const roundedTarget = Math.max(0, Math.round(debt));
+          if (roundedTarget !== currentDebt) {
+            nextDebt = roundedTarget;
+            debtDecreaseForLedger = Math.max(0, currentDebt - roundedTarget);
+          }
+        }
+
+        const pointsChanged = points !== undefined && points !== currentPoints;
+        const debtChanged = nextDebt !== undefined && nextDebt !== currentDebt;
+
+        // Anti-fraud guard: block ledgerless direct points/debt mutations
+        if (pointsChanged || debtChanged) {
+          if (auth.role !== Role.ADMIN && auth.role !== Role.MANAGER) {
+            throw new ApiHttpError(
+              403,
+              "Chỉ Quản trị viên hoặc Quản lý chi nhánh mới có quyền điều chỉnh điểm tích lũy hoặc công nợ",
+            );
+          }
+          const cleanReason = (adjustmentReason ?? "").trim();
+          if (cleanReason.length < 3) {
+            throw new ApiHttpError(
+              400,
+              "Không được chỉnh sửa trực tiếp điểm tích lũy hoặc công nợ mà thiếu lý do điều chỉnh (tối thiểu 3 ký tự)",
+            );
+          }
+        }
+
+        const cleanReason = (adjustmentReason ?? "").trim();
+        let cashEntryCode: string | null = null;
+
+        // Whenever customer debt decreases, post append-only CashEntry(INCOME) + AccountingEntry(1111/1121 vs 131)
+        if (debtDecreaseForLedger > 0) {
+          const codeSlug = existing.code.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase() || "KH";
+          const baseCode = `TCN-${codeSlug}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+          cashEntryCode = await resolveUniqueCashCode(tx, branchScope.branchId, baseCode);
+
+          const debitAccount =
+            !paymentMethod || paymentMethod === "CASH" ? "1111" : "1121";
+
+          await tx.cashEntry.create({
+            data: {
+              branchId: branchScope.branchId,
+              code: cashEntryCode,
+              type: CashEntryType.INCOME,
+              category: "Thu hồi công nợ",
+              partner: existing.name,
+              amount: debtDecreaseForLedger,
+              createdDate: getVnDateKey(),
+              note: `Thu công nợ khách hàng ${existing.code} (${existing.name}): ${cleanReason}`,
+              status: CashEntryStatus.ACTIVE,
+              userId: auth.userId,
+            },
+          });
+
+          await tx.accountingEntry.create({
+            data: {
+              branchId: branchScope.branchId,
+              doc: cashEntryCode,
+              debit: debitAccount,
+              credit: "131",
+              amount: debtDecreaseForLedger,
+              note: `Thu hồi công nợ khách hàng ${existing.code} (${existing.name}): ${cleanReason}`,
+            },
+          });
+        }
+
+        const updated = await tx.customer.update({
+          where: { id: existing.id },
+          data: {
+            ...(code !== undefined ? { code } : {}),
+            ...(name !== undefined ? { name } : {}),
+            ...(phone !== undefined ? { phone } : {}),
+            ...(group !== undefined ? { group } : {}),
+            ...(pointsChanged ? { points } : {}),
+            ...(debtChanged ? { debt: nextDebt } : {}),
+            ...(status !== undefined ? { status } : {}),
+          },
+        });
+
+        const oldSerialized = serializeCustomer(existing);
+        const newSerialized = serializeCustomer(updated);
+
+        if (debtChanged) {
+          await tx.auditLog.create({
+            data: {
+              branchId: branchScope.branchId,
+              userId: auth.userId,
+              action: "customer.debt_adjust",
+              entity: "Customer",
+              entityId: updated.id,
+              oldValue: toAuditJson({ debt: currentDebt }),
+              newValue: toAuditJson({
+                debt: newSerialized.debt,
+                debtDelta: newSerialized.debt - currentDebt,
+                settleDebtAmount: settleDebtAmount ?? null,
+                paymentMethod: paymentMethod ?? "CASH",
+                cashEntryCode,
+                adjustmentReason: cleanReason,
+              }),
+              ipAddress,
+            },
+          });
+        }
+
+        if (pointsChanged) {
+          await tx.auditLog.create({
+            data: {
+              branchId: branchScope.branchId,
+              userId: auth.userId,
+              action: "customer.points_adjust",
+              entity: "Customer",
+              entityId: updated.id,
+              oldValue: toAuditJson({ points: currentPoints }),
+              newValue: toAuditJson({
+                points: newSerialized.points,
+                pointsDelta: newSerialized.points - currentPoints,
+                adjustmentReason: cleanReason,
+              }),
+              ipAddress,
+            },
+          });
+        }
+
+        const profileChanged =
+          (code !== undefined && code !== existing.code) ||
+          (name !== undefined && name !== existing.name) ||
+          (phone !== undefined && phone !== existing.phone) ||
+          (group !== undefined && group !== existing.group) ||
+          (status !== undefined && status !== existing.status);
+
+        if (profileChanged || (!debtChanged && !pointsChanged)) {
+          await tx.auditLog.create({
+            data: {
+              branchId: branchScope.branchId,
+              userId: auth.userId,
+              action: "customer.update",
+              entity: "Customer",
+              entityId: updated.id,
+              oldValue: toAuditJson(oldSerialized),
+              newValue: toAuditJson(newSerialized),
+              ipAddress,
+            },
+          });
+        }
+
+        return { row: newSerialized, cashEntryCode };
+      }),
+    );
+
+    return Response.json(result);
+  } catch (error) {
+    return handleAdminApiError(error, "admin.customers.PATCH");
+  }
+}
+
+export async function DELETE(request: Request) {
+  const guard = await requirePermission("customer.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(auth, url.searchParams.get("branchId"));
+  if (!branchScope.ok) return branchScope.response;
+
+  const parsed = await parseDeleteJsonOrQuery(request, DeleteCustomerSchema, (u) => {
+    const id = u.searchParams.get("id");
+    return id ? { id } : undefined;
+  });
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.customer.findFirst({
+        where: { id, branchId: branchScope.branchId },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy khách hàng trong chi nhánh này");
+      }
+
+      const linkedOrders = await tx.order.count({ where: { customerId: existing.id } });
+      if (linkedOrders > 0) {
+        throw new ApiHttpError(
+          409,
+          "Khách hàng đã có lịch sử hóa đơn, không thể xóa. Vui lòng chuyển trạng thái sang Tạm ngừng.",
+        );
+      }
+
+      await tx.customer.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "customer.delete",
+          entity: "Customer",
+          entityId: existing.id,
+          oldValue: toAuditJson(serializeCustomer(existing)),
+          ipAddress,
+        },
+      });
+    });
+
+    return Response.json({ ok: true, id });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.customers.DELETE");
+  }
+}
