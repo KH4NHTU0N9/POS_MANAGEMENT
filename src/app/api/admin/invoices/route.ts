@@ -544,3 +544,264 @@ export async function GET(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("order.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, PatchInvoiceSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const requestedBranchId = parsed.data.branchId ?? url.searchParams.get("branchId");
+  const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+  if (!branchScope.ok) return branchScope.response;
+
+  const { id, action, paymentMethod: requestedMethod, reason, restoreInventory } = parsed.data;
+  const branchId = branchScope.branchId;
+  const ipAddress = getClientIp(request);
+
+  try {
+    const result = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const lockedOrders = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${id} AND "branchId" = ${branchId} FOR UPDATE`,
+        );
+        if (lockedOrders.length === 0) {
+          throw new ApiHttpError(404, "Không tìm thấy hóa đơn trong chi nhánh này");
+        }
+
+        const order = await tx.order.findFirst({
+          where: { id, branchId },
+          include: {
+            customer: { select: { id: true, name: true, debt: true, points: true } },
+            table: { select: { id: true, name: true } },
+            branch: { select: { name: true, taxRate: true } },
+          },
+        });
+        if (!order) {
+          throw new ApiHttpError(404, "Không tìm thấy hóa đơn trong chi nhánh này");
+        }
+
+        // Lock Customer row FOR UPDATE if attached so debt/points updates are strictly serialized
+        let lockedCustomer: { id: string; name: string; debt: Prisma.Decimal; points: number } | null = null;
+        if (order.customerId) {
+          await tx.$queryRaw(
+            Prisma.sql`SELECT "id" FROM "Customer" WHERE "id" = ${order.customerId} FOR UPDATE`,
+          );
+          lockedCustomer = await tx.customer.findUnique({
+            where: { id: order.customerId },
+            select: { id: true, name: true, debt: true, points: true },
+          });
+        }
+
+        const shortId = order.id.slice(0, 8).toUpperCase();
+        const code = formatInvoiceCode(order.id);
+        const partnerName = lockedCustomer?.name ?? order.customer?.name ?? "Khách lẻ";
+        const vnDate = getVnDateKey();
+        const { total, net, tax } = extractInvoiceAmounts(
+          order.totalAmount,
+          order.pricing,
+          toNumber(order.branch.taxRate, 0.08),
+        );
+        const previousOrderDebt = Math.max(0, Math.round(toNumber(order.debtAmount, 0)));
+        const pricingRecord = extractPricingRecord(order.pricing);
+
+        let releasedTable: {
+          id: string;
+          branchId: string;
+          name: string;
+          group: string;
+          capacity: number;
+          status: TableStatus;
+          qrVersion: number;
+        } | null = null;
+        let createdLedgerEntries: ReturnType<typeof serializeLedgerEntry>[] = [];
+
+        if (action === "mark_paid") {
+          if (order.status === OrderStatus.CANCELLED) {
+            throw new ApiHttpError(409, "Không thể thu tiền cho hóa đơn đã hủy");
+          }
+          if (order.paymentStatus === PayStatus.PAID) {
+            throw new ApiHttpError(409, "Hóa đơn này đã được thanh toán trước đó");
+          }
+
+          const existingPayments = await tx.payment.findMany({
+            where: { orderId: order.id, status: PaymentStatus.SUCCEEDED },
+            select: { id: true, provider: true, amount: true },
+          });
+          let alreadyPaidCash = 0;
+          let alreadyPaidBank = 0;
+          for (const p of existingPayments) {
+            const amt = Math.max(0, Math.round(toNumber(p.amount, 0)));
+            if (amt <= 0) continue;
+            if (p.provider === PaymentProvider.CASH) alreadyPaidCash += amt;
+            else if (p.provider !== PaymentProvider.DEBT) alreadyPaidBank += amt;
+          }
+          const alreadyPaid = alreadyPaidCash + alreadyPaidBank;
+
+          const remainingDebt =
+            previousOrderDebt > 0
+              ? previousOrderDebt
+              : Math.max(0, total - alreadyPaid);
+
+          const effectiveMethod: PaymentMethod =
+            requestedMethod ??
+            (order.paymentMethod && order.paymentMethod !== PaymentMethod.DEBT
+              ? order.paymentMethod
+              : PaymentMethod.CASH);
+          const provider = mapPaymentMethodToProvider(effectiveMethod);
+          const isCashPayment = effectiveMethod === PaymentMethod.CASH;
+
+          const activeShift = await tx.shift.findFirst({
+            where: { branchId, status: ShiftStatus.OPEN },
+            orderBy: { openedAt: "desc" },
+            select: { id: true },
+          });
+          const effectiveShiftId = activeShift?.id ?? order.shiftId ?? null;
+
+          // 1. Create normalized Payment row for collected amount
+          if (remainingDebt > 0) {
+            await tx.payment.create({
+              data: {
+                orderId: order.id,
+                shiftId: effectiveShiftId,
+                recordedByUserId: auth.userId,
+                provider,
+                status: PaymentStatus.SUCCEEDED,
+                amount: remainingDebt,
+                currency: "VND",
+                idempotencyKey: `admin-invoice-paid:${order.id}:${crypto.randomUUID()}`,
+              },
+            });
+
+            // 2. Post strictly append-only CashEntry(INCOME)
+            const cashCode = await resolveUniqueCashCode(tx, branchId, `PT-${shortId}`);
+            await tx.cashEntry.create({
+              data: {
+                branchId,
+                code: cashCode,
+                type: CashEntryType.INCOME,
+                category: order.paymentStatus === PayStatus.PARTIAL ? "Thu hồi công nợ" : "Bán hàng",
+                partner: partnerName,
+                amount: remainingDebt,
+                createdDate: vnDate,
+                note:
+                  order.paymentStatus === PayStatus.PARTIAL
+                    ? `Thu phần công nợ còn lại hóa đơn ${code} (${effectiveMethod})`
+                    : `Thu tiền hóa đơn ${code} (${effectiveMethod})`,
+                status: CashEntryStatus.ACTIVE,
+                orderId: order.id,
+                userId: auth.userId,
+              },
+            });
+          }
+
+          // 3. Post balanced AccountingEntry rows
+          const recognizedAgg = await tx.accountingEntry.aggregate({
+            where: {
+              branchId,
+              orderId: order.id,
+              credit: { in: ["5111", "33311"] },
+            },
+            _sum: { amount: true },
+          });
+          const alreadyRecognized = Math.max(0, Math.round(toNumber(recognizedAgg._sum.amount, 0)));
+          const debitAccount = isCashPayment ? "1111" : "1121";
+
+          if (alreadyRecognized > 0 && remainingDebt > 0) {
+            const settlement = await tx.accountingEntry.create({
+              data: {
+                branchId,
+                doc: `TT-${shortId}`,
+                debit: debitAccount,
+                credit: "131",
+                amount: remainingDebt,
+                note: `Thu công nợ hóa đơn ${code} (${effectiveMethod})`,
+                orderId: order.id,
+              },
+            });
+            createdLedgerEntries = [serializeLedgerEntry(settlement)];
+          } else if (alreadyRecognized === 0 && total > 0) {
+            const totalCashLeg = alreadyPaidCash + (isCashPayment ? remainingDebt : 0);
+            const totalBankLeg = alreadyPaidBank + (isCashPayment ? 0 : remainingDebt);
+            const journalRows = buildBalancedJournalEntries(
+              [
+                { account: "1111", amount: totalCashLeg, label: "tiền mặt" },
+                { account: "1121", amount: totalBankLeg, label: "chuyển khoản/thẻ/QR" },
+              ],
+              [
+                { account: "5111", amount: net, label: "doanh thu thuần" },
+                { account: "33311", amount: tax, label: "thuế GTGT đầu ra" },
+              ],
+              (debitLeg, creditLeg) =>
+                `Hạch toán thu tiền ${code} (${debitLeg.label} -> ${creditLeg.label})`,
+            );
+            const created: ReturnType<typeof serializeLedgerEntry>[] = [];
+            for (const row of journalRows) {
+              const entry = await tx.accountingEntry.create({
+                data: {
+                  branchId,
+                  doc: code,
+                  debit: row.debit,
+                  credit: row.credit,
+                  amount: row.amount,
+                  note: row.note,
+                  orderId: order.id,
+                },
+              });
+              created.push(serializeLedgerEntry(entry));
+            }
+            createdLedgerEntries = created;
+          }
+
+          // 4. Update locked Customer debt & loyalty points
+          const pointsDelta = Math.floor(remainingDebt / 10000);
+          if (lockedCustomer) {
+            const currentCustomerDebt = Math.max(0, Math.round(toNumber(lockedCustomer.debt, 0)));
+            const debtDecrement = Math.min(currentCustomerDebt, previousOrderDebt);
+            if (debtDecrement > 0 || pointsDelta > 0) {
+              await tx.customer.update({
+                where: { id: lockedCustomer.id },
+                data: {
+                  ...(debtDecrement > 0 ? { debt: currentCustomerDebt - debtDecrement } : {}),
+                  ...(pointsDelta > 0 ? { points: { increment: pointsDelta } } : {}),
+                },
+              });
+            }
+          }
+
+          const prevPointsEarned =
+            typeof pricingRecord.pointsEarned === "number" && Number.isFinite(pricingRecord.pointsEarned)
+              ? Math.max(0, Math.floor(pricingRecord.pointsEarned))
+              : 0;
+          const nextPricing: Prisma.InputJsonValue = {
+            ...pricingRecord,
+            pointsEarned: prevPointsEarned + pointsDelta,
+          } as Prisma.InputJsonValue;
+
+          // 5. Update Order + Release table with qrVersion++
+          await tx.order.update({
+            where: { id: order.id },
+            data: {
+              paymentStatus: PayStatus.PAID,
+              status: OrderStatus.COMPLETED,
+              paymentMethod: effectiveMethod,
+              debtAmount: 0,
+              shiftId: effectiveShiftId,
+              version: { increment: 1 },
+              pricing: nextPricing,
+            },
+          });
+
+          releasedTable = await releaseTableIfEmptyInTx(tx, order.tableId, order.id);
+
+          await tx.auditLog.create({
+            data: {
+              branchId,
+              userId: auth.userId,
+              action: "invoice.mark_paid",
+              entity: "Order",
+              entityId: order.id,
+              oldValue: toAuditJson({
+                status: order.status,
