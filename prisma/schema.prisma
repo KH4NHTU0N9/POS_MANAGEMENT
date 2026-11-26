@@ -16,53 +16,95 @@ model HQ {
 }
 
 model Region {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   hqId      String
   name      String
-  hq        HQ       @relation(fields: [hqId], references: [id])
+  hq        HQ        @relation(fields: [hqId], references: [id])
   branches  Branch[]
   taxRules  TaxRule[]
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
+
+  @@unique([hqId, name])
+  @@index([hqId])
 }
 
 model Branch {
-  id                String      @id @default(uuid())
-  regionId          String
-  name              String      @unique
-  address           String?
-  timezone          String      @default("Asia/Ho_Chi_Minh")
-  currency          String      @default("VND")
-  region            Region      @relation(fields: [regionId], references: [id])
-  
-  // Relations
-  users             User[]
-  tables            Table[]
-  priceBooks        PriceBook[]
-  inventoryBalances InventoryBalance[]
-  transactions      InventoryTransaction[]
-  orders            Order[]
-  auditLogs         AuditLog[]
-  promotions        BranchPromotion[]
+  id                 String                 @id @default(uuid())
+  regionId           String
+  name               String                 @unique
+  address            String?
+  timezone           String                 @default("Asia/Ho_Chi_Minh")
+  currency           String                 @default("VND")
+  taxRate            Decimal                @default(0.08) @db.Decimal(6, 4)
+  serviceChargeRate  Decimal                @default(0) @db.Decimal(6, 4)
+  isActive           Boolean                @default(true)
+  archivedAt         DateTime?
+  region             Region                 @relation(fields: [regionId], references: [id])
 
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
+  // Relations
+  users              User[]
+  tables             Table[]
+  priceBooks         PriceBook[]
+  inventoryBalances  InventoryBalance[]
+  transactions       InventoryTransaction[]
+  stockBatches       StockBatch[]
+  inventoryDocuments InventoryDocument[]
+  orders             Order[]
+  auditLogs          AuditLog[]
+  promotions         BranchPromotion[]
+  promotionsDirect   Promotion[]
+  customers          Customer[]
+  cashEntries        CashEntry[]
+  accountingEntries  AccountingEntry[]
+  settings           BranchSetting[]
+  shifts             Shift[]
+  cashDrawerEvents   CashDrawerEvent[]
+  billPrintLogs      BillPrintLog[]
+  overrideApprovals  OverrideApproval[]
+  voidReasons        VoidReason[]
+  suppliers          Supplier[]
+
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  @@index([regionId])
+  @@index([isActive])
 }
 
 // --- AUTH & RBAC ---
 
 model User {
-  id           String     @id @default(uuid())
-  phone        String     @unique
-  email        String?    @unique
-  roleId       String
-  passcode     String?
-  passwordHash String?
-  branchId     String?
-  role         UserRole   @relation(fields: [roleId], references: [id])
-  branch       Branch?    @relation(fields: [branchId], references: [id])
-  sessions     Session[]
-  auditLogs    AuditLog[]
-  orders       Order[]
+  id                       String             @id @default(uuid())
+  phone                    String             @unique
+  email                    String?            @unique
+  name                     String             @default("")
+  roleId                   String
+  passcode                 String?
+  passwordHash             String?
+  branchId                 String?
+  isActive                 Boolean            @default(true)
+  failedAttempts           Int                @default(0)
+  lockedUntil              DateTime?
+  pinChangedAt             DateTime?
+  role                     UserRole           @relation(fields: [roleId], references: [id])
+  branch                   Branch?            @relation(fields: [branchId], references: [id])
+  sessions                 Session[]
+  auditLogs                AuditLog[]
+  orders                   Order[]            @relation("OrderCreator")
+  qrApprovedOrders         Order[]            @relation("OrderQrApprover")
+  voidedOrderItems         OrderItem[]        @relation("OrderItemVoidedBy")
+  recordedPayments         Payment[]          @relation("PaymentRecordedBy")
+  openedShifts             Shift[]            @relation("ShiftOpenedBy")
+  closedShifts             Shift[]            @relation("ShiftClosedBy")
+  cashDrawerEvents         CashDrawerEvent[]  @relation("CashDrawerEventUser")
+  approvedCashDrawerEvents CashDrawerEvent[]  @relation("CashDrawerEventApprover")
+  billPrintLogs            BillPrintLog[]     @relation("BillPrintLogUser")
+  approvedBillPrintLogs    BillPrintLog[]     @relation("BillPrintLogApprover")
+  requestedOverrides       OverrideApproval[] @relation("OverrideApprovalRequester")
+  approvedOverrides        OverrideApproval[] @relation("OverrideApprovalApprover")
+
+  @@index([branchId])
+  @@index([roleId])
 }
 
 model UserRole {
@@ -85,15 +127,20 @@ model RolePermission {
   permission   Permission @relation(fields: [permissionId], references: [id])
 
   @@id([roleId, permissionId])
+  @@index([permissionId])
 }
 
 model Session {
-  id        String    @id @default(uuid())
+  id        String      @id @default(uuid())
   userId    String
-  jti       String    @unique
-  createdAt DateTime  @default(now())
+  jti       String      @unique
+  channel   AuthChannel @default(ADMIN)
+  createdAt DateTime    @default(now())
   expiresAt DateTime
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 // --- PRODUCT & MENU (MASTER DATA) ---
@@ -105,90 +152,113 @@ model Category {
 }
 
 model Product {
-  id             String         @id @default(uuid())
+  id             String           @id @default(uuid())
   categoryId     String
-  name           String         @unique
+  name           String           @unique
   description    String?
   taxCategoryId  String
-  kitchenStation KitchenStation @default(HOT)
-  
-  category       Category       @relation(fields: [categoryId], references: [id])
-  taxCategory    TaxCategory    @relation(fields: [taxCategoryId], references: [id])
-  
+  kitchenStation KitchenStation   @default(HOT)
+  isActive       Boolean          @default(true)
+
+  category       Category         @relation(fields: [categoryId], references: [id])
+  taxCategory    TaxCategory      @relation(fields: [taxCategoryId], references: [id])
+
   variants       ProductVariant[]
   modifierGroups ModifierGroup[]
-  
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([categoryId])
+  @@index([taxCategoryId])
 }
 
 model ProductVariant {
-  id        String   @id @default(uuid())
-  productId String
-  sku       String   @unique
-  name      String?  // e.g. "Large", "Iced"
-  product   Product  @relation(fields: [productId], references: [id])
-  
+  id           String           @id @default(uuid())
+  productId    String
+  sku          String           @unique
+  name         String?          // e.g. "Large", "Iced"
+  isActive     Boolean          @default(true)
+  isAvailable  Boolean          @default(true)
+  product      Product          @relation(fields: [productId], references: [id])
+
   priceEntries PriceBookEntry[]
   bomItems     BOM[]
-  componentOf  BOM[] @relation("RecursiveBOM")
+  componentOf  BOM[]            @relation("RecursiveBOM")
   orderItems   OrderItem[]
+
+  @@index([productId])
 }
 
 model ModifierGroup {
-  id        String   @id @default(uuid())
+  id        String           @id @default(uuid())
   productId String
   name      String
-  minSelect Int      @default(0)
-  maxSelect Int      @default(1)
-  product   Product  @relation(fields: [productId], references: [id])
+  minSelect Int              @default(0)
+  maxSelect Int              @default(1)
+  product   Product          @relation(fields: [productId], references: [id])
   options   ModifierOption[]
+
+  @@index([productId])
 }
 
 model ModifierOption {
-  id              String         @id @default(uuid())
-  modifierGroupId String
-  name            String
-  extraPrice      Float          @default(0)
-  materialId      String?        // Link to material for deduction
-  materialAmount  Float?
-  group           ModifierGroup  @relation(fields: [modifierGroupId], references: [id])
-  material        Material?      @relation(fields: [materialId], references: [id])
+  id                 String              @id @default(uuid())
+  modifierGroupId    String
+  name               String
+  extraPrice         Decimal             @default(0) @db.Decimal(14, 2)
+  isAvailable        Boolean             @default(true)
+  isDefault          Boolean             @default(false)
+  materialId         String?             // Link to material for deduction
+  materialAmount     Decimal?            @db.Decimal(14, 4)
+  group              ModifierGroup       @relation(fields: [modifierGroupId], references: [id])
+  material           Material?           @relation(fields: [materialId], references: [id])
+  orderItemModifiers OrderItemModifier[]
+
+  @@index([modifierGroupId])
+  @@index([materialId])
 }
 
 // Recursive BOM (Bill of Materials)
 model BOM {
-  id               String          @id @default(uuid())
-  variantId        String
-  materialId       String?
-  childVariantId   String?         // For nested products like Combos
-  quantity         Float
-  
-  variant          ProductVariant  @relation(fields: [variantId], references: [id])
-  material         Material?       @relation(fields: [materialId], references: [id])
-  childVariant     ProductVariant? @relation("RecursiveBOM", fields: [childVariantId], references: [id])
+  id             String          @id @default(uuid())
+  variantId      String
+  materialId     String?
+  childVariantId String?         // For nested products like Combos
+  quantity       Decimal         @db.Decimal(14, 4)
+
+  variant        ProductVariant  @relation(fields: [variantId], references: [id])
+  material       Material?       @relation(fields: [materialId], references: [id])
+  childVariant   ProductVariant? @relation("RecursiveBOM", fields: [childVariantId], references: [id])
+
+  @@index([variantId])
+  @@index([childVariantId])
+  @@index([materialId])
 }
 
 // --- PRICING & TAX ---
 
 model PriceBook {
-  id        String           @id @default(uuid())
-  name      String
-  branchId  String?
-  branch    Branch?          @relation(fields: [branchId], references: [id])
-  entries   PriceBookEntry[]
-  isActive  Boolean          @default(true)
+  id       String           @id @default(uuid())
+  name     String
+  branchId String?
+  branch   Branch?          @relation(fields: [branchId], references: [id])
+  entries  PriceBookEntry[]
+  isActive Boolean          @default(true)
+
+  @@index([branchId, isActive])
 }
 
 model PriceBookEntry {
   id          String         @id @default(uuid())
   priceBookId String
   variantId   String
-  price       Float
+  price       Decimal        @db.Decimal(14, 2)
   priceBook   PriceBook      @relation(fields: [priceBookId], references: [id])
   variant     ProductVariant @relation(fields: [variantId], references: [id])
 
   @@unique([priceBookId, variantId])
+  @@index([variantId])
 }
 
 model TaxCategory {
@@ -202,60 +272,73 @@ model TaxRule {
   id            String      @id @default(uuid())
   regionId      String
   taxCategoryId String
-  rate          Float
+  rate          Decimal     @db.Decimal(6, 4)
   region        Region      @relation(fields: [regionId], references: [id])
   taxCategory   TaxCategory @relation(fields: [taxCategoryId], references: [id])
 
   @@unique([regionId, taxCategoryId])
+  @@index([taxCategoryId])
 }
 
 // --- INVENTORY (STATE MACHINE & LEDGER) ---
 
 model Material {
-  id             String           @id @default(uuid())
-  name           String           @unique
-  unit           String           // e.g. grams, ml, pcs
+  id              String                  @id @default(uuid())
+  name            String                  @unique
+  unit            String                  // e.g. grams, ml, pcs
   modifierOptions ModifierOption[]
-  bomItems       BOM[]
-  stockBatches   StockBatch[]
-  balances       InventoryBalance[]
-  transactions   InventoryTransaction[]
+  bomItems        BOM[]
+  stockBatches    StockBatch[]
+  balances        InventoryBalance[]
+  transactions    InventoryTransaction[]
+  documentLines   InventoryDocumentLine[]
 }
 
 model InventoryBalance {
-  branchId   String
-  materialId String
-  quantity   Float    @default(0)
-  branch     Branch   @relation(fields: [branchId], references: [id])
-  material   Material @relation(fields: [materialId], references: [id])
+  branchId     String
+  materialId   String
+  quantity     Decimal  @default(0) @db.Decimal(14, 4)
+  minThreshold Decimal  @default(0) @db.Decimal(14, 4)
+  branch       Branch   @relation(fields: [branchId], references: [id])
+  material     Material @relation(fields: [materialId], references: [id])
 
   @@id([branchId, materialId])
+  @@index([materialId])
 }
 
 model InventoryTransaction {
-  id            String          @id @default(uuid())
-  branchId      String
-  materialId    String
-  type          TransactionType
-  quantity      Float           // positive for IN, negative for OUT
-  documentId    String?         // Reference to PO, GRN, etc.
-  cost          Float?          // Unit cost at time of transaction
-  userId        String?
-  createdAt     DateTime        @default(now())
-  
-  branch        Branch          @relation(fields: [branchId], references: [id])
-  material      Material        @relation(fields: [materialId], references: [id])
+  id         String          @id @default(uuid())
+  branchId   String
+  materialId String
+  type       TransactionType
+  quantity   Decimal         @db.Decimal(14, 4) // positive for IN, negative for OUT
+  documentId String?         // Reference to PO, GRN, etc.
+  cost       Decimal?        @db.Decimal(14, 2) // Unit cost at time of transaction
+  userId     String?
+  createdAt  DateTime        @default(now())
+
+  branch     Branch          @relation(fields: [branchId], references: [id])
+  material   Material        @relation(fields: [materialId], references: [id])
+
+  @@index([branchId, materialId, createdAt])
+  @@index([documentId])
+  @@index([materialId])
 }
 
 model StockBatch {
-  id            String    @id @default(uuid())
-  materialId    String
-  initialQty    Float
-  remainingQty  Float
-  unitCost      Float
-  expiryDate    DateTime?
-  receivedDate  DateTime  @default(now())
-  material      Material  @relation(fields: [materialId], references: [id])
+  id           String    @id @default(uuid())
+  branchId     String
+  materialId   String
+  initialQty   Decimal   @db.Decimal(14, 4)
+  remainingQty Decimal   @db.Decimal(14, 4)
+  unitCost     Decimal   @db.Decimal(14, 2)
+  expiryDate   DateTime?
+  receivedDate DateTime  @default(now())
+  branch       Branch    @relation(fields: [branchId], references: [id])
+  material     Material  @relation(fields: [materialId], references: [id])
+
+  @@index([branchId, materialId, expiryDate])
+  @@index([materialId])
 }
 
 enum TransactionType {
@@ -267,15 +350,71 @@ enum TransactionType {
   WASTE
 }
 
+model Supplier {
+  id                 String              @id @default(uuid())
+  branchId           String?
+  code               String
+  name               String
+  phone              String?
+  email              String?
+  address            String?
+  isActive           Boolean             @default(true)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  branch             Branch?             @relation(fields: [branchId], references: [id])
+  inventoryDocuments InventoryDocument[]
+
+  @@unique([branchId, code])
+  @@index([branchId, isActive])
+}
+
 model InventoryDocument {
-  id          String         @id @default(uuid())
-  type        DocumentType
-  status      DocumentStatus @default(DRAFT)
+  id           String                  @id @default(uuid())
+  branchId     String
+  code         String
+  type         DocumentType
+  status       DocumentStatus          @default(DRAFT)
   fromBranchId String?
   toBranchId   String?
-  metadata    Json?
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  supplier     String?
+  supplierId   String?
+  warehouse    String?
+  reason       String?
+  auditor      String?
+  itemCount    Int                     @default(0)
+  totalAmount  Decimal                 @default(0) @db.Decimal(14, 2)
+  variance     Decimal                 @default(0) @db.Decimal(14, 2)
+  createdDate  String?
+  metadata     Json?
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+
+  branch       Branch                  @relation(fields: [branchId], references: [id])
+  supplierRef  Supplier?               @relation(fields: [supplierId], references: [id])
+  lines        InventoryDocumentLine[]
+
+  @@unique([branchId, code])
+  @@index([branchId, type, status])
+  @@index([supplierId])
+}
+
+model InventoryDocumentLine {
+  id          String            @id @default(uuid())
+  documentId  String
+  materialId  String
+  quantity    Decimal           @db.Decimal(14, 4)
+  unitCost    Decimal           @default(0) @db.Decimal(14, 2)
+  batchCode   String?
+  expiryDate  DateTime?
+  countedQty  Decimal?          @db.Decimal(14, 4)
+  varianceQty Decimal?          @db.Decimal(14, 4)
+
+  document    InventoryDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  material    Material          @relation(fields: [materialId], references: [id])
+
+  @@index([documentId])
+  @@index([materialId])
 }
 
 enum DocumentType {
@@ -283,6 +422,9 @@ enum DocumentType {
   GRN
   TRANSFER
   ADJUSTMENT
+  PURCHASE_RETURN
+  STOCKTAKE
+  WASTE
 }
 
 enum DocumentStatus {
@@ -293,177 +435,41 @@ enum DocumentStatus {
   CANCELLED
 }
 
-// --- SALES & ORDERS ---
+// --- SALES, CUSTOMERS & ORDERS ---
+
+model Customer {
+  id        String   @id @default(uuid())
+  branchId  String
+  code      String
+  name      String
+  phone     String   @default("")
+  group     String   @default("Thường")
+  points    Int      @default(0)
+  debt      Decimal  @default(0) @db.Decimal(14, 2)
+  status    String   @default("Đang phục vụ")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  branch    Branch   @relation(fields: [branchId], references: [id])
+  orders    Order[]
+
+  @@unique([branchId, code])
+  @@index([branchId, status])
+}
 
 model Table {
-  id       String      @id @default(uuid())
-  branchId String
-  name     String
-  status   TableStatus @default(AVAILABLE)
-  qrToken  String      @unique
-  branch   Branch      @relation(fields: [branchId], references: [id])
-  orders   Order[]
-}
-
-model Order {
-  id            String         @id @default(uuid())
-  branchId      String
-  tableId       String
-  userId        String?
-  status        OrderStatus
-  totalAmount   Float
-  paymentStatus PayStatus
-  paymentMethod PaymentMethod?
-  pricing       Json?          // Snapshot of tax, discount, pricebook used
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  
-  branch        Branch         @relation(fields: [branchId], references: [id])
-  table         Table          @relation(fields: [tableId], references: [id])
-  user          User?          @relation(fields: [userId], references: [id])
-  items         OrderItem[]
-  payments      Payment[]
-}
-
-model OrderItem {
-  id        String         @id @default(uuid())
-  orderId   String
-  variantId String
-  quantity  Int
-  modifiers Json?          // List of ModifierOption IDs
-  status    ItemStatus
+  id        String      @id @default(uuid())
+  branchId  String
+  name      String
+  group     String      @default("Tầng 1")
+  capacity  Int         @default(4)
   note      String?
-  order     Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  variant   ProductVariant @relation(fields: [variantId], references: [id])
+  status    TableStatus @default(AVAILABLE)
+  qrToken   String      @unique
+  qrVersion Int         @default(1)
+  branch    Branch      @relation(fields: [branchId], references: [id])
+  orders    Order[]
+
+  @@index([branchId, status])
 }
 
-// --- PROMOTIONS ---
-
-model Promotion {
-  id            String   @id @default(uuid())
-  name          String
-  rules         Json     // Conditions & Actions
-  stackingRule  String   @default("EXCLUSIVE") // EXCLUSIVE, STACKABLE
-  priority      Int      @default(0)
-  startDate     DateTime
-  endDate       DateTime?
-  branches      BranchPromotion[]
-}
-
-model BranchPromotion {
-  branchId    String
-  promotionId String
-  branch      Branch    @relation(fields: [branchId], references: [id])
-  promotion   Promotion @relation(fields: [promotionId], references: [id])
-  @@id([branchId, promotionId])
-}
-
-// --- AUDIT & SYSTEM ---
-
-model AuditLog {
-  id        String   @id @default(uuid())
-  branchId  String?
-  userId    String?
-  action    String
-  entity    String
-  entityId  String?
-  oldValue  Json?
-  newValue  Json?
-  ipAddress String?
-  createdAt DateTime @default(now())
-  
-  branch    Branch?  @relation(fields: [branchId], references: [id])
-  user      User?    @relation(fields: [userId], references: [id])
-}
-
-// --- ENUMS ---
-
-enum Role {
-  ADMIN
-  MANAGER
-  CASHIER
-  WAITER
-  CHEF
-}
-
-enum TableStatus {
-  AVAILABLE
-  OCCUPIED
-}
-
-enum KitchenStation {
-  HOT
-  COLD
-  BAR
-}
-
-enum OrderStatus {
-  PENDING
-  PREPARING
-  SERVED
-  COMPLETED
-  CANCELLED
-}
-
-enum PayStatus {
-  UNPAID
-  PARTIAL
-  PAID
-}
-
-enum PaymentMethod {
-  CASH
-  CARD
-  MOMO
-  VNPAY
-  APPLE_PAY
-  OTHER
-}
-
-enum ItemStatus {
-  PENDING
-  PREPARING
-  READY
-  SERVED
-}
-
-enum PaymentProvider {
-  MOMO
-  VNPAY
-}
-
-enum PaymentStatus {
-  INITIATED
-  PENDING
-  SUCCEEDED
-  FAILED
-  REFUNDED
-}
-
-model Payment {
-  id             String          @id @default(uuid())
-  orderId        String
-  provider       PaymentProvider
-  status         PaymentStatus   @default(INITIATED)
-  amount         Float
-  currency       String          @default("VND")
-  idempotencyKey String          @unique
-  providerRef    String?
-  payUrl         String?
-  qrCode         String?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  events         PaymentEvent[]
-}
-
-model PaymentEvent {
-  id          String          @id @default(uuid())
-  paymentId   String?
-  provider    PaymentProvider
-  signatureOk Boolean         @default(false)
-  rawBody     String
-  headers     Json?
-  createdAt   DateTime        @default(now())
-  payment     Payment?        @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-}
