@@ -186,3 +186,136 @@ describe("CRC-16/CCITT-FALSE & EMVCo/NAPAS 247 Dynamic VietQR (vietqr.ts)", () =
   });
 });
 
+describe("Payment-scoped HMAC viewToken (vietqr.ts)", () => {
+  const originalAuthSecret = process.env["AUTH_SECRET"];
+
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalAuthSecret === undefined) delete process.env["AUTH_SECRET"];
+    else process.env["AUTH_SECRET"] = originalAuthSecret;
+  });
+
+  it("signs and verifies a valid payment viewToken bound strictly to paymentId", () => {
+    const paymentId = "11111111-1111-4111-8111-111111111111";
+    const otherPaymentId = "22222222-2222-4222-8222-222222222222";
+    const orderId = "33333333-3333-4333-8333-333333333333";
+
+    const token = signPaymentViewToken(paymentId, orderId, 3600);
+    expect(verifyPaymentViewToken(token, paymentId)).toBe(true);
+    // Must reject cross-payment replay (IDOR protection)
+    expect(verifyPaymentViewToken(token, otherPaymentId)).toBe(false);
+    expect(verifyPaymentViewToken(token, "")).toBe(false);
+  });
+
+  it("rejects tampered body, tampered signature, malformed tokens, and QR session replay", () => {
+    const paymentId = "11111111-1111-4111-8111-111111111111";
+    const orderId = "33333333-3333-4333-8333-333333333333";
+    const token = signPaymentViewToken(paymentId, orderId, 3600);
+    const [body, sig] = token.split(".");
+    expect(body).toBeTruthy();
+    expect(sig).toBeTruthy();
+
+    // Tampered payload with original signature
+    const forgedPayload = Buffer.from(
+      JSON.stringify({
+        scope: "payment_view",
+        paymentId: "99999999-9999-4999-8999-999999999999",
+        orderId,
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
+      "utf8",
+    ).toString("base64url");
+    expect(verifyPaymentViewToken(`${forgedPayload}.${sig}`, "99999999-9999-4999-8999-999999999999")).toBe(false);
+
+    // Tampered signature
+    const flippedSigChar = sig!.endsWith("a") ? "b" : "a";
+    expect(verifyPaymentViewToken(`${body}.${sig!.slice(0, -1)}${flippedSigChar}`, paymentId)).toBe(false);
+
+    // Malformed strings
+    expect(verifyPaymentViewToken("", paymentId)).toBe(false);
+    expect(verifyPaymentViewToken("no-dot-here", paymentId)).toBe(false);
+    expect(verifyPaymentViewToken(`${body}.${sig}.extra`, paymentId)).toBe(false);
+    expect(verifyPaymentViewToken(`.${sig}`, paymentId)).toBe(false);
+
+    // Domain separation: a valid QR session token signed with the same secret MUST NOT verify as a payment viewToken
+    const qrToken = signQrSession({
+      tableId: paymentId,
+      branchId: orderId,
+      qrToken: "T01",
+    });
+    expect(verifyPaymentViewToken(qrToken, paymentId)).toBe(false);
+  });
+
+  it("rejects expired tokens and tokens signed with a rotated secret", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-26T12:00:00.000Z"));
+
+    const paymentId = "11111111-1111-4111-8111-111111111111";
+    const orderId = "33333333-3333-4333-8333-333333333333";
+
+    const shortLived = signPaymentViewToken(paymentId, orderId, 60);
+    expect(verifyPaymentViewToken(shortLived, paymentId)).toBe(true);
+
+    // At 59s -> still valid
+    vi.advanceTimersByTime(59_000);
+    expect(verifyPaymentViewToken(shortLived, paymentId)).toBe(true);
+
+    // At 60s -> expired (exp <= now)
+    vi.advanceTimersByTime(1_000);
+    expect(verifyPaymentViewToken(shortLived, paymentId)).toBe(false);
+
+    // Non-positive TTL fails closed immediately
+    const expiredImmediately = signPaymentViewToken(paymentId, orderId, 0);
+    expect(verifyPaymentViewToken(expiredImmediately, paymentId)).toBe(false);
+
+    // Secret rotation invalidates previously signed token
+    process.env["AUTH_SECRET"] = "secret-one-with-at-least-32-characters!!";
+    const tokenUnderSecretOne = signPaymentViewToken(paymentId, orderId, 3600);
+    expect(verifyPaymentViewToken(tokenUnderSecretOne, paymentId)).toBe(true);
+
+    process.env["AUTH_SECRET"] = "secret-two-with-at-least-32-characters!!";
+    expect(verifyPaymentViewToken(tokenUnderSecretOne, paymentId)).toBe(false);
+  });
+});
+
+describe("Webhook 64 KB bounded body reader (signature.ts)", () => {
+  it("accepts bodies at or below 64 KB and rejects oversized bodies with 413", async () => {
+    const exactLimit = "a".repeat(WEBHOOK_MAX_BODY_BYTES);
+    const okReq = new Request("http://localhost/api/webhooks/momo", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: exactLimit,
+    });
+    const okRes = await readRawBodyWithLimit(okReq);
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) {
+      expect(okRes.byteLength).toBe(WEBHOOK_MAX_BODY_BYTES);
+    }
+
+    // Declared Content-Length > 64 KB rejected immediately
+    const headerTooBigReq = new Request("http://localhost/api/webhooks/vnpay", {
+      method: "POST",
+      headers: { "content-length": String(WEBHOOK_MAX_BODY_BYTES + 1) },
+      body: "{}",
+    });
+    const headerRes = await readRawBodyWithLimit(headerTooBigReq);
+    expect(headerRes).toEqual({ ok: false, status: 413, error: "Payload too large" });
+
+    // Actual streamed body > 64 KB without Content-Length rejected with 413
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(40_000).fill(65));
+        controller.enqueue(new Uint8Array(30_000).fill(66));
+        controller.close();
+      },
+    });
+    const streamReq = new Request("http://localhost/api/webhooks/momo", {
+      method: "POST",
+      body: oversizedStream,
+      duplex: "half",
+    } as RequestInit);
+    const streamRes = await readRawBodyWithLimit(streamReq);
+    expect(streamRes).toEqual({ ok: false, status: 413, error: "Payload too large" });
+  });
+});
