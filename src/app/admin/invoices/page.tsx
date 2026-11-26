@@ -730,3 +730,369 @@ export default function InvoicesPage() {
                       const posted = isLedgerPosted(item);
                       const rowBusy = busyId === item.id;
 
+                      return (
+                        <tr key={item.id} className="hover:bg-blue-50/40">
+                          <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-bold text-slate-800">
+                            {item.code}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-slate-700">
+                            {item.createdDate || "—"}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <div className="font-bold text-slate-900">{item.customer}</div>
+                            {item.customerPhone && (
+                              <div className="text-xs font-medium text-slate-500">{item.customerPhone}</div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-slate-700">
+                            <div className="font-semibold">{item.channel}</div>
+                            <div className="text-xs font-medium text-slate-500">
+                              {formatPaymentMethod(item.paymentMethod)}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-slate-900">
+                            {formatVnd(item.total)}
+                            {partial && item.debtAmount > 0 && (
+                              <div className="text-xs font-bold text-amber-700">
+                                Còn nợ {formatVnd(item.debtAmount)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right font-semibold tabular-nums text-[#0066cc]">
+                            {formatVnd(item.tax)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5">
+                            <span
+                              className={`inline-flex rounded-md px-2.5 py-1 text-xs font-bold ${
+                                paid
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : partial
+                                    ? "bg-orange-100 text-orange-800"
+                                    : item.status === "Chưa thanh toán"
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-rose-100 text-rose-800"
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                            {partial && item.debtAmount > 0 && (
+                              <div className="mt-0.5 text-[11px] font-bold text-orange-700">
+                                Đã thu {formatVnd(item.paidAmount)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5">
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setPrintingInvoice(item)}
+                                title="In lại hóa đơn"
+                                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                              >
+                                <Printer size={13} />
+                                In lại
+                              </button>
+
+                              {!cancelled && !paid && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => void runInvoiceAction(item, "mark_paid")}
+                                  className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-100 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-200 disabled:opacity-50"
+                                >
+                                  <Wallet size={13} />
+                                  {partial ? "Thu đủ nợ" : "Thu tiền"}
+                                </button>
+                              )}
+
+                              {!cancelled &&
+                                (posted ? (
+                                  <span className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-100 px-2.5 text-xs font-bold text-slate-600">
+                                    <CheckCircle2 size={13} className="text-emerald-700" />
+                                    Đã hạch toán
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => void runInvoiceAction(item, "post_ledger")}
+                                    className="inline-flex h-8 items-center gap-1 rounded-md bg-blue-100 px-2.5 text-xs font-bold text-[#0066cc] hover:bg-blue-200 disabled:opacity-50"
+                                  >
+                                    <Calculator size={13} />
+                                    Hạch toán
+                                  </button>
+                                ))}
+
+                              {!cancelled && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => openCancelDialog(item)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-md bg-rose-100 px-2.5 text-xs font-bold text-rose-800 hover:bg-rose-200 disabled:opacity-50"
+                                >
+                                  {paid || partial ? "Hoàn / Hủy" : "Hủy"}
+                                </button>
+                              )}
+
+                              {cancelled && (
+                                <span className="inline-flex h-8 items-center text-xs font-semibold text-slate-500">
+                                  Đã đóng
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700">
+              <span>
+                Trang {page} / {totalPages} · Tổng {total.toLocaleString("vi-VN")} hóa đơn
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1 || loading || refreshing}
+                  onClick={() => {
+                    setRefreshing(true);
+                    setPage((p) => Math.max(1, p - 1));
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                >
+                  <ChevronLeft size={14} />
+                  Trước
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages || loading || refreshing}
+                  onClick={() => {
+                    setRefreshing(true);
+                    setPage((p) => Math.min(totalPages, p + 1));
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                >
+                  Sau
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "tax" && (
+          <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-black text-slate-900">Cấu hình &amp; đối soát thuế</h3>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/admin/menu"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-[#0066cc] hover:border-blue-300 hover:bg-blue-50"
+                >
+                  Bảng giá &amp; Biểu thuế
+                  <ExternalLink size={13} />
+                </Link>
+                <Link
+                  href="/admin/branches"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                >
+                  Thuế chi nhánh
+                  <ExternalLink size={13} />
+                </Link>
+              </div>
+            </div>
+            {taxProfiles.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm font-semibold text-slate-600">
+                Chưa có biểu thuế nào được cấu hình cho khu vực của chi nhánh.
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-3">
+                {taxProfiles.map((item) => (
+                  <div key={item.code || item.name} className="rounded-lg border border-slate-200 p-4">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-600">{item.code}</div>
+                    <div className="mt-1 text-sm font-black text-slate-900">{item.name}</div>
+                    <div className="mt-2 text-2xl font-black text-[#0066cc]">{item.rate}%</div>
+                    <div className="mt-2 text-xs font-semibold text-slate-600">
+                      {item.applied.toLocaleString("vi-VN")} hóa đơn · {formatVnd(item.revenue)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "ledger" && (
+          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 px-5 py-4">
+              <h3 className="text-base font-black text-slate-900">Bút toán kế toán phát sinh từ giao dịch</h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3 font-black">Chứng từ</th>
+                    <th className="px-4 py-3 font-black">TK Nợ</th>
+                    <th className="px-4 py-3 font-black">TK Có</th>
+                    <th className="px-4 py-3 text-right font-black">Số tiền</th>
+                    <th className="px-4 py-3 font-black">Diễn giải</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {ledger.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-10 text-center text-sm font-semibold text-slate-600">
+                        Chưa có bút toán kế toán nào. Nhấn &ldquo;Hạch toán&rdquo; trên hóa đơn để ghi sổ.
+                      </td>
+                    </tr>
+                  ) : (
+                    ledger.map((item) => (
+                      <tr key={item.id} className="hover:bg-blue-50/40">
+                        <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-bold text-slate-800">
+                          {item.doc}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 font-bold text-slate-900">{item.debit}</td>
+                        <td className="whitespace-nowrap px-4 py-3.5 font-bold text-slate-900">{item.credit}</td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right font-black tabular-nums text-[#0066cc]">
+                          {formatVnd(item.amount)}
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-700">{item.note}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {printBillProps && (
+        <PrintBill
+          {...printBillProps}
+          onClose={() => setPrintingInvoice(null)}
+          onPrintLogged={({ printSeq }) => {
+            setNotice(`Đã ghi nhận nhật ký in lại hóa đơn ${printingInvoice?.code ?? ""} (Lần #${printSeq})`);
+          }}
+        />
+      )}
+
+      {cancellingInvoice && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="invoice-cancel-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !cancelling) {
+              setCancellingInvoice(null);
+              setCancelError(null);
+            }
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <h2 id="invoice-cancel-title" className="text-lg font-black text-slate-900">
+                {cancellingInvoice.status === "Đã thanh toán" || cancellingInvoice.status === "Trả một phần"
+                  ? "Xác nhận hoàn tiền & hủy hóa đơn"
+                  : "Xác nhận hủy hóa đơn"}
+              </h2>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => {
+                  setCancellingInvoice(null);
+                  setCancelError(null);
+                }}
+                aria-label="Đóng hộp thoại xác nhận hủy"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3.5 p-5 text-sm text-slate-700">
+              <p>
+                Bạn đang hủy hóa đơn{" "}
+                <strong className="font-black text-slate-900">{cancellingInvoice.code}</strong> (tổng{" "}
+                <strong className="font-black text-slate-900">{formatVnd(cancellingInvoice.total)}</strong>).
+              </p>
+
+              {(cancellingInvoice.status === "Đã thanh toán" ||
+                cancellingInvoice.status === "Trả một phần") && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+                  <span>
+                    Hóa đơn đã thu{" "}
+                    <strong>{formatVnd(cancellingInvoice.paidAmount)}</strong>. Hệ thống sẽ tạo{" "}
+                    <strong>phiếu chi hoàn tiền đảo bút toán (append-only)</strong>, ghi bút toán đảo doanh
+                    thu/thuế (TK 5212/33311), chuyển giao dịch thanh toán sang <strong>REFUNDED</strong> và
+                    thu hồi điểm tích lũy tương ứng.
+                  </span>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="invoice-cancel-reason" className="block text-xs font-bold uppercase text-slate-700">
+                  Lý do hủy / hoàn tiền{" "}
+                  {(cancellingInvoice.status === "Đã thanh toán" ||
+                    cancellingInvoice.status === "Trả một phần") && (
+                    <span className="text-rose-600">*</span>
+                  )}
+                </label>
+                <textarea
+                  id="invoice-cancel-reason"
+                  rows={2}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="VD: Khách đổi ý / Nhầm phương thức thanh toán..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-medium text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={restoreStockOnCancel}
+                  onChange={(e) => setRestoreStockOnCancel(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0066cc]"
+                />
+                <span>Hoàn trả tồn kho nguyên liệu (chỉ chọn khi món chưa chế biến)</span>
+              </label>
+
+              {cancelError && (
+                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {cancelError}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => {
+                  setCancellingInvoice(null);
+                  setCancelError(null);
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => void confirmCancelInvoice()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {cancelling && <Loader2 size={16} className="animate-spin" />}
+                {cancelling ? "Đang xử lý..." : "Xác nhận hủy"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
