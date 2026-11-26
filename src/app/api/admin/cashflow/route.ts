@@ -208,3 +208,170 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const guard = await requirePermission("cashflow.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(auth, url.searchParams.get("branchId"), request);
+  if (!branchScope.ok) return branchScope.response;
+
+  const parsed = await parseJsonBody(request, CreateCashEntrySchema);
+  if (!parsed.ok) return parsed.response;
+
+  const entryType = parseCashType(parsed.data.type);
+  if (!entryType) {
+    return Response.json({ error: "Loại phiếu không hợp lệ" }, { status: 400 });
+  }
+
+  const ipAddress = getClientIp(request);
+
+  try {
+    const entry = await prisma.$transaction(async (tx) => {
+      const created = await tx.cashEntry.create({
+        data: {
+          branchId: branchScope.branchId,
+          code: parsed.data.code,
+          type: entryType,
+          category: parsed.data.category ?? "Khác",
+          partner: parsed.data.partner,
+          amount: Math.round(parsed.data.amount),
+          createdDate: parsed.data.createdDate ?? getVnDateKey(),
+          note: parsed.data.note && parsed.data.note.length > 0 ? parsed.data.note : null,
+          status: CashEntryStatus.ACTIVE,
+          userId: auth.userId,
+        },
+        include: {
+          reversedBy: { select: { id: true, code: true } },
+        },
+      });
+
+      const serialized = serializeCashEntry(created);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "cashflow.create",
+          entity: "CashEntry",
+          entityId: created.id,
+          newValue: toAuditJson(serialized),
+          ipAddress,
+        },
+      });
+
+      return serialized;
+    });
+
+    return Response.json({ entry }, { status: 201 });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.cashflow.POST");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("cashflow.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const url = new URL(request.url);
+  const branchScope = await resolveScopedBranchId(auth, url.searchParams.get("branchId"), request);
+  if (!branchScope.ok) return branchScope.response;
+
+  const parsed = await parseJsonBody(request, PatchCashEntrySchema);
+  if (!parsed.ok) return parsed.response;
+
+  const ipAddress = getClientIp(request);
+  const { id } = parsed.data;
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.cashEntry.findFirst({
+        where: { id, branchId: branchScope.branchId },
+        include: {
+          reversedBy: { select: { id: true, code: true } },
+        },
+      });
+      if (!existing) {
+        throw new ApiHttpError(404, "Không tìm thấy phiếu thu/chi trong chi nhánh này");
+      }
+
+      if (existing.reversesEntryId) {
+        throw new ApiHttpError(409, "Không thể hủy trực tiếp bút toán đảo (reversal entry)");
+      }
+
+      if (existing.status === CashEntryStatus.CANCELLED || existing.reversedBy) {
+        throw new ApiHttpError(409, "Phiếu thu/chi này đã được hủy trước đó");
+      }
+
+      const reversalType =
+        existing.type === CashEntryType.INCOME ? CashEntryType.EXPENSE : CashEntryType.INCOME;
+      const baseCode = `REV-${existing.code}`;
+      const codeTaken = await tx.cashEntry.findUnique({
+        where: { branchId_code: { branchId: branchScope.branchId, code: baseCode } },
+        select: { id: true },
+      });
+      const reversalCode = codeTaken
+        ? `${baseCode}-${Date.now().toString(36).slice(-4).toUpperCase()}`
+        : baseCode;
+
+      const reversalNote = existing.note
+        ? `Bút toán đảo phiếu ${existing.code} — ${existing.note}`
+        : `Bút toán đảo phiếu ${existing.code}`;
+
+      // CashEntry is append-only (enforced by DB trigger); post a compensating reversal entry instead of UPDATE.
+      const reversal = await tx.cashEntry.create({
+        data: {
+          branchId: branchScope.branchId,
+          code: reversalCode,
+          type: reversalType,
+          category: existing.category,
+          partner: existing.partner,
+          amount: existing.amount,
+          createdDate: getVnDateKey(),
+          note: reversalNote,
+          status: CashEntryStatus.ACTIVE,
+          orderId: existing.orderId,
+          userId: auth.userId,
+          reversesEntryId: existing.id,
+        },
+        include: {
+          reversedBy: { select: { id: true, code: true } },
+        },
+      });
+
+      const oldSerialized = serializeCashEntry(existing);
+      const originalAfterReversal = serializeCashEntry({
+        ...existing,
+        reversedBy: { id: reversal.id, code: reversal.code },
+      });
+      const reversalSerialized = serializeCashEntry(reversal);
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "cashflow.reverse",
+          entity: "CashEntry",
+          entityId: existing.id,
+          oldValue: toAuditJson(oldSerialized),
+          newValue: toAuditJson({
+            original: originalAfterReversal,
+            reversal: reversalSerialized,
+          }),
+          ipAddress,
+        },
+      });
+
+      return {
+        entry: originalAfterReversal,
+        reversal: reversalSerialized,
+      };
+    });
+
+    return Response.json(result);
+  } catch (error) {
+    return handleAdminApiError(error, "admin.cashflow.PATCH");
+  }
+}
