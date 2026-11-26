@@ -379,3 +379,356 @@ async function releaseTableIfEmptyInTx(
   });
 }
 
+export async function GET(
+  request: Request,
+  ctx: { params: Promise<{ orderId: string }> },
+) {
+  try {
+    const authRes = await authenticateStaffOrQr(request, "order.read");
+    if (!authRes.ok) return authRes.response;
+
+    const { orderId } = await ctx.params;
+    if (!OrderIdSchema.safeParse(orderId).success) {
+      return Response.json({ error: "Invalid orderId" }, { status: 400 });
+    }
+
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      include: ORDER_FULL_INCLUDE,
+    });
+    if (!order) {
+      return Response.json({ error: "Not found" }, { status: 404 });
+    }
+
+    if (authRes.kind === "qr") {
+      if (order.branchId !== authRes.qr.branchId || order.tableId !== authRes.qr.tableId) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+    } else {
+      if (
+        !isBranchScopeAllowed({
+          role: authRes.auth.role,
+          userBranchId: authRes.auth.branchId,
+          requestedBranchId: order.branchId,
+        })
+      ) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
+
+    return Response.json({ order: serializeOrder(order) });
+  } catch (error) {
+    return mapPrismaError(error, "GET /api/orders/[orderId]");
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  ctx: { params: Promise<{ orderId: string }> },
+) {
+  try {
+    const guard = await requirePermission("order.write");
+    if (!guard.ok) return guard.response;
+    const { auth } = guard;
+
+    const { orderId } = await ctx.params;
+    if (!OrderIdSchema.safeParse(orderId).success) {
+      return Response.json({ error: "Invalid orderId" }, { status: 400 });
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = await request.json();
+    } catch {
+      return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
+    }
+
+    if (rawJson && typeof rawJson === "object" && !Array.isArray(rawJson)) {
+      if (
+        Object.prototype.hasOwnProperty.call(rawJson, "paymentStatus") ||
+        Object.prototype.hasOwnProperty.call(rawJson, "paymentMethod")
+      ) {
+        return Response.json(
+          {
+            error:
+              "Không thể cập nhật trạng thái thanh toán qua endpoint này; vui lòng dùng /checkout hoặc /refund",
+            code: "PAYMENT_UPDATE_FORBIDDEN",
+          },
+          { status: 400 },
+        );
+      }
+    }
+
+    const parsedBody = PatchOrderSchema.safeParse(rawJson);
+    if (!parsedBody.success) {
+      return Response.json(
+        {
+          error: "Invalid payload",
+          details: parsedBody.error.flatten(),
+        },
+        { status: 400 },
+      );
+    }
+    const body = parsedBody.data;
+    const ipAddress = getClientIp(request);
+
+    const txResult = await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const lockedRows = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`,
+        );
+        if (lockedRows.length === 0) {
+          throw new PatchOrderError(404, "NOT_FOUND", "Order not found");
+        }
+
+        const existing = await tx.order.findUnique({
+          where: { id: orderId },
+          select: {
+            id: true,
+            branchId: true,
+            tableId: true,
+            customerId: true,
+            status: true,
+            paymentStatus: true,
+            paymentMethod: true,
+            debtAmount: true,
+            note: true,
+            version: true,
+            items: {
+              select: {
+                id: true,
+                status: true,
+                variantId: true,
+                quantity: true,
+                modifiers: true,
+                itemModifiers: {
+                  select: {
+                    modifierOptionId: true,
+                  },
+                },
+              },
+            },
+          },
+        });
+        if (!existing) {
+          throw new PatchOrderError(404, "NOT_FOUND", "Order not found");
+        }
+
+        if (
+          !isBranchScopeAllowed({
+            role: auth.role,
+            userBranchId: auth.branchId,
+            requestedBranchId: existing.branchId,
+          })
+        ) {
+          throw new PatchOrderError(403, "FORBIDDEN", "Forbidden");
+        }
+
+        if (existing.status === OrderStatus.CANCELLED) {
+          throw new PatchOrderError(
+            409,
+            "ORDER_ALREADY_CANCELLED",
+            "Đơn hàng đã hủy không thể chỉnh sửa",
+          );
+        }
+
+        if (body.expectedVersion !== undefined && existing.version !== body.expectedVersion) {
+          throw new PatchOrderError(
+            409,
+            "ORDER_VERSION_CONFLICT",
+            "Đơn hàng đã thay đổi, vui lòng tải lại trước khi cập nhật",
+            {
+              currentVersion: existing.version,
+              expectedVersion: body.expectedVersion,
+            },
+          );
+        }
+
+        const isCancelling = body.status === OrderStatus.CANCELLED;
+        let approvedByUserId: string | null = null;
+        let overrideApprovalId: string | null = null;
+
+        if (isCancelling) {
+          if (
+            existing.paymentStatus === PayStatus.PAID ||
+            existing.paymentStatus === PayStatus.PARTIAL
+          ) {
+            throw new PatchOrderError(
+              409,
+              "USE_REFUND_ENDPOINT",
+              "Không thể hủy đơn đã thanh toán; vui lòng dùng chức năng Hoàn tiền",
+            );
+          }
+
+          const hasKitchenSentItems = existing.items.some(
+            (item) =>
+              item.status === ItemStatus.PREPARING ||
+              item.status === ItemStatus.READY ||
+              item.status === ItemStatus.SERVED,
+          );
+
+          if (hasKitchenSentItems) {
+            if (body.overrideToken) {
+              const consumed = await consumeOverrideApproval(tx, {
+                overrideToken: body.overrideToken,
+                branchId: existing.branchId,
+                action: OverrideAction.CANCEL_ORDER,
+                resourceType: "Order",
+                resourceId: existing.id,
+              });
+              approvedByUserId = consumed.approvedByUserId;
+              overrideApprovalId = consumed.id;
+            } else if (can(auth.role, "override.approve")) {
+              approvedByUserId = auth.userId;
+            } else {
+              throw new PatchOrderError(
+                403,
+                "OVERRIDE_REQUIRED",
+                "Cần mã PIN quản lý để hủy đơn đã gửi bếp",
+                { action: OverrideAction.CANCEL_ORDER },
+              );
+            }
+          }
+        }
+
+        const updateData: Prisma.OrderUpdateInput = {
+          version: { increment: 1 },
+        };
+        if (body.status !== undefined) updateData.status = body.status;
+        if (body.note !== undefined) updateData.note = body.note;
+        if (isCancelling) updateData.debtAmount = 0;
+
+        let releasedTable: {
+          id: string;
+          branchId: string;
+          name: string;
+          group: string;
+          capacity: number;
+          status: TableStatus;
+          qrVersion: number;
+        } | null = null;
+
+        if (isCancelling) {
+          const existingDebt = Math.max(0, Math.round(toNumber(existing.debtAmount, 0)));
+          if (existing.customerId && existingDebt > 0) {
+            await tx.$queryRaw(
+              Prisma.sql`SELECT "id" FROM "Customer" WHERE "id" = ${existing.customerId} FOR UPDATE`,
+            );
+            const customer = await tx.customer.findUnique({
+              where: { id: existing.customerId },
+              select: { id: true, debt: true },
+            });
+            if (customer) {
+              const currentDebt = Math.max(0, Math.round(toNumber(customer.debt, 0)));
+              await tx.customer.update({
+                where: { id: customer.id },
+                data: { debt: Math.max(0, currentDebt - existingDebt) },
+              });
+            }
+          }
+
+          await restoreNonCancelledOrderItemsInventory(tx, {
+            branchId: existing.branchId,
+            orderId: existing.id,
+            items: existing.items,
+            userId: auth.userId,
+          });
+
+          const activeItemIds = existing.items
+            .filter((item) => item.status !== ItemStatus.CANCELLED)
+            .map((item) => item.id);
+
+          if (activeItemIds.length > 0) {
+            await tx.orderItem.updateMany({
+              where: {
+                id: { in: activeItemIds },
+                status: { not: ItemStatus.CANCELLED },
+              },
+              data: {
+                status: ItemStatus.CANCELLED,
+                voidedByUserId: auth.userId,
+                voidedAt: new Date(),
+              },
+            });
+          }
+        }
+
+        await tx.order.update({
+          where: { id: orderId },
+          data: updateData,
+        });
+
+        const nextStatus = body.status ?? existing.status;
+        if (
+          isCancelling ||
+          (nextStatus === OrderStatus.COMPLETED && existing.paymentStatus === PayStatus.PAID)
+        ) {
+          releasedTable = await releaseTableIfEmptyInTx(tx, existing.tableId, existing.id);
+        }
+
+        const updated = await tx.order.findUniqueOrThrow({
+          where: { id: orderId },
+          include: ORDER_FULL_INCLUDE,
+        });
+
+        await tx.auditLog.create({
+          data: {
+            branchId: existing.branchId,
+            userId: auth.userId,
+            action: isCancelling ? "CANCEL_ORDER" : "UPDATE_ORDER",
+            entity: "Order",
+            entityId: existing.id,
+            oldValue: {
+              status: existing.status,
+              paymentStatus: existing.paymentStatus,
+              paymentMethod: existing.paymentMethod,
+              note: existing.note,
+              version: existing.version,
+            },
+            newValue: {
+              status: updated.status,
+              paymentStatus: updated.paymentStatus,
+              paymentMethod: updated.paymentMethod,
+              note: updated.note,
+              version: updated.version,
+              reason: body.reason ?? null,
+              approvedByUserId,
+              overrideApprovalId,
+              releasedTableId: releasedTable?.id ?? null,
+            },
+            ipAddress,
+          },
+        });
+
+        return { order: updated, releasedTable };
+      }),
+    );
+
+    const serialized = serializeOrder(txResult.order);
+    emitOrderRealtime("order:updated", serialized);
+    if (txResult.releasedTable) {
+      emitBranchEvent(txResult.releasedTable.branchId, "table:updated", txResult.releasedTable);
+      emitTableEvent(txResult.releasedTable.id, "table:updated", txResult.releasedTable);
+    }
+
+    return Response.json({ order: serialized });
+  } catch (error) {
+    if (error instanceof OverrideError) {
+      return Response.json(
+        { error: error.message, code: error.code },
+        { status: error.status },
+      );
+    }
+    if (error instanceof PatchOrderError) {
+      return Response.json(
+        {
+          error: error.message,
+          code: error.code,
+          ...(error.details ?? {}),
+        },
+        { status: error.status },
+      );
+    }
+    return mapPrismaError(error, "PATCH /api/orders/[orderId]");
+  }
+}
