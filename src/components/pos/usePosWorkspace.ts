@@ -1108,3 +1108,558 @@ export function usePosWorkspace() {
         }
         if (res.status === 403 && extractApiCode(body) === "OVERRIDE_REQUIRED") {
           setOverrideRequest({
+            action: "DISCOUNT_OVERRIDE",
+            resourceType: "Order",
+            resourceId: activeDraft.tableId ?? effectiveBranchId,
+            title: "Phê duyệt giảm giá đơn mới",
+            description: "Áp dụng chiết khấu thủ công yêu cầu Quản lý phê duyệt.",
+            defaultReason: "Giảm giá hóa đơn mới tại POS",
+            branchId: effectiveBranchId,
+            onApproved: async (token) => {
+              await sendToKitchen(token);
+            },
+          });
+          return null;
+        }
+        showToast("error", extractApiError(body, "Gửi đơn xuống bếp thất bại."));
+        return null;
+      }
+
+      const created = body.data?.order ?? body.order ?? null;
+      if (!created) {
+        showToast("error", "Không nhận được dữ liệu đơn hàng từ máy chủ.");
+        return null;
+      }
+
+      setOrders((prev) => [created, ...prev.filter((o) => o.id !== created.id)]);
+      if (created.tableId) {
+        setTables((prev) =>
+          prev.map((t) => (t.id === created.tableId ? { ...t, status: "OCCUPIED" } : t)),
+        );
+      }
+      updateDraft({ lines: {}, linkedOrderId: created.id });
+      setSelectedLineKey(null);
+      showToast("success", `Đã báo bếp đơn #${created.id.slice(0, 8).toUpperCase()}!`);
+      return created;
+    } catch {
+      setSyncMode("offline");
+      enqueueOfflineOrder({ ...offlineEntry, lastError: "Mất kết nối mạng" });
+      return null;
+    } finally {
+      setSubmittingOrder(false);
+    }
+  }
+
+  async function handleApplyPricingToOrder(
+    overrides?: { promoCode?: string | null; clearPromo?: boolean },
+    overrideToken?: string,
+  ) {
+    if (!activeOrder || !activeDraft) return;
+    setRecalculatingPricing(true);
+    try {
+      const orderDiscount = buildDraftDiscountInput(activeDraft);
+      const surcharge = Math.max(0, Math.round(toNumber(activeDraft.surcharge, 0)));
+      const promoCode =
+        overrides?.promoCode !== undefined
+          ? overrides.promoCode
+          : activeDraft.promoCode.trim() || null;
+
+      const res = await fetch(
+        `/api/pos/orders/${encodeURIComponent(activeOrder.id)}/pricing/recalculate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            orderDiscount,
+            surcharge,
+            ...(overrides?.clearPromo ? { clearPromo: true } : { promoCode }),
+            ...(activeOrder.version !== undefined
+              ? { expectedVersion: activeOrder.version }
+              : {}),
+            ...(overrideToken ? { overrideToken } : {}),
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        data?: { order?: PosOrder };
+        order?: PosOrder;
+        error?: unknown;
+        code?: string;
+      };
+      if (!res.ok) {
+        if (res.status === 403 && extractApiCode(body) === "OVERRIDE_REQUIRED") {
+          setOverrideRequest({
+            action: "DISCOUNT_OVERRIDE",
+            resourceType: "Order",
+            resourceId: activeOrder.id,
+            title: "Phê duyệt giảm giá hóa đơn",
+            description: "Áp dụng chiết khấu thủ công yêu cầu mã PIN Quản lý.",
+            defaultReason: "Cập nhật chiết khấu đơn POS",
+            branchId: effectiveBranchId,
+            onApproved: async (token) => {
+              await handleApplyPricingToOrder(overrides, token);
+            },
+          });
+          return;
+        }
+        showToast("error", extractApiError(body, "Không thể áp dụng khuyến mại / tính lại giá."));
+        return;
+      }
+      const updated = body.data?.order ?? body.order;
+      if (updated) {
+        setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      }
+      showToast("success", "Đã cập nhật giá & khuyến mại lên đơn hàng!");
+    } catch {
+      showToast("error", "Không thể kết nối máy chủ để cập nhật giá.");
+    } finally {
+      setRecalculatingPricing(false);
+    }
+  }
+
+  async function openCheckout() {
+    if (!activeShift) {
+      showToast("error", "Chưa mở ca làm việc. Vui lòng mở ca (F7) trước khi thanh toán.");
+      setShiftDrawerOpen(true);
+      return;
+    }
+    if (draftLines.length > 0) {
+      const sent = await sendToKitchen();
+      if (sent) setCheckoutOrderId(sent.id);
+      return;
+    }
+    if (activeOrder) {
+      setCheckoutOrderId(activeOrder.id);
+    }
+  }
+
+  async function handleFireItem(
+    item: PosOrderItem,
+    holdState: "HELD" | "FIRED",
+    fireCourse = false,
+  ) {
+    setFiringItemId(item.id);
+    try {
+      const res = await fetch(`/api/order-items/${encodeURIComponent(item.id)}/fire`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ holdState, fireCourse }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { order?: PosOrder; error?: string };
+      if (!res.ok) {
+        showToast("error", extractApiError(body, "Cập nhật giữ/ra món thất bại."));
+        return;
+      }
+      if (body.order) {
+        setOrders((prev) => prev.map((o) => (o.id === body.order!.id ? body.order! : o)));
+      }
+      showToast(
+        "success",
+        holdState === "FIRED"
+          ? `Đã báo bếp ra món (Món ${item.course ?? 1})!`
+          : `Đã tạm giữ món ${item.variant?.product?.name}.`,
+      );
+    } catch {
+      showToast("error", "Lỗi kết nối khi cập nhật trạng thái ra món.");
+    } finally {
+      setFiringItemId(null);
+    }
+  }
+
+  async function handleVoidItem(
+    item: PosOrderItem,
+    reason: PosVoidReason,
+    note: string,
+    overrideToken?: string,
+  ): Promise<boolean> {
+    setVoidingItemId(item.id);
+    try {
+      const res = await fetch(`/api/order-items/${encodeURIComponent(item.id)}/void`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          voidReasonId: reason.id,
+          ...(note ? { note } : {}),
+          ...(overrideToken ? { overrideToken } : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        order?: PosOrder;
+        error?: string;
+        code?: string;
+      };
+      if (!res.ok) {
+        if (res.status === 403 && extractApiCode(body) === "OVERRIDE_REQUIRED") {
+          setOverrideRequest({
+            action: "ITEM_VOID",
+            resourceType: "OrderItem",
+            resourceId: item.id,
+            title: "Phê duyệt hủy món đã gửi bếp",
+            description: `Hủy ${item.quantity} × ${item.variant?.product?.name} (${reason.label}) cần mã PIN Quản lý.`,
+            defaultReason: reason.label,
+            branchId: effectiveBranchId,
+            onApproved: async (token) => {
+              await handleVoidItem(item, reason, note, token);
+            },
+          });
+          return false;
+        }
+        showToast("error", extractApiError(body, "Hủy món thất bại."));
+        return false;
+      }
+      if (body.order) {
+        setOrders((prev) => prev.map((o) => (o.id === body.order!.id ? body.order! : o)));
+        setPrintMeta({
+          orderId: body.order.id,
+          mode: "KITCHEN_VOID",
+          printType: "KITCHEN_VOID",
+          voidReasonLabel: note ? `${reason.label} (${note})` : reason.label,
+          customItems: [
+            {
+              name:
+                (item.variant?.product?.name ?? "Món") +
+                (item.variant?.name ? ` (${item.variant.name})` : ""),
+              quantity: item.quantity,
+              price: toNumber(item.unitPrice ?? item.variant?.price, 0),
+              note: item.note ?? null,
+              course: item.course,
+              station: item.variant?.product?.kitchenStation,
+            },
+          ],
+        });
+      }
+      showToast("success", `Đã hủy món ${item.variant?.product?.name} (${reason.label}).`);
+      return true;
+    } catch {
+      showToast("error", "Không thể kết nối máy chủ khi hủy món.");
+      return false;
+    } finally {
+      setVoidingItemId(null);
+    }
+  }
+
+  async function handleCancelOrder(overrideToken?: string) {
+    if (!activeOrder) return;
+    if (!overrideToken) {
+      const ok = window.confirm(
+        `Xác nhận hủy đơn #${activeOrder.id.slice(0, 8).toUpperCase()}? Kho nguyên liệu các món còn hiệu lực sẽ được hoàn trả.`,
+      );
+      if (!ok) return;
+    }
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(activeOrder.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          status: "CANCELLED",
+          ...(activeOrder.version !== undefined ? { expectedVersion: activeOrder.version } : {}),
+          ...(overrideToken ? { overrideToken } : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (!res.ok) {
+        if (res.status === 403 && extractApiCode(body) === "OVERRIDE_REQUIRED") {
+          setOverrideRequest({
+            action: "CANCEL_ORDER",
+            resourceType: "Order",
+            resourceId: activeOrder.id,
+            title: "Phê duyệt hủy đơn đã chế biến",
+            description: "Đơn hàng có món đang/đã chế biến, cần Quản lý phê duyệt hủy.",
+            defaultReason: "Khách hủy đơn tại bàn",
+            branchId: effectiveBranchId,
+            onApproved: async (token) => {
+              await handleCancelOrder(token);
+            },
+          });
+          return;
+        }
+        showToast("error", extractApiError(body, "Hủy đơn hàng thất bại."));
+        return;
+      }
+      updateDraft(extractDraftPricingPatchFromOrder(null));
+      showToast("success", `Đã hủy đơn #${activeOrder.id.slice(0, 8).toUpperCase()}.`);
+      await loadData();
+    } catch {
+      showToast("error", "Lỗi kết nối khi hủy đơn hàng.");
+    }
+  }
+
+  async function handleToggleVariant86(variant: PosVariant, productName: string) {
+    setToggling86Id(variant.id);
+    const nextAvailable = variant.isAvailable === false;
+    try {
+      const res = await fetch("/api/pos/menu/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          targetType: "VARIANT",
+          targetId: variant.id,
+          isAvailable: nextAvailable,
+          ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        showToast("error", extractApiError(body, "Không thể cập nhật trạng thái hết món."));
+        return;
+      }
+      setProducts((prev) =>
+        prev.map((p) => ({
+          ...p,
+          variants: p.variants.map((v) =>
+            v.id === variant.id ? { ...v, isAvailable: nextAvailable } : v,
+          ),
+        })),
+      );
+      showToast(
+        "success",
+        nextAvailable
+          ? `Đã mở bán lại "${productName}${variant.name ? ` (${variant.name})` : ""}".`
+          : `Đã báo hết món (86) "${productName}${variant.name ? ` (${variant.name})` : ""}".`,
+      );
+    } catch {
+      showToast("error", "Lỗi kết nối khi cập nhật trạng thái hết món.");
+    } finally {
+      setToggling86Id(null);
+    }
+  }
+
+  async function syncOfflineEntries(targetIds?: string[]) {
+    const queue = readOfflineQueue();
+    if (queue.length === 0 || syncingQueue) return;
+    setSyncingQueue(true);
+
+    const remaining: OfflineQueuedOrder[] = [];
+    let syncedCount = 0;
+
+    for (const item of queue) {
+      if (targetIds && !targetIds.includes(item.queuedId)) {
+        remaining.push(item);
+        continue;
+      }
+      try {
+        const endpoint = item.targetOrderId
+          ? `/api/pos/orders/${encodeURIComponent(item.targetOrderId)}/items`
+          : authUser?.branchId
+            ? "/api/pos/orders"
+            : "/api/orders";
+        const bodyPayload = item.targetOrderId
+          ? {
+              items: item.payload.items,
+              ...(item.expectedVersion !== undefined
+                ? { expectedVersion: item.expectedVersion }
+                : {}),
+            }
+          : item.payload;
+
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": item.idempotencyKey,
+          },
+          credentials: "include",
+          body: JSON.stringify(bodyPayload),
+        });
+        if (res.ok) {
+          syncedCount += 1;
+        } else {
+          const errJson = (await res.json().catch(() => ({}))) as unknown;
+          remaining.push({
+            ...item,
+            lastError: extractApiError(errJson, `HTTP ${res.status}`),
+          });
+        }
+      } catch {
+        remaining.push({ ...item, lastError: "Mất kết nối máy chủ" });
+      }
+    }
+
+    writeOfflineQueue(remaining);
+    setOfflineQueue(remaining);
+    setSyncingQueue(false);
+
+    if (syncedCount > 0) {
+      showToast("success", `Đã đồng bộ thành công ${syncedCount} đơn hàng Offline.`);
+      await loadData();
+    } else if (remaining.length > 0) {
+      showToast("error", "Chưa thể đồng bộ đơn Offline. Kiểm tra kết nối hoặc lỗi chi tiết.");
+    }
+  }
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+    } catch {
+      // Clear local session regardless
+    } finally {
+      resetSocketForSession();
+      setAuthUser(null);
+      setTables([]);
+      setOrders([]);
+      setActiveShift(null);
+      setCheckoutOrderId(null);
+      setPrintMeta(null);
+      setAuthRequired(true);
+      setLoggingOut(false);
+      showToast("info", "Đã đăng xuất khỏi POS.");
+    }
+  }
+
+  async function handleStaffLoginSuccess() {
+    resetSocketForSession();
+    setStaffSwitchOpen(false);
+    setAuthRequired(false);
+    showToast("success", "Đăng nhập thu ngân thành công!");
+    await loadData();
+  }
+
+  function handleSelectBranch(nextBranchId: string) {
+    resetSocketForSession();
+    setSelectedBranchId(nextBranchId);
+    updateDraft({ tableId: null, ...extractDraftPricingPatchFromOrder(null) });
+    void loadData(nextBranchId);
+  }
+
+  // React 19 useEffectEvent Keyboard Hotkeys (F3, F4, F7, F9, Escape)
+  const handleGlobalKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === "F3") {
+      e.preventDefault();
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    } else if (e.key === "F4") {
+      e.preventDefault();
+      if (!authRequired && !overrideRequest && !checkoutOrderId) {
+        void sendToKitchen();
+      }
+    } else if (e.key === "F7") {
+      e.preventDefault();
+      if (!authRequired) setShiftDrawerOpen((prev) => !prev);
+    } else if (e.key === "F9") {
+      e.preventDefault();
+      if (!authRequired && !overrideRequest && !checkoutOrderId) {
+        void openCheckout();
+      }
+    } else if (e.key === "Escape") {
+      if (overrideRequest) setOverrideRequest(null);
+      else if (printMeta) setPrintMeta(null);
+      else if (customizingProduct) setCustomizingProduct(null);
+      else if (smtModalOpen) setSmtModalOpen(false);
+      else if (shiftDrawerOpen) setShiftDrawerOpen(false);
+      else if (qrDrawerOpen) setQrDrawerOpen(false);
+      else if (offlineDrawerOpen) setOfflineDrawerOpen(false);
+      else if (checkoutOrderId) setCheckoutOrderId(null);
+      else if (staffSwitchOpen) setStaffSwitchOpen(false);
+    }
+  });
+
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => handleGlobalKeyDown(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  return {
+    searchInputRef,
+    authUser,
+    authRequired,
+    staffSwitchOpen,
+    setStaffSwitchOpen,
+    loggingOut,
+    branches,
+    effectiveBranchId,
+    branchName,
+    activePromotions,
+    voidReasons,
+    activeShift,
+    setActiveShift,
+    tables,
+    setTables,
+    products,
+    orders,
+    setOrders,
+    customerList,
+    loadingData,
+    drafts,
+    activeDraft,
+    setActiveDraftId,
+    activeTable,
+    activeCustomer,
+    draftLines,
+    tableOrders,
+    activeOrder,
+    pendingQrOrders,
+    checkoutOrder,
+    checkoutOrderId,
+    setCheckoutOrderId,
+    printOrder,
+    printMeta,
+    setPrintMeta,
+    canManage86,
+    pricingPreview,
+    checkoutPricingPreview,
+    mobilePanel,
+    setMobilePanel,
+    searchQuery,
+    setSearchQuery,
+    selectedLineKey,
+    setSelectedLineKey,
+    customizingProduct,
+    setCustomizingProduct,
+    smtModalOpen,
+    setSmtModalOpen,
+    shiftDrawerOpen,
+    setShiftDrawerOpen,
+    qrDrawerOpen,
+    setQrDrawerOpen,
+    offlineDrawerOpen,
+    setOfflineDrawerOpen,
+    overrideRequest,
+    setOverrideRequest,
+    serviceRequests,
+    setServiceRequests,
+    syncMode,
+    setSyncMode,
+    offlineQueue,
+    setOfflineQueue,
+    syncingQueue,
+    submittingOrder,
+    recalculatingPricing,
+    firingItemId,
+    voidingItemId,
+    toggling86Id,
+    toast,
+    setToast,
+    showToast,
+    loadData,
+    updateDraft,
+    updateLine,
+    removeLine,
+    addDraft,
+    closeDraft,
+    handleSelectTable,
+    handleSelectMode,
+    handleSelectOrderOnTable,
+    addLineToCart,
+    handleProductClick,
+    handleSkuEnterAdd,
+    handleRepeatLine,
+    sendToKitchen,
+    handleApplyPricingToOrder,
+    openCheckout,
+    handleFireItem,
+    handleVoidItem,
+    handleCancelOrder,
+    handleToggleVariant86,
+    syncOfflineEntries,
+    handleLogout,
+    handleStaffLoginSuccess,
+    handleSelectBranch,
+  };
+}
