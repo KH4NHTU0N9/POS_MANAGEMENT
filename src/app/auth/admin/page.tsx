@@ -45,3 +45,223 @@ function mapLoginErrorMessage(status: number, serverError?: string, retryAfter?:
   return serverError || "Đăng nhập thất bại. Vui lòng thử lại.";
 }
 
+function AdminLoginInner() {
+  const router = useRouter();
+  const search = useSearchParams();
+  const nextPath = sanitizeNextPath(search?.get("next"), "/admin");
+
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchLoading, setBranchLoading] = useState(true);
+  const [branchError, setBranchError] = useState<string | null>(null);
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [branchId, setBranchId] = useState<string>("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const fetchBranches = useCallback(async (): Promise<{ list: Branch[]; err: string | null }> => {
+    try {
+      const res = await fetch("/api/branches", { credentials: "include" });
+      if (!res.ok) {
+        return { list: [], err: `Không thể tải danh sách chi nhánh (${res.status}).` };
+      }
+      const data = (await res.json()) as { branches?: Branch[] };
+      return { list: Array.isArray(data.branches) ? data.branches : [], err: null };
+    } catch (err) {
+      return {
+        list: [],
+        err: err instanceof Error ? err.message : "Lỗi kết nối máy chủ khi tải chi nhánh.",
+      };
+    }
+  }, []);
+
+  const loadBranches = useCallback(async () => {
+    setBranchLoading(true);
+    setBranchError(null);
+    const { list, err } = await fetchBranches();
+    setBranches(list);
+    setBranchError(err);
+    setBranchLoading(false);
+  }, [fetchBranches]);
+
+  useEffect(() => {
+    let alive = true;
+    async function init() {
+      const { list, err } = await fetchBranches();
+      if (!alive) return;
+      setBranches(list);
+      setBranchError(err);
+      setBranchLoading(false);
+    }
+    void init();
+    return () => {
+      alive = false;
+    };
+  }, [fetchBranches]);
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setError("Vui lòng nhập đầy đủ email và mật khẩu.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          email: trimmedEmail,
+          password,
+          branchId: branchId || undefined,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(mapLoginErrorMessage(res.status, data.error, res.headers.get("Retry-After")));
+        return;
+      }
+
+      router.push(nextPath);
+      router.refresh();
+    } catch {
+      setError("Không thể kết nối máy chủ đăng nhập. Vui lòng kiểm tra mạng và thử lại.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0066cc] text-white font-black text-lg shadow-sm">
+              K
+            </div>
+            <div>
+              <div className="text-sm font-black text-[#0066cc] tracking-tight">KrinnT POS Enterprise</div>
+              <div className="text-xs font-medium text-slate-600">Cổng quản trị hệ thống &amp; vận hành</div>
+            </div>
+          </div>
+
+          <h1 className="mt-6 text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+            <ShieldCheck size={22} className="text-[#0066cc]" />
+            Đăng nhập Quản trị
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Vui lòng đăng nhập bằng tài khoản Admin hoặc Quản lý chi nhánh.
+          </p>
+
+          <form className="mt-6 space-y-4" onSubmit={onSubmit}>
+            <div>
+              <label htmlFor="admin-branch" className="block text-sm font-semibold text-slate-700">
+                Chi nhánh làm việc
+              </label>
+              <select
+                id="admin-branch"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-[#0066cc]"
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+                disabled={branchLoading}
+              >
+                <option value="">Tất cả chi nhánh (HQ Admin)</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              {branchError && (
+                <div
+                  role="alert"
+                  className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+                >
+                  <span>{branchError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadBranches()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-700 px-2.5 py-1 font-bold text-white hover:bg-amber-800"
+                  >
+                    <RefreshCw size={12} />
+                    Thử lại
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="admin-email" className="block text-sm font-semibold text-slate-700">
+                Email quản trị
+              </label>
+              <input
+                id="admin-email"
+                type="email"
+                required
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0066cc]"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="admin@krinnt.local"
+                autoComplete="email"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="admin-password" className="block text-sm font-semibold text-slate-700">
+                Mật khẩu
+              </label>
+              <input
+                id="admin-password"
+                type="password"
+                required
+                minLength={6}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0066cc]"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                autoComplete="current-password"
+              />
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-700"
+              >
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-xl bg-[#0066cc] px-4 py-3 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50 transition shadow-sm"
+            >
+              {loading ? "Đang xác thực…" : "Đăng nhập"}
+            </button>
+          </form>
+
+          <div className="mt-6 pt-5 border-t border-slate-200 flex items-center justify-between text-sm">
+            <Link
+              href="/pos"
+              className="inline-flex items-center gap-1.5 font-bold text-[#0066cc] hover:underline"
+            >
+              <Store size={16} />
+              Mở màn hình POS
+            </Link>
+            <Link href="/kds" className="font-semibold text-slate-600 hover:text-slate-900 hover:underline">
+              Màn hình Bếp KDS
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
