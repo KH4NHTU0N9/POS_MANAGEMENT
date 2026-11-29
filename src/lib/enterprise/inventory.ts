@@ -144,7 +144,15 @@ export type ApplyInventoryDocumentStockResult = {
   applied: boolean;
   lineVariances: Array<{ lineId?: string; materialId: string; varianceQty: number }>;
   totalVariance: number;
+  consumedLines?: Array<{
+    lineId?: string;
+    materialId: string;
+    quantity: number;
+    unitCost: number;
+  }>;
 };
+
+export type InternalUsePurpose = "STAFF_MEAL" | "TASTING_SAMPLE" | "OPERATIONAL" | "OTHER";
 
 export type DispatchTransferDocumentParams = {
   document: {
@@ -982,8 +990,12 @@ export async function applyInventoryDocumentStockInTx(
     return { applied: true, lineVariances: [], totalVariance: 0 };
   }
 
-  // 2. OUTBOUND: PURCHASE_RETURN / WASTE
-  if (document.type === DocumentType.PURCHASE_RETURN || document.type === DocumentType.WASTE) {
+  // 2. OUTBOUND: PURCHASE_RETURN / WASTE / INTERNAL_USE
+  if (
+    document.type === DocumentType.PURCHASE_RETURN ||
+    document.type === DocumentType.WASTE ||
+    document.type === DocumentType.INTERNAL_USE
+  ) {
     const requiredByMaterial = new Map<string, number>();
     for (const line of orderedLines) {
       const qty = roundQty(toNumber(line.quantity, 0));
@@ -1016,19 +1028,29 @@ export async function applyInventoryDocumentStockInTx(
       requiredByMaterial,
       balanceByMaterial,
       allowNegative,
-      enforceExpiry: false,
+      enforceExpiry: document.type === DocumentType.INTERNAL_USE,
     });
 
     const txType =
       document.type === DocumentType.WASTE
         ? TransactionType.WASTE
-        : TransactionType.ADJUSTMENT;
+        : document.type === DocumentType.INTERNAL_USE
+          ? TransactionType.INTERNAL_USE
+          : TransactionType.ADJUSTMENT;
+
+    const consumedLines: Array<{
+      lineId?: string;
+      materialId: string;
+      quantity: number;
+      unitCost: number;
+    }> = [];
 
     for (const line of orderedLines) {
       const qty = roundQty(toNumber(line.quantity, 0));
       const fallbackCost = roundMoney(Math.max(0, toNumber(line.unitCost, 0)));
       const batches = batchesByMaterial.get(line.materialId) ?? [];
       const { weightedUnitCost } = await consumeLockedFefoBatchesInTx(tx, batches, qty);
+      const effectiveUnitCost = weightedUnitCost ?? fallbackCost;
 
       await tx.inventoryBalance.upsert({
         where: {
@@ -1056,9 +1078,16 @@ export async function applyInventoryDocumentStockInTx(
           userId: userId ?? null,
         },
       });
+
+      consumedLines.push({
+        lineId: line.id,
+        materialId: line.materialId,
+        quantity: qty,
+        unitCost: effectiveUnitCost,
+      });
     }
 
-    return { applied: true, lineVariances: [], totalVariance: 0 };
+    return { applied: true, lineVariances: [], totalVariance: 0, consumedLines };
   }
 
   // 3. INTER-BRANCH TRANSFER
@@ -1675,4 +1704,66 @@ export async function receiveTransferDocumentInTx(
     receivedLines,
     totalVariance,
   };
+}
+
+/**
+ * Strictly INSERT-only accounting ledger posting separating INTERNAL_USE (642/641 -> 152)
+ * from WASTE write-offs (811 -> 152). Idempotent per (branchId, doc, credit="152").
+ */
+export async function postInventoryConsumptionLedgerInTx(
+  tx: InventoryTx,
+  params: {
+    branchId: string;
+    documentId: string;
+    code: string;
+    type: "WASTE" | "INTERNAL_USE";
+    amount: number;
+    reason?: string | null;
+    purpose?: InternalUsePurpose | null;
+  },
+): Promise<{ posted: boolean; debit: string; credit: string; amount: number; doc: string }> {
+  const safeAmount = Math.round(Number.isFinite(params.amount) ? params.amount : 0);
+  const debit =
+    params.type === "INTERNAL_USE"
+      ? params.purpose === "TASTING_SAMPLE"
+        ? "641"
+        : "642"
+      : "811";
+  const credit = "152";
+  const doc = params.code;
+
+  if (safeAmount <= 0) {
+    return { posted: false, debit, credit, amount: 0, doc };
+  }
+
+  const existing = await tx.accountingEntry.findFirst({
+    where: {
+      branchId: params.branchId,
+      doc,
+      credit,
+    },
+    select: { id: true },
+  });
+  if (existing) {
+    return { posted: false, debit, credit, amount: safeAmount, doc };
+  }
+
+  const cleanReason = params.reason?.trim();
+  const note =
+    params.type === "INTERNAL_USE"
+      ? `[INTERNAL_USE] Xuất dùng nội bộ ${doc}${cleanReason ? `: ${cleanReason}` : ""}`
+      : `[WASTE] Xuất hủy kho ${doc}${cleanReason ? `: ${cleanReason}` : ""}`;
+
+  await tx.accountingEntry.create({
+    data: {
+      branchId: params.branchId,
+      doc,
+      debit,
+      credit,
+      amount: safeAmount,
+      note,
+    },
+  });
+
+  return { posted: true, debit, credit, amount: safeAmount, doc };
 }
