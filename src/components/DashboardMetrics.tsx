@@ -4,8 +4,9 @@ import React from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
-  Clock3,
+  Armchair,
   Package,
+  ReceiptText,
   Scale,
   ShieldAlert,
   ShoppingBag,
@@ -16,7 +17,15 @@ import { formatVnd, toNumber } from "@/lib/format";
 
 export type DashboardMetricsProps = {
   revenue?: number;
+  taxTotal?: number;
+  discountTotal?: number;
+  returnsAmount?: number;
+  returnsCount?: number;
   ordersCount?: number;
+  occupancyRate?: number;
+  occupiedTables?: number;
+  totalTables?: number;
+  activeGuests?: number;
   grossProfit?: number;
   cogs?: number;
   shiftVariance?: number;
@@ -70,6 +79,7 @@ function KpiCard({
   hint,
   icon,
   tone = "neutral",
+  compact = false,
   href,
 }: {
   label: string;
@@ -77,6 +87,7 @@ function KpiCard({
   hint: string;
   icon: React.ReactNode;
   tone?: Tone;
+  compact?: boolean;
   href?: string;
 }) {
   const styles = TONE_STYLES[tone];
@@ -86,12 +97,16 @@ function KpiCard({
         href ? "hover:border-[#0066cc] hover:shadow-sm" : ""
       }`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 truncate">
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
             {label}
           </div>
-          <div className={`mt-1.5 text-xl sm:text-2xl font-black tracking-tight truncate ${styles.value}`}>
+          <div
+            className={`mt-1.5 font-black tracking-tight ${
+              compact ? "text-base sm:text-lg leading-snug" : "text-xl sm:text-2xl truncate"
+            } ${styles.value}`}
+          >
             {value}
           </div>
         </div>
@@ -101,7 +116,9 @@ function KpiCard({
           {icon}
         </div>
       </div>
-      <div className={`mt-2 text-xs font-semibold truncate ${styles.badge}`}>{hint}</div>
+      <div className={`mt-2 text-xs font-semibold ${compact ? "leading-snug" : "truncate"} ${styles.badge}`}>
+        {hint}
+      </div>
     </div>
   );
 
@@ -133,7 +150,15 @@ function SkeletonCard() {
 
 export function DashboardMetrics({
   revenue = 0,
+  taxTotal = 0,
+  discountTotal = 0,
+  returnsAmount = 0,
+  returnsCount = 0,
   ordersCount = 0,
+  occupancyRate = 0,
+  occupiedTables = 0,
+  totalTables = 0,
+  activeGuests = 0,
   grossProfit = 0,
   cogs = 0,
   shiftVariance = 0,
@@ -155,7 +180,15 @@ export function DashboardMetrics({
   }
 
   const safeRevenue = toNumber(revenue, 0);
+  const safeTaxTotal = toNumber(taxTotal, 0);
+  const safeDiscountTotal = toNumber(discountTotal, 0);
+  const safeReturnsAmount = toNumber(returnsAmount, 0);
+  const safeReturnsCount = Math.max(0, Math.round(toNumber(returnsCount, 0)));
   const safeOrders = Math.max(0, Math.round(toNumber(ordersCount, 0)));
+  const safeOccRate = Math.max(0, Math.min(1, toNumber(occupancyRate, 0)));
+  const safeOccupied = Math.max(0, Math.round(toNumber(occupiedTables, 0)));
+  const safeTotalTables = Math.max(0, Math.round(toNumber(totalTables, 0)));
+  const safeActiveGuests = Math.max(0, Math.round(toNumber(activeGuests, 0)));
   const safeGrossProfit = toNumber(grossProfit, 0);
   const safeCogs = toNumber(cogs, 0);
   const safeShiftVariance = toNumber(shiftVariance, 0);
@@ -183,80 +216,86 @@ export function DashboardMetrics({
 
   return (
     <section aria-label="Chỉ số vận hành và sức khỏe hệ thống" className="space-y-4">
-      {/* Row 1: Financial KPIs */}
+      {/* Row 1 Primary: KPI Vận hành hôm nay (4 thẻ chuẩn KiotViet FnB) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          label="Doanh thu thuần"
+          label="Doanh thu thuần & VAT"
           value={formatVnd(safeRevenue)}
-          hint={safeOrders > 0 ? `Giá trị TB/đơn: ${formatVnd(avgTicket)}` : "Theo kỳ báo cáo đã chọn"}
+          hint={`Thuế VAT đã thu: ${formatVnd(safeTaxTotal)}`}
           icon={<Wallet size={20} />}
           tone="brand"
+          href="/admin/reports"
         />
         <KpiCard
-          label="Tổng số đơn hàng"
-          value={safeOrders.toLocaleString("vi-VN")}
-          hint="Đơn phát sinh trong kỳ"
+          label="Giảm giá & Trả hàng"
+          value={formatVnd(safeDiscountTotal + safeReturnsAmount)}
+          hint={`Chiết khấu: ${formatVnd(safeDiscountTotal)} · Hoàn trả (${safeReturnsCount}): ${formatVnd(safeReturnsAmount)}`}
+          icon={<ReceiptText size={20} />}
+          tone={safeReturnsAmount > 0 ? "warning" : "neutral"}
+          href="/admin/invoices"
+        />
+        <KpiCard
+          label="Số đơn & Trung bình đơn"
+          value={`${safeOrders.toLocaleString("vi-VN")} đơn`}
+          hint={safeOrders > 0 ? `TB/đơn: ${formatVnd(avgTicket)}` : "Chưa có đơn phát sinh"}
           icon={<ShoppingBag size={20} />}
           tone="neutral"
           href="/admin/invoices"
         />
         <KpiCard
+          label="Phủ bàn & Khách đang phục vụ"
+          value={`${Math.round(safeOccRate * 100)}% (${safeOccupied}/${safeTotalTables})`}
+          hint={`${safeActiveGuests.toLocaleString("vi-VN")} khách đang ngồi tại quán`}
+          icon={<Armchair size={20} />}
+          tone={safeOccupied > 0 ? "positive" : "neutral"}
+          href="/admin/tables"
+        />
+      </div>
+
+      {/* Compact Secondary Strip: Biên lợi nhuận, Giá vốn & Sức khỏe vận hành */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <KpiCard
+          compact
           label="Lợi nhuận gộp"
           value={formatVnd(safeGrossProfit)}
-          hint={
-            grossMarginPct !== null
-              ? `Biên LN gộp: ${grossMarginPct.toFixed(1)}%`
-              : "Chưa phát sinh doanh thu"
-          }
-          icon={<TrendingUp size={20} />}
+          hint={grossMarginPct !== null ? `Biên LN: ${grossMarginPct.toFixed(1)}%` : "Chưa có doanh thu"}
+          icon={<TrendingUp size={18} />}
           tone={safeGrossProfit < 0 ? "danger" : "positive"}
           href="/admin/reports"
         />
         <KpiCard
-          label="Giá vốn hàng bán (COGS)"
+          compact
+          label="Giá vốn (COGS)"
           value={formatVnd(safeCogs)}
-          hint={
-            cogsPct !== null
-              ? `Chiếm ${cogsPct.toFixed(1)}% doanh thu`
-              : "Tính từ định lượng BOM"
-          }
-          icon={<Package size={20} />}
+          hint={cogsPct !== null ? `Chiếm ${cogsPct.toFixed(1)}% doanh thu` : "Tính từ BOM"}
+          icon={<Package size={18} />}
           tone="neutral"
           href="/admin/reports"
         />
-      </div>
-
-      {/* Row 2: Operational & Anti-Fraud Health Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          label="Chênh lệch ca thu ngân"
+          compact
+          label="Chênh lệch ca"
           value={formatVnd(safeShiftVariance)}
           hint={shiftHint}
-          icon={<Scale size={20} />}
+          icon={<Scale size={18} />}
           tone={shiftTone}
           href="/admin/audit?tab=shifts"
         />
         <KpiCard
-          label="Nguyên liệu sắp hết"
-          value={`${safeLowStock.toLocaleString("vi-VN")} mặt hàng`}
-          hint={safeLowStock > 0 ? "Dưới định mức tồn tối thiểu" : "Tồn kho ở mức an toàn"}
-          icon={<AlertTriangle size={20} />}
-          tone={safeLowStock > 0 ? "warning" : "positive"}
+          compact
+          label="Kho & Hạn dùng"
+          value={`${safeLowStock} thiếu · ${safeNearExpiry} cận hạn`}
+          hint={safeLowStock + safeNearExpiry > 0 ? "Cần kiểm tra kho FEFO" : "Kho ở mức an toàn"}
+          icon={<AlertTriangle size={18} />}
+          tone={safeLowStock + safeNearExpiry > 0 ? "warning" : "positive"}
           href="/admin/inventory"
         />
         <KpiCard
-          label="Lô sắp hết hạn (FEFO)"
-          value={`${safeNearExpiry.toLocaleString("vi-VN")} lô`}
-          hint={safeNearExpiry > 0 ? "Ưu tiên xuất hoặc kiểm hủy" : "Không có lô cận hạn"}
-          icon={<Clock3 size={20} />}
-          tone={safeNearExpiry > 0 ? "warning" : "positive"}
-          href="/admin/inventory"
-        />
-        <KpiCard
+          compact
           label="Cảnh báo kiểm toán"
-          value={`${safeFraudAlerts.toLocaleString("vi-VN")} cảnh báo`}
-          hint={safeFraudAlerts > 0 ? "Nhấn để rà soát bất thường" : "Không ghi nhận bất thường"}
-          icon={<ShieldAlert size={20} />}
+          value={`${safeFraudAlerts.toLocaleString("vi-VN")} sự kiện`}
+          hint={safeFraudAlerts > 0 ? "Nhấn để rà soát bất thường" : "Không có bất thường"}
+          icon={<ShieldAlert size={18} />}
           tone={safeFraudAlerts > 0 ? "danger" : "positive"}
           href="/admin/audit"
         />
