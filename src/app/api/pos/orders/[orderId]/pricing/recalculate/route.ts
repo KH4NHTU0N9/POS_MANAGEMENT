@@ -5,7 +5,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import { toNumber } from "@/lib/format";
 import { mapPrismaError } from "@/lib/http";
@@ -167,7 +167,7 @@ export async function POST(
             });
             discountApprovedByUserId = consumed.approvedByUserId;
             overrideApprovalId = consumed.id;
-          } else if (can(auth.role, "discount.override")) {
+          } else if (await canAsync(auth.role, "discount.override")) {
             discountApprovedByUserId = auth.userId;
           } else {
             throw new RecalculateError(
