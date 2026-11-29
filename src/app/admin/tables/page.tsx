@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   KeyRound,
   Loader2,
@@ -18,12 +19,19 @@ import {
   Save,
   Search,
   Trash2,
+  Upload,
   Users,
   X,
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
-import { toNumber } from "@/lib/format";
+import { ImportExcelModal } from "@/components/admin/ImportExcelModal";
+import {
+  downloadWorkbookBuffer,
+  exportWorkbookBuffer,
+  type ExcelColumnDef,
+} from "@/lib/excel";
+import { getVnDateKey, toNumber } from "@/lib/format";
 
 type TableStatus = "AVAILABLE" | "OCCUPIED";
 
@@ -42,6 +50,22 @@ type TableRecord = {
 const DEFAULT_GROUPS = ["Tầng 1", "Tầng 2", "VIP"] as const;
 const QR_TOKEN_REGEX = /^[a-zA-Z0-9_-]+$/;
 const PAGE_SIZE = 100;
+
+type TableExcelRow = {
+  name: string;
+  group?: string;
+  capacity?: number;
+  qrToken?: string;
+  note?: string;
+};
+
+const TABLE_EXCEL_COLUMNS: readonly ExcelColumnDef<TableExcelRow>[] = [
+  { key: "name", header: "Tên phòng / bàn", required: true, width: 22 },
+  { key: "group", header: "Khu vực", defaultValue: "Tầng 1", width: 16 },
+  { key: "capacity", header: "Số ghế", type: "integer", defaultValue: 4, width: 12 },
+  { key: "qrToken", header: "QR Token (tùy chọn)", width: 22 },
+  { key: "note", header: "Ghi chú", width: 28 },
+];
 
 function formatTableStatusLabel(status: TableStatus): string {
   return status === "OCCUPIED" ? "Đang phục vụ" : "Bàn trống";
@@ -463,6 +487,7 @@ export default function AdminTablesPage() {
 
   const [standeeTable, setStandeeTable] = useState<TableRecord | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const standeeSvgRef = useRef<SVGSVGElement | null>(null);
 
   const origin = useSyncExternalStore(
@@ -615,6 +640,69 @@ export default function AdminTablesPage() {
     } finally {
       setRefreshing(false);
     }
+  }
+
+  async function exportTablesExcel() {
+    const exportRows = tables.map((t) => ({
+      name: t.name,
+      group: t.group,
+      capacity: t.capacity,
+      status: formatTableStatusLabel(t.status),
+      qrToken: t.qrToken,
+      qrVersion: t.qrVersion,
+      note: t.note ?? "",
+    }));
+    const bytes = await exportWorkbookBuffer({
+      sheetName: "Phòng bàn",
+      columns: [
+        { key: "name", header: "Tên phòng / bàn", width: 20 },
+        { key: "group", header: "Khu vực", width: 16 },
+        { key: "capacity", header: "Số ghế", type: "integer", width: 12 },
+        { key: "status", header: "Trạng thái", width: 16 },
+        { key: "qrToken", header: "Mã QR Token", width: 24 },
+        { key: "qrVersion", header: "Phiên bản QR", type: "integer", width: 12 },
+        { key: "note", header: "Ghi chú", width: 28 },
+      ],
+      rows: exportRows,
+    });
+    downloadWorkbookBuffer(`phong-ban-${getVnDateKey()}.xlsx`, bytes);
+    setNotice(`Đã xuất ${exportRows.length} phòng/bàn ra tệp Excel.`);
+  }
+
+  async function handleImportTables(validRows: TableExcelRow[]) {
+    let createdCount = 0;
+    const errors: string[] = [];
+    for (let i = 0; i < validRows.length; i += 1) {
+      const row = validRows[i]!;
+      const res = await fetch(withBranchParam("/api/admin/tables"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: row.name.trim(),
+          group: row.group?.trim() || "Tầng 1",
+          capacity: Math.max(1, Math.min(100, Math.round(Number(row.capacity ?? 4)))),
+          ...(row.qrToken?.trim() ? { qrToken: row.qrToken.trim() } : {}),
+          ...(row.note?.trim() ? { note: row.note.trim() } : {}),
+        }),
+      });
+      if (!res.ok) {
+        errors.push(`Dòng ${i + 1} (${row.name}): ${await extractError(res, "lỗi tạo bàn")}`);
+      } else {
+        createdCount += 1;
+      }
+    }
+    if (createdCount === 0 && errors.length > 0) {
+      throw new Error(errors[0]!);
+    }
+    const result = await fetchTables(page);
+    setTables(result.tables);
+    setTotal(result.total);
+    const msg =
+      errors.length > 0
+        ? `Đã nhập ${createdCount} bàn (${errors.length} dòng bỏ qua: ${errors[0]})`
+        : `Đã nhập thành công ${createdCount} phòng/bàn từ Excel.`;
+    setNotice(msg);
+    return { message: msg };
   }
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
@@ -923,16 +1011,35 @@ export default function AdminTablesPage() {
       title="Phòng/Bàn"
       subtitle="Điều phối bàn theo khu vực, trạng thái phục vụ, mã QR 128-bit đặt món tại bàn và in standee QR."
       right={
-        <button
-          type="button"
-          onClick={() => void handleRefresh()}
-          disabled={refreshing}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          title="Làm mới danh sách bàn"
-          aria-label="Làm mới danh sách phòng/bàn"
-        >
-          <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void exportTablesExcel()}
+            disabled={tables.length === 0}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+          >
+            <Download size={15} />
+            Xuất Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <Upload size={15} />
+            Nhập Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            disabled={refreshing}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+            title="Làm mới danh sách bàn"
+            aria-label="Làm mới danh sách phòng/bàn"
+          >
+            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
+          </button>
+        </div>
       }
     >
       <div className="space-y-4">
@@ -1610,6 +1717,23 @@ export default function AdminTablesPage() {
           </div>
         </div>
       )}
+      <ImportExcelModal<TableExcelRow>
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Nhập danh sách phòng / bàn từ Excel"
+        templateFilename="mau-phong-ban.xlsx"
+        sheetName="Phòng bàn"
+        columns={TABLE_EXCEL_COLUMNS}
+        exampleRows={[
+          {
+            name: "Bàn 10",
+            group: "Tầng 1",
+            capacity: 4,
+            note: "Gần cửa sổ",
+          },
+        ]}
+        onCommit={handleImportTables}
+      />
     </AppShell>
   );
 }
