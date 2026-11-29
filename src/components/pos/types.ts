@@ -7,6 +7,7 @@ import {
   type OrderPricingResult,
   type PricingLineInput,
 } from "@/lib/pos/pricing";
+import { calculateTimedServiceCharge } from "@/lib/pos/timed-service";
 import {
   evaluateOrderPromotions,
   type AppliedPromotion,
@@ -75,6 +76,8 @@ export type PosModifierGroup = {
   options: PosModifierOption[];
 };
 
+export type ProductType = "STANDARD" | "COMBO" | "TIMED_SERVICE";
+
 export type PosProduct = {
   id: string;
   name: string;
@@ -83,6 +86,11 @@ export type PosProduct = {
   unit?: string;
   allowDecimalQty?: boolean;
   isOpenPrice?: boolean;
+  productType?: ProductType;
+  billingUnitMinutes?: number | null;
+  hourlyRate?: number | null;
+  minChargeMinutes?: number | null;
+  roundingMinutes?: number | null;
   category: string;
   categoryId?: string;
   taxCategoryId?: string;
@@ -212,6 +220,12 @@ export type PosOrderItem = {
   holdState?: CourseHoldState;
   firedAt?: string | null;
   seatLabel?: string | null;
+  isTimedService?: boolean;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  pausedAt?: string | null;
+  pausedSeconds?: number;
+  servedByUserId?: string | null;
   voidReasonId?: string | null;
   voidReason?: { code: string; label: string } | null;
   voidedByUserId?: string | null;
@@ -225,6 +239,11 @@ export type PosOrderItem = {
       unit?: string;
       allowDecimalQty?: boolean;
       isOpenPrice?: boolean;
+      productType?: ProductType;
+      billingUnitMinutes?: number | null;
+      hourlyRate?: number | null;
+      minChargeMinutes?: number | null;
+      roundingMinutes?: number | null;
       categoryId?: string;
       taxCategoryId?: string;
       kitchenStation?: "HOT" | "COLD" | "BAR";
@@ -493,8 +512,11 @@ export type QrServiceRequestAlert = {
   tableId: string;
   tableName: string;
   group?: string;
+  orderId?: string | null;
   type: QrServiceRequestType;
   note: string | null;
+  source?: "QR" | "WAITER";
+  requestedByName?: string | null;
   createdAt: string;
 };
 
@@ -845,6 +867,7 @@ export function buildOrderPricingPreview(params: {
   activePromotions: PosPromotion[];
   customerGroup?: string | null;
   variantLookup: Map<string, PosVariant & { product: PosProduct }>;
+  nowMs?: number;
 }): OrderPricingPreviewResult {
   const {
     existingOrder,
@@ -857,8 +880,11 @@ export function buildOrderPricingPreview(params: {
     activePromotions,
     customerGroup,
     variantLookup,
+    nowMs,
   } = params;
 
+  const effectiveNowMs =
+    typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
   const hasTaxRules = Object.keys(taxRules).length > 0;
 
   const resolveTaxRate = (taxCategoryId?: string, productTaxRate?: number): number => {
@@ -881,9 +907,49 @@ export function buildOrderPricingPreview(params: {
       if (item.status === "CANCELLED") continue;
       const qty = sanitizeQty(item.quantity);
       if (qty <= 0) continue;
-      const unitPrice = Math.max(0, toNumber(item.unitPrice ?? item.variant?.price, 0));
-      const discount = extractOrderItemDiscount(item.modifiers);
       const lookupVariant = item.variantId ? variantLookup.get(item.variantId) : undefined;
+      const isTimed = Boolean(
+        item.isTimedService ||
+          item.variant?.product?.productType === "TIMED_SERVICE" ||
+          lookupVariant?.product.productType === "TIMED_SERVICE",
+      );
+
+      let unitPrice: number;
+      if (isTimed) {
+        const prod = item.variant?.product;
+        const fallbackProd = lookupVariant?.product;
+        const hourlyRate =
+          prod?.hourlyRate !== null && prod?.hourlyRate !== undefined
+            ? Math.max(0, toNumber(prod.hourlyRate, 0))
+            : fallbackProd?.hourlyRate !== null && fallbackProd?.hourlyRate !== undefined
+              ? Math.max(0, toNumber(fallbackProd.hourlyRate, 0))
+              : Math.max(0, toNumber(lookupVariant?.price, 0));
+        const modExtra = Array.isArray(item.itemModifiers)
+          ? item.itemModifiers.reduce(
+              (sum, m) => sum + Math.max(0, toNumber(m.extraPriceSnapshot, 0)),
+              0,
+            )
+          : 0;
+        const charge = calculateTimedServiceCharge({
+          startedAt: item.startedAt ?? null,
+          endedAt: item.endedAt ?? null,
+          pausedAt: item.pausedAt ?? null,
+          pausedSeconds: item.pausedSeconds ?? 0,
+          hourlyRate,
+          billingUnitMinutes:
+            prod?.billingUnitMinutes ?? fallbackProd?.billingUnitMinutes ?? null,
+          minChargeMinutes:
+            prod?.minChargeMinutes ?? fallbackProd?.minChargeMinutes ?? null,
+          roundingMinutes:
+            prod?.roundingMinutes ?? fallbackProd?.roundingMinutes ?? null,
+          now: effectiveNowMs,
+        });
+        unitPrice = charge.totalAmount + modExtra;
+      } else {
+        unitPrice = Math.max(0, toNumber(item.unitPrice ?? item.variant?.price, 0));
+      }
+
+      const discount = extractOrderItemDiscount(item.modifiers);
       const taxCatId =
         item.variant?.product?.taxCategoryId ?? lookupVariant?.product.taxCategoryId;
       const taxRate = resolveTaxRate(taxCatId, lookupVariant?.product.taxRate);
@@ -910,8 +976,10 @@ export function buildOrderPricingPreview(params: {
   for (const line of draftLines) {
     const qty = sanitizeQty(line.quantity);
     if (qty <= 0) continue;
-    const baseUnitPrice =
-      line.customUnitPrice !== undefined && Number.isFinite(line.customUnitPrice)
+    const isTimedDraft = line.variant.product.productType === "TIMED_SERVICE";
+    const baseUnitPrice = isTimedDraft
+      ? 0
+      : line.customUnitPrice !== undefined && Number.isFinite(line.customUnitPrice)
         ? Math.max(0, line.customUnitPrice)
         : Math.max(0, toNumber(line.variant.price, 0));
     const unitPrice = baseUnitPrice + Math.max(0, toNumber(line.modifierExtraPrice, 0));
@@ -975,4 +1043,112 @@ export function buildOrderPricingPreview(params: {
     appliedPromotions: promoResolution.appliedPromotions,
     promoCode: promoResolution.promoCode,
   };
+}
+
+export type PosShortcutAction =
+  | "OPEN_RESERVATIONS"
+  | "CYCLE_MODE"
+  | "FOCUS_MENU_SEARCH"
+  | "FOCUS_CUSTOMER_SEARCH"
+  | "TOGGLE_SHIFT"
+  | "OPEN_CHECKOUT"
+  | "SEND_TO_KITCHEN"
+  | "TOGGLE_SHORTCUT_HELP"
+  | "CLOSE_MODAL";
+
+export function isTypingTargetElement(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as { tagName?: unknown; isContentEditable?: unknown };
+  if (el.isContentEditable === true) return true;
+  if (typeof el.tagName !== "string") return false;
+  const tag = el.tagName.toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+export function resolvePosShortcutAction(params: {
+  key: string;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  isTypingTarget: boolean;
+  authRequired: boolean;
+  hasBlockingModal: boolean;
+}): PosShortcutAction | null {
+  if (params.ctrlKey || params.metaKey || params.altKey) return null;
+
+  if (params.key === "Escape") return "CLOSE_MODAL";
+  if (params.key === "?" || (params.key === "/" && params.shiftKey)) {
+    return params.isTypingTarget ? null : "TOGGLE_SHORTCUT_HELP";
+  }
+
+  if (params.authRequired) return null;
+
+  if (params.key === "F7") return "TOGGLE_SHIFT";
+  if (params.hasBlockingModal) return null;
+
+  switch (params.key) {
+    case "F1":
+      return "OPEN_RESERVATIONS";
+    case "F2":
+      return "CYCLE_MODE";
+    case "F3":
+      return "FOCUS_MENU_SEARCH";
+    case "F4":
+      return "FOCUS_CUSTOMER_SEARCH";
+    case "F9":
+      return "OPEN_CHECKOUT";
+    case "F10":
+      return "SEND_TO_KITCHEN";
+    default:
+      return null;
+  }
+}
+
+export function normalizeIncomingServiceRequest(
+  payload: {
+    id?: string;
+    tableId?: string;
+    tableName?: string;
+    group?: string;
+    orderId?: string | null;
+    type?: QrServiceRequestType;
+    note?: string | null;
+    source?: "QR" | "WAITER";
+    requestedByName?: string | null;
+    createdAt?: string;
+  } | null | undefined,
+  defaultSource: "QR" | "WAITER" = "QR",
+): QrServiceRequestAlert | null {
+  if (!payload?.tableId || !payload.type) return null;
+  const createdAt = payload.createdAt ?? new Date().toISOString();
+  const id =
+    payload.id && payload.id.trim().length > 0
+      ? payload.id.trim()
+      : `${payload.tableId}-${payload.type}-${createdAt}`;
+  return {
+    id,
+    tableId: payload.tableId,
+    tableName: payload.tableName ?? "Bàn",
+    group: payload.group,
+    orderId: payload.orderId ?? null,
+    type: payload.type,
+    note: payload.note ?? null,
+    source: payload.source ?? defaultSource,
+    requestedByName: payload.requestedByName ?? null,
+    createdAt,
+  };
+}
+
+export function upsertServiceRequestAlerts(
+  prev: QrServiceRequestAlert[],
+  incoming: QrServiceRequestAlert,
+): QrServiceRequestAlert[] {
+  const dedupKey = `${incoming.tableId}-${incoming.type}-${incoming.createdAt}`;
+  const filtered = prev.filter(
+    (item) =>
+      item.id !== incoming.id &&
+      `${item.tableId}-${item.type}-${item.createdAt}` !== dedupKey,
+  );
+  return [incoming, ...filtered].slice(0, 30);
 }
