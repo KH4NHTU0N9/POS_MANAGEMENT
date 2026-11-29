@@ -21,14 +21,41 @@ import {
   Save,
   Search,
   Trash2,
+  Upload,
   Wallet,
   X,
 } from "lucide-react";
 import { buildCsv } from "@/lib/csv";
+import { ImportExcelModal } from "@/components/admin/ImportExcelModal";
+import {
+  downloadWorkbookBuffer,
+  exportWorkbookBuffer,
+  type ExcelColumnDef,
+} from "@/lib/excel";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 
 type SupplierFilterMode = "ALL" | "DEBT" | "ACTIVE" | "INACTIVE";
 type PayMethodValue = "CASH" | "TRANSFER" | "VIETQR" | "CARD";
+
+type SupplierExcelRow = {
+  code: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  taxCode?: string;
+  address?: string;
+  note?: string;
+};
+
+const SUPPLIER_EXCEL_COLUMNS: readonly ExcelColumnDef<SupplierExcelRow>[] = [
+  { key: "code", header: "Mã nhà cung cấp", required: true, width: 16 },
+  { key: "name", header: "Tên nhà cung cấp", required: true, width: 28 },
+  { key: "phone", header: "Số điện thoại", width: 16 },
+  { key: "email", header: "Email", width: 22 },
+  { key: "taxCode", header: "Mã số thuế", width: 16 },
+  { key: "address", header: "Địa chỉ", width: 28 },
+  { key: "note", header: "Ghi chú", width: 24 },
+];
 
 type SupplierCashEntryDto = {
   id: string;
@@ -138,6 +165,7 @@ export default function AdminSuppliersPage() {
   // Delete / Deactivate confirmation modal
   const [deleteTarget, setDeleteTarget] = useState<SupplierDto | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const loadSuppliers = useCallback(
     async (signal?: AbortSignal) => {
@@ -458,6 +486,76 @@ export default function AdminSuppliersPage() {
     setNotice(`Đã xuất ${filteredSuppliers.length} nhà cung cấp ra tệp CSV.`);
   }
 
+  async function exportSuppliersExcel() {
+    const exportRows = filteredSuppliers.map((s) => ({
+      code: s.code,
+      name: s.name,
+      phone: s.phone,
+      email: s.email,
+      taxCode: s.taxCode,
+      address: s.address,
+      totalPurchased: s.totalPurchased,
+      totalPaid: s.totalPaid,
+      debt: s.debt,
+      status: s.isActive ? "Đang hoạt động" : "Ngừng giao dịch",
+    }));
+    const bytes = await exportWorkbookBuffer({
+      sheetName: "Nhà cung cấp",
+      columns: [
+        { key: "code", header: "Mã NCC", width: 14 },
+        { key: "name", header: "Tên nhà cung cấp", width: 26 },
+        { key: "phone", header: "Số điện thoại", width: 15 },
+        { key: "email", header: "Email", width: 22 },
+        { key: "taxCode", header: "Mã số thuế", width: 16 },
+        { key: "address", header: "Địa chỉ", width: 26 },
+        { key: "totalPurchased", header: "Tổng nhập (VNĐ)", type: "number", width: 18 },
+        { key: "totalPaid", header: "Đã trả (VNĐ)", type: "number", width: 18 },
+        { key: "debt", header: "Công nợ (VNĐ)", type: "number", width: 18 },
+        { key: "status", header: "Trạng thái", width: 16 },
+      ],
+      rows: exportRows,
+    });
+    downloadWorkbookBuffer(`nha-cung-cap-${getVnDateKey()}.xlsx`, bytes);
+    setNotice(`Đã xuất ${exportRows.length} nhà cung cấp ra tệp Excel.`);
+  }
+
+  async function handleImportSuppliers(validRows: SupplierExcelRow[]) {
+    let createdCount = 0;
+    const errors: string[] = [];
+    for (let i = 0; i < validRows.length; i += 1) {
+      const row = validRows[i]!;
+      const res = await fetch(withBranchParam("/api/admin/suppliers"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          code: row.code.trim(),
+          name: row.name.trim(),
+          phone: row.phone?.trim() || null,
+          email: row.email?.trim() || null,
+          taxCode: row.taxCode?.trim() || null,
+          address: row.address?.trim() || null,
+          note: row.note?.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        errors.push(`Dòng ${i + 1} (${row.code}): ${await extractError(res, "lỗi lưu NCC")}`);
+      } else {
+        createdCount += 1;
+      }
+    }
+    if (createdCount === 0 && errors.length > 0) {
+      throw new Error(errors[0]!);
+    }
+    await reloadSuppliers();
+    const msg =
+      errors.length > 0
+        ? `Đã nhập ${createdCount} NCC (${errors.length} dòng bỏ qua: ${errors[0]})`
+        : `Đã nhập thành công ${createdCount} nhà cung cấp từ Excel.`;
+    setNotice(msg);
+    return { message: msg };
+  }
+
   const payRemainingPreview = useMemo(() => {
     if (!payTarget) return 0;
     const parsed = toNumber(payAmount, 0);
@@ -487,6 +585,23 @@ export default function AdminSuppliersPage() {
           >
             <Download size={15} />
             Xuất CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportSuppliersExcel()}
+            disabled={filteredSuppliers.length === 0}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+          >
+            <Download size={15} />
+            Xuất Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <Upload size={15} />
+            Nhập Excel
           </button>
           <button
             type="button"
@@ -1278,6 +1393,25 @@ export default function AdminSuppliersPage() {
           </div>
         </div>
       )}
+      <ImportExcelModal<SupplierExcelRow>
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Nhập nhà cung cấp từ Excel"
+        templateFilename="mau-nha-cung-cap.xlsx"
+        sheetName="Nhà cung cấp"
+        columns={SUPPLIER_EXCEL_COLUMNS}
+        exampleRows={[
+          {
+            code: "NCC-001",
+            name: "Công ty Thực phẩm Xanh",
+            phone: "0901234567",
+            email: "contact@thucphamxanh.vn",
+            taxCode: "0312345678",
+            address: "123 Lê Lợi, Q.1, TP.HCM",
+          },
+        ]}
+        onCommit={handleImportSuppliers}
+      />
     </AppShell>
   );
 }
