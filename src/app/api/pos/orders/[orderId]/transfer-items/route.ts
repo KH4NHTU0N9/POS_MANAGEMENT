@@ -375,6 +375,11 @@ export async function POST(
                 holdState: existing.holdState,
                 firedAt: existing.firedAt,
                 seatLabel: existing.seatLabel,
+                isTimedService: existing.isTimedService,
+                startedAt: existing.startedAt,
+                endedAt: existing.endedAt,
+                pausedAt: existing.pausedAt,
+                pausedSeconds: existing.pausedSeconds,
                 ...(existing.itemModifiers.length > 0
                   ? {
                       itemModifiers: {
