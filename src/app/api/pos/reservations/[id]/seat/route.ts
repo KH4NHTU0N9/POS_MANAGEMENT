@@ -6,6 +6,7 @@ import {
   PaymentStatus,
   PayStatus,
   Prisma,
+  ProductType,
   ReservationStatus,
   SaleChannel,
   ShiftStatus,
@@ -346,6 +347,8 @@ export async function POST(
           quantity: number;
           unitPrice: number;
           note: string | null;
+          isTimedService: boolean;
+          startedAt: Date | null;
           modifiersJson: Prisma.InputJsonValue;
         }> = [];
 
@@ -369,11 +372,14 @@ export async function POST(
               ? Number(item.qty.toFixed(3))
               : Math.max(1, Math.round(item.qty));
             const unitPrice = toNumber(priceMap.get(variant.id), 0);
+            const isTimedService = variant.product.productType === ProductType.TIMED_SERVICE;
             preparedPreOrderItems.push({
               variantId: variant.id,
               quantity: qty,
-              unitPrice,
+              unitPrice: isTimedService ? 0 : unitPrice,
               note: item.note,
+              isTimedService,
+              startedAt: isTimedService ? now : null,
               modifiersJson: {
                 selected: [],
                 pricing: {
@@ -416,6 +422,9 @@ export async function POST(
                       modifiers: item.modifiersJson,
                       status: ItemStatus.PENDING,
                       note: item.note,
+                      isTimedService: item.isTimedService,
+                      startedAt: item.startedAt,
+                      pausedSeconds: 0,
                     })),
                   },
                 }
