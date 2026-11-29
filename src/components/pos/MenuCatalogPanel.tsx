@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type RefObject } from "react";
-import { Ban, CheckCircle2, ChefHat, Plus, Search, X } from "lucide-react";
+import { Ban, CheckCircle2, ChefHat, Clock3, Plus, Search, X } from "lucide-react";
 import { formatVnd } from "@/lib/format";
 import type { PosProduct, PosVariant, ResolvedDraftLine } from "./types";
 
@@ -249,8 +249,16 @@ export function MenuCatalogPanel({
                       </div>
                     )}
                     <span className="absolute bottom-1.5 right-1.5 rounded-md bg-white/95 px-1.5 py-0.5 text-[11px] font-black text-[#0066cc] shadow-xs backdrop-blur-[2px]">
-                      {formatVnd(firstAvailable?.price ?? product.price ?? 0)}
+                      {product.productType === "TIMED_SERVICE"
+                        ? `${formatVnd(product.hourlyRate ?? firstAvailable?.price ?? product.price ?? 0)}/giờ`
+                        : formatVnd(firstAvailable?.price ?? product.price ?? 0)}
                     </span>
+                    {product.productType === "TIMED_SERVICE" && (
+                      <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-teal-600/95 px-1.5 py-0.5 text-[10px] font-black text-white shadow-xs">
+                        <Clock3 size={10} />
+                        Tính giờ
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex flex-1 flex-col p-2.5">
