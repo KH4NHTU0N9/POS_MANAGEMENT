@@ -17,7 +17,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import { getVnDateKey, toNumber } from "@/lib/format";
 import { parseJsonBody } from "@/lib/http";
@@ -831,7 +831,7 @@ export async function PATCH(request: Request) {
           const cleanReason = (reason ?? "").trim() || "Hủy hóa đơn từ trang Quản trị";
 
           if (isPaidOrPartial) {
-            if (!can(auth.role, "payment.refund")) {
+            if (!(await canAsync(auth.role, "payment.refund"))) {
               throw new ApiHttpError(
                 403,
                 "Bạn không có quyền hoàn tiền/hủy hóa đơn đã thanh toán (yêu cầu quyền payment.refund)",
@@ -876,22 +876,47 @@ export async function PATCH(request: Request) {
               }
             }
 
+            const rawTotalCollected = cashCollected + bankCollected;
+            const priorRefundAgg = await tx.cashEntry.aggregate({
+              where: {
+                branchId,
+                orderId: order.id,
+                type: CashEntryType.EXPENSE,
+                status: CashEntryStatus.ACTIVE,
+                category: "Hoàn tiền đơn hàng",
+              },
+              _sum: { amount: true },
+            });
+            const alreadyRefunded = Math.max(
+              0,
+              Math.round(toNumber(priorRefundAgg._sum.amount, 0)),
+            );
+            const remainingRefundable = Math.max(0, rawTotalCollected - alreadyRefunded);
+            if (rawTotalCollected > 0 && alreadyRefunded > 0) {
+              const ratio = remainingRefundable / rawTotalCollected;
+              cashCollected = Math.round(cashCollected * ratio);
+              bankCollected = Math.max(0, remainingRefundable - cashCollected);
+            }
+
             const totalCollected = cashCollected + bankCollected;
 
             // Append-only compensating reversal CashEntry(EXPENSE) rows
             if (totalCollected > 0) {
-              const activeIncomeEntries = await tx.cashEntry.findMany({
-                where: {
-                  branchId,
-                  orderId: order.id,
-                  type: CashEntryType.INCOME,
-                  status: CashEntryStatus.ACTIVE,
-                  reversesEntryId: null,
-                  reversedBy: { is: null },
-                },
-                orderBy: { createdAt: "asc" },
-                select: { id: true, code: true, amount: true, partner: true },
-              });
+              const activeIncomeEntries =
+                alreadyRefunded === 0
+                  ? await tx.cashEntry.findMany({
+                      where: {
+                        branchId,
+                        orderId: order.id,
+                        type: CashEntryType.INCOME,
+                        status: CashEntryStatus.ACTIVE,
+                        reversesEntryId: null,
+                        reversedBy: { is: null },
+                      },
+                      orderBy: { createdAt: "asc" },
+                      select: { id: true, code: true, amount: true, partner: true },
+                    })
+                  : [];
 
               let reversedSum = 0;
               for (let i = 0; i < activeIncomeEntries.length; i += 1) {
@@ -941,12 +966,34 @@ export async function PATCH(request: Request) {
 
             // Balanced reversal AccountingEntry rows (5212/33311 vs 1111/1121/131)
             const creditBaseTotal = cashCollected + bankCollected + previousOrderDebt;
-            const accountingTotal = Math.max(total, creditBaseTotal);
-            const taxToReverse = Math.min(accountingTotal, tax);
-            const revenueToReverse = Math.max(0, accountingTotal - taxToReverse);
+            const accountingTotal = Math.max(0, Math.max(total, creditBaseTotal) - alreadyRefunded);
+            const fullTaxToReverse = Math.min(Math.max(total, creditBaseTotal), tax);
+            const fullRevenueToReverse = Math.max(0, Math.max(total, creditBaseTotal) - fullTaxToReverse);
+
+            const priorReversedEntries =
+              alreadyRefunded > 0
+                ? await tx.accountingEntry.findMany({
+                    where: {
+                      branchId,
+                      orderId: order.id,
+                      debit: { in: ["5212", "33311"] },
+                    },
+                    select: { debit: true, amount: true },
+                  })
+                : [];
+            let priorRev5212 = 0;
+            let priorRev33311 = 0;
+            for (const pe of priorReversedEntries) {
+              const amt = Math.max(0, Math.round(toNumber(pe.amount, 0)));
+              if (pe.debit === "5212") priorRev5212 += amt;
+              else if (pe.debit === "33311") priorRev33311 += amt;
+            }
+
+            const taxToReverse = Math.max(0, fullTaxToReverse - priorRev33311);
+            const revenueToReverse = Math.max(0, fullRevenueToReverse - priorRev5212);
             const receivableToReverse =
-              creditBaseTotal < accountingTotal
-                ? previousOrderDebt + (accountingTotal - creditBaseTotal)
+              creditBaseTotal + alreadyRefunded < accountingTotal + alreadyRefunded
+                ? previousOrderDebt
                 : previousOrderDebt;
 
             const reversalRows = buildBalancedJournalEntries(
@@ -1032,12 +1079,29 @@ export async function PATCH(request: Request) {
             },
           });
 
+          const nextCancelPricing: Prisma.InputJsonValue | undefined = isPaidOrPartial
+            ? ({
+                ...pricingRecord,
+                refund: {
+                  refundedAt: new Date().toISOString(),
+                  refundedByUserId: auth.userId,
+                  reason: cleanReason,
+                  restoreInventory: shouldRestoreInventory,
+                  previousStatus: order.status,
+                  previousPaymentStatus: order.paymentStatus,
+                  totalRefunded: total,
+                  debtReversed: previousOrderDebt,
+                },
+              } as Prisma.InputJsonValue)
+            : undefined;
+
           await tx.order.update({
             where: { id: order.id },
             data: {
               status: OrderStatus.CANCELLED,
               debtAmount: 0,
               version: { increment: 1 },
+              ...(nextCancelPricing ? { pricing: nextCancelPricing } : {}),
             },
           });
 
