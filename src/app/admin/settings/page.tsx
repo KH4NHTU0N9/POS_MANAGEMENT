@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -14,6 +15,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Save,
   Search,
@@ -618,6 +620,13 @@ export default function AdminSettingsPage() {
       subtitle="Cấu hình vận hành chi nhánh, Tích điểm thành viên (Loyalty), Đặt bàn, thanh toán, hóa đơn, chống gian lận và chính sách kho/thuế."
       right={
         <div className="flex items-center gap-2">
+          <Link
+            href="/admin/settings/printers"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <Printer size={15} />
+            <span className="hidden sm:inline">Máy in Bếp/Bar</span>
+          </Link>
           <button
             type="button"
             onClick={() => void handleRefresh()}
