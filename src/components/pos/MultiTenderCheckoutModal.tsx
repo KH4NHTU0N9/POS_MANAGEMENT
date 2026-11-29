@@ -8,6 +8,7 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  FileCheck2,
   Gift,
   MonitorSmartphone,
   NotebookPen,
@@ -21,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { formatVnd, toNumber } from "@/lib/format";
+import { EInvoiceModal } from "@/components/pos/EInvoiceModal";
 import {
   computeMaxRedeemablePoints,
   DEFAULT_LOYALTY_CONFIG,
@@ -171,6 +173,9 @@ export function MultiTenderCheckoutModal({
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [creditLimitExceeded, setCreditLimitExceeded] = useState(false);
+  const [confirmOverCreditLimit, setConfirmOverCreditLimit] = useState(false);
+  const [eInvoiceOpen, setEInvoiceOpen] = useState(false);
   const [creatingQr, setCreatingQr] = useState(false);
   const [vietQrState, setVietQrState] = useState<DynamicVietQrState | null>(null);
   const [copiedNotice, setCopiedNotice] = useState(false);
@@ -463,6 +468,7 @@ export function MultiTenderCheckoutModal({
       ...(promoCode ? { promoCode } : { clearPromo: true }),
       ...(order.version !== undefined ? { expectedVersion: order.version } : {}),
       ...(overrideToken ? { overrideToken } : {}),
+      ...(confirmOverCreditLimit ? { confirmOverCreditLimit: true } : {}),
       note: draft?.note?.trim() || undefined,
     };
 
@@ -476,6 +482,7 @@ export function MultiTenderCheckoutModal({
       pointsToRedeem: effectivePointsToRedeem,
       promoCode,
       overrideToken: Boolean(overrideToken),
+      confirmOverCreditLimit,
     });
     if (!idempotencyRef.current || idempotencyRef.current.sig !== sig) {
       idempotencyRef.current = { sig, key: createClientUuid() };
@@ -503,6 +510,11 @@ export function MultiTenderCheckoutModal({
 
       if (!res.ok) {
         const code = extractApiCode(body);
+        if (res.status === 409 && code === "CREDIT_LIMIT_EXCEEDED") {
+          setCreditLimitExceeded(true);
+          setError(extractApiError(body, "Khách hàng vượt hạn mức công nợ."));
+          return;
+        }
         if (res.status === 403 && code === "OVERRIDE_REQUIRED") {
           onRequestOverride({
             action: "DISCOUNT_OVERRIDE",
@@ -1023,6 +1035,20 @@ export function MultiTenderCheckoutModal({
                 </div>
               </div>
 
+              {creditLimitExceeded && (
+                <label className="mt-2.5 flex cursor-pointer items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+                  <input
+                    type="checkbox"
+                    checked={confirmOverCreditLimit}
+                    onChange={(e) => {
+                      setConfirmOverCreditLimit(e.target.checked);
+                      if (e.target.checked) setError(null);
+                    }}
+                  />
+                  <span>Xác nhận cho phép ghi nợ vượt hạn mức của khách hàng</span>
+                </label>
+              )}
+
               {error && (
                 <div
                   role="alert"
@@ -1066,11 +1092,28 @@ export function MultiTenderCheckoutModal({
                     <span>{submitting ? "Đang xử lý..." : "Xác nhận thu"}</span>
                   </button>
                 </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEInvoiceOpen(true)}
+                  className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 hover:border-[#0066cc] hover:text-[#0066cc] transition"
+                >
+                  <FileCheck2 size={14} />
+                  <span>Xuất Hóa đơn điện tử (HĐĐT)</span>
+                </button>
               </div>
             </>
           )}
         </div>
       </div>
+      <EInvoiceModal
+        open={eInvoiceOpen}
+        orderId={order.id}
+        defaultBuyerName={
+          activeCustomer.id !== WALKIN_CUSTOMER.id ? activeCustomer.name : "Khách lẻ"
+        }
+        onClose={() => setEInvoiceOpen(false)}
+      />
     </div>
   );
 }
