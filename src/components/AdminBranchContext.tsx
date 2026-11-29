@@ -25,6 +25,7 @@ export type AdminShellUser = {
   branchId: string | null;
   channel: string;
   role: string;
+  twoFactorEnabled?: boolean;
   permissions: string[];
 };
 
