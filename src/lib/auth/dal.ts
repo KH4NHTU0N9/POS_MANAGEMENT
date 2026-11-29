@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { getSessionCookie } from "@/lib/auth/cookies";
 import type { SessionChannel } from "@/lib/auth/jwt";
 import { sanitizeNextPath } from "@/lib/auth/policy";
-import { listPermissions, type Permission } from "@/lib/auth/rbac";
+import { listPermissionsAsync, type Permission } from "@/lib/auth/rbac";
 import { AuthError, requireAuth } from "@/lib/auth/session";
 
 if (typeof window !== "undefined") {
@@ -21,6 +21,7 @@ export type VerifiedServerSession = {
   branchId: string | null;
   channel: SessionChannel;
   jti: string;
+  twoFactorEnabled: boolean;
   permissions: Permission[];
 };
 
@@ -52,12 +53,15 @@ export const verifySession = cache(
           email: true,
           phone: true,
           isActive: true,
+          twoFactorEnabled: true,
         },
       });
 
       if (!user || !user.isActive) {
         return null;
       }
+
+      const permissions = await listPermissionsAsync(auth.role);
 
       return {
         userId: user.id,
@@ -68,7 +72,8 @@ export const verifySession = cache(
         branchId: auth.branchId,
         channel: auth.channel,
         jti: auth.jti,
-        permissions: listPermissions(auth.role),
+        twoFactorEnabled: user.twoFactorEnabled,
+        permissions,
       };
     } catch (error) {
       if (error instanceof AuthError) {
