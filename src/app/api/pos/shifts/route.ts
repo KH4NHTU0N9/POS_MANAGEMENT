@@ -18,7 +18,7 @@ import { prisma } from "@/lib/db";
 import { getSessionCookie } from "@/lib/auth/cookies";
 import { OverrideError, consumeOverrideApproval } from "@/lib/auth/override";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canWithMatrix, resolveRolePermissionsMatrix } from "@/lib/auth/rbac";
 import { AuthError, requireAuth, type AuthContext } from "@/lib/auth/session";
 import { withSerializableRetry } from "@/lib/db-retry";
 import { getVnDateKey, toNumber } from "@/lib/format";
@@ -467,7 +467,8 @@ export async function GET(request: Request) {
   if (!authResult.ok) return authResult.response;
   const auth = authResult.auth;
 
-  if (!can(auth.role, "order.read") && !can(auth.role, "shift.manage")) {
+  const rbacMatrix = await resolveRolePermissionsMatrix();
+  if (!canWithMatrix(auth.role, "order.read", rbacMatrix) && !canWithMatrix(auth.role, "shift.manage", rbacMatrix)) {
     return Response.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -541,8 +542,10 @@ export async function POST(request: Request) {
   const branchId = branchScope.branchId;
   const ipAddress = getClientIp(request);
 
+  const rbacMatrix = await resolveRolePermissionsMatrix();
+
   if (data.action === "OPEN") {
-    if (!can(auth.role, "shift.manage")) {
+    if (!canWithMatrix(auth.role, "shift.manage", rbacMatrix)) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -610,14 +613,14 @@ export async function POST(request: Request) {
   const isNoSale = data.type === CashDrawerEventType.NO_SALE;
   if (isNoSale) {
     if (
-      !can(auth.role, "drawer.open_no_sale") &&
-      !can(auth.role, "shift.manage") &&
-      !can(auth.role, "order.checkout")
+      !canWithMatrix(auth.role, "drawer.open_no_sale", rbacMatrix) &&
+      !canWithMatrix(auth.role, "shift.manage", rbacMatrix) &&
+      !canWithMatrix(auth.role, "order.checkout", rbacMatrix)
     ) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
   } else {
-    if (!can(auth.role, "shift.manage")) {
+    if (!canWithMatrix(auth.role, "shift.manage", rbacMatrix)) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
     if (data.amount === undefined || data.amount <= 0) {
@@ -683,7 +686,7 @@ export async function POST(request: Request) {
         let approvedByUserId: string | null = null;
 
         if (isNoSale) {
-          const hasDirectPermission = can(auth.role, "drawer.open_no_sale");
+          const hasDirectPermission = canWithMatrix(auth.role, "drawer.open_no_sale", rbacMatrix);
           if (data.overrideToken) {
             const consumed = await consumeOverrideApproval(tx, {
               overrideToken: data.overrideToken,
@@ -835,8 +838,10 @@ export async function PATCH(request: Request) {
   const branchId = branchScope.branchId;
   const ipAddress = getClientIp(request);
 
+  const rbacMatrix = await resolveRolePermissionsMatrix();
+
   if (data.action === "CLOSE") {
-    if (!can(auth.role, "shift.manage")) {
+    if (!canWithMatrix(auth.role, "shift.manage", rbacMatrix)) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -955,7 +960,7 @@ export async function PATCH(request: Request) {
   // Action === "REVIEW"
   const isSupervisor =
     (auth.role === Role.ADMIN || auth.role === Role.MANAGER) &&
-    (can(auth.role, "audit.read") || can(auth.role, "admin.read"));
+    (canWithMatrix(auth.role, "audit.read", rbacMatrix) || canWithMatrix(auth.role, "admin.read", rbacMatrix));
   if (!isSupervisor) {
     return Response.json({ error: "Forbidden" }, { status: 403 });
   }
