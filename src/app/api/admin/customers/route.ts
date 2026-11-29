@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { CashEntryStatus, CashEntryType, Prisma, Role } from "@prisma/client";
+import { CashEntryStatus, CashEntryType, CustomerType, Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
@@ -18,16 +18,31 @@ import {
 
 export const runtime = "nodejs";
 
-const CreateCustomerSchema = z.object({
+const SingleCustomerInputSchema = z.object({
   branchId: z.string().trim().optional(),
   code: z.string().trim().min(1, "Mã khách hàng không được trống").max(40),
   name: z.string().trim().min(1, "Tên khách hàng không được trống").max(120),
   phone: z.string().trim().max(30).optional(),
+  email: z.string().trim().max(120).nullable().optional(),
+  birthday: z.string().trim().max(32).nullable().optional(),
+  address: z.string().trim().max(255).nullable().optional(),
+  taxCode: z.string().trim().max(40).nullable().optional(),
+  customerType: z.nativeEnum(CustomerType).optional(),
   group: z.string().trim().min(1).max(50).optional(),
   points: z.number().int("Điểm phải là số nguyên").min(0, "Điểm không được âm").optional(),
   debt: z.number().finite().min(0, "Công nợ không được âm").optional(),
+  creditLimit: z.number().int().min(0).nullable().optional(),
+  debtDueDate: z.string().trim().max(32).nullable().optional(),
   status: z.string().trim().min(1).max(50).optional(),
 });
+
+const CreateCustomerSchema = z.union([
+  SingleCustomerInputSchema,
+  z.object({
+    branchId: z.string().trim().optional(),
+    importRows: z.array(SingleCustomerInputSchema).min(1).max(2000),
+  }),
+]);
 
 const UpdateCustomerSchema = z.object({
   id: z.string().trim().min(1),
@@ -35,9 +50,16 @@ const UpdateCustomerSchema = z.object({
   code: z.string().trim().min(1).max(40).optional(),
   name: z.string().trim().min(1).max(120).optional(),
   phone: z.string().trim().max(30).optional(),
+  email: z.string().trim().max(120).nullable().optional(),
+  birthday: z.string().trim().max(32).nullable().optional(),
+  address: z.string().trim().max(255).nullable().optional(),
+  taxCode: z.string().trim().max(40).nullable().optional(),
+  customerType: z.nativeEnum(CustomerType).optional(),
   group: z.string().trim().min(1).max(50).optional(),
   points: z.number().int("Điểm phải là số nguyên").min(0, "Điểm không được âm").optional(),
   debt: z.number().finite().min(0, "Công nợ không được âm").optional(),
+  creditLimit: z.number().int().min(0).nullable().optional(),
+  debtDueDate: z.string().trim().max(32).nullable().optional(),
   settleDebtAmount: z.number().finite().positive("Số tiền thu nợ phải lớn hơn 0").optional(),
   paymentMethod: z.enum(["CASH", "TRANSFER", "CARD", "VIETQR"]).optional(),
   adjustmentReason: z.string().trim().max(300).optional(),
@@ -48,26 +70,66 @@ const DeleteCustomerSchema = z.object({
   id: z.string().trim().min(1),
 });
 
+function parseOptionalDate(raw: string | null | undefined): Date | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw.trim() === "") return null;
+  const trimmed = raw.trim();
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T00:00:00.000+07:00` : trimmed;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    throw new ApiHttpError(400, `Ngày không hợp lệ: ${trimmed}`);
+  }
+  return d;
+}
+
 function serializeCustomer(c: {
   id: string;
   branchId: string;
   code: string;
   name: string;
   phone: string;
+  email: string | null;
+  birthday: Date | null;
+  address: string | null;
+  taxCode: string | null;
+  customerType: CustomerType;
   group: string;
   points: number;
   debt: unknown;
+  creditLimit: number | null;
+  debtDueDate: Date | null;
   status: string;
 }) {
+  const debt = Math.round(toNumber(c.debt, 0));
+  const nowMs = Date.now();
+  const dueMs = c.debtDueDate ? c.debtDueDate.getTime() : null;
+  const isOverCreditLimit = Boolean(
+    c.creditLimit !== null && c.creditLimit > 0 && debt > c.creditLimit,
+  );
+  const isDebtOverdue = Boolean(debt > 0 && dueMs !== null && dueMs < nowMs);
+  const isDebtDueSoon = Boolean(
+    debt > 0 && dueMs !== null && dueMs >= nowMs && dueMs <= nowMs + 7 * 86400_000,
+  );
+
   return {
     id: c.id,
     branchId: c.branchId,
     code: c.code,
     name: c.name,
     phone: c.phone,
+    email: c.email ?? null,
+    birthday: c.birthday ? c.birthday.toISOString().slice(0, 10) : null,
+    address: c.address ?? null,
+    taxCode: c.taxCode ?? null,
+    customerType: c.customerType,
     group: c.group,
     points: c.points,
-    debt: Math.round(toNumber(c.debt, 0)),
+    debt,
+    creditLimit: c.creditLimit ?? null,
+    debtDueDate: c.debtDueDate ? c.debtDueDate.toISOString().slice(0, 10) : null,
+    isOverCreditLimit,
+    isDebtOverdue,
+    isDebtDueSoon,
     status: c.status,
   };
 }
@@ -168,17 +230,96 @@ export async function POST(request: Request) {
   const ipAddress = getClientIp(request);
 
   try {
+    if ("importRows" in parsed.data) {
+      const importRows = parsed.data.importRows;
+      const summary = await prisma.$transaction(async (tx) => {
+        let createdCount = 0;
+        let updatedCount = 0;
+        for (const item of importRows) {
+          const existing = await tx.customer.findUnique({
+            where: { branchId_code: { branchId: branchScope.branchId, code: item.code } },
+            select: { id: true },
+          });
+          const birthdayVal = parseOptionalDate(item.birthday);
+          const debtDueVal = parseOptionalDate(item.debtDueDate);
+          if (existing) {
+            await tx.customer.update({
+              where: { id: existing.id },
+              data: {
+                name: item.name,
+                phone: item.phone ?? "",
+                ...(item.email !== undefined ? { email: item.email || null } : {}),
+                ...(birthdayVal !== undefined ? { birthday: birthdayVal } : {}),
+                ...(item.address !== undefined ? { address: item.address || null } : {}),
+                ...(item.taxCode !== undefined ? { taxCode: item.taxCode || null } : {}),
+                ...(item.customerType !== undefined ? { customerType: item.customerType } : {}),
+                ...(item.group !== undefined ? { group: item.group } : {}),
+                ...(item.creditLimit !== undefined ? { creditLimit: item.creditLimit } : {}),
+                ...(debtDueVal !== undefined ? { debtDueDate: debtDueVal } : {}),
+                ...(item.status !== undefined ? { status: item.status } : {}),
+              },
+            });
+            updatedCount += 1;
+          } else {
+            await tx.customer.create({
+              data: {
+                branchId: branchScope.branchId,
+                code: item.code,
+                name: item.name,
+                phone: item.phone ?? "",
+                email: item.email || null,
+                birthday: birthdayVal ?? null,
+                address: item.address || null,
+                taxCode: item.taxCode || null,
+                customerType: item.customerType ?? CustomerType.INDIVIDUAL,
+                group: item.group ?? "Thường",
+                points: item.points ?? 0,
+                debt: Math.round(item.debt ?? 0),
+                creditLimit: item.creditLimit ?? null,
+                debtDueDate: debtDueVal ?? null,
+                status: item.status ?? "Đang phục vụ",
+              },
+            });
+            createdCount += 1;
+          }
+        }
+        await tx.auditLog.create({
+          data: {
+            branchId: branchScope.branchId,
+            userId: auth.userId,
+            action: "customer.excel_import",
+            entity: "Customer",
+            newValue: toAuditJson({ total: importRows.length, createdCount, updatedCount }),
+            ipAddress,
+          },
+        });
+        return { createdCount, updatedCount };
+      });
+      return Response.json({ ok: true, ...summary }, { status: 201 });
+    }
+
+    const single = parsed.data;
+    const birthdayVal = parseOptionalDate(single.birthday) ?? null;
+    const debtDueVal = parseOptionalDate(single.debtDueDate) ?? null;
+
     const row = await prisma.$transaction(async (tx) => {
       const created = await tx.customer.create({
         data: {
           branchId: branchScope.branchId,
-          code: parsed.data.code,
-          name: parsed.data.name,
-          phone: parsed.data.phone ?? "",
-          group: parsed.data.group ?? "Thường",
-          points: parsed.data.points ?? 0,
-          debt: Math.round(parsed.data.debt ?? 0),
-          status: parsed.data.status ?? "Đang phục vụ",
+          code: single.code,
+          name: single.name,
+          phone: single.phone ?? "",
+          email: single.email || null,
+          birthday: birthdayVal,
+          address: single.address || null,
+          taxCode: single.taxCode || null,
+          customerType: single.customerType ?? CustomerType.INDIVIDUAL,
+          group: single.group ?? "Thường",
+          points: single.points ?? 0,
+          debt: Math.round(single.debt ?? 0),
+          creditLimit: single.creditLimit ?? null,
+          debtDueDate: debtDueVal,
+          status: single.status ?? "Đang phục vụ",
         },
       });
 
@@ -224,14 +365,24 @@ export async function PATCH(request: Request) {
     code,
     name,
     phone,
+    email,
+    birthday,
+    address,
+    taxCode,
+    customerType,
     group,
     points,
     debt,
+    creditLimit,
+    debtDueDate,
     settleDebtAmount,
     paymentMethod,
     adjustmentReason,
     status,
   } = parsed.data;
+
+  const parsedBirthday = parseOptionalDate(birthday);
+  const parsedDebtDueDate = parseOptionalDate(debtDueDate);
 
   try {
     const result = await withSerializableRetry(() =>
@@ -342,9 +493,16 @@ export async function PATCH(request: Request) {
             ...(code !== undefined ? { code } : {}),
             ...(name !== undefined ? { name } : {}),
             ...(phone !== undefined ? { phone } : {}),
+            ...(email !== undefined ? { email: email || null } : {}),
+            ...(parsedBirthday !== undefined ? { birthday: parsedBirthday } : {}),
+            ...(address !== undefined ? { address: address || null } : {}),
+            ...(taxCode !== undefined ? { taxCode: taxCode || null } : {}),
+            ...(customerType !== undefined ? { customerType } : {}),
             ...(group !== undefined ? { group } : {}),
             ...(pointsChanged ? { points } : {}),
             ...(debtChanged ? { debt: nextDebt } : {}),
+            ...(creditLimit !== undefined ? { creditLimit } : {}),
+            ...(parsedDebtDueDate !== undefined ? { debtDueDate: parsedDebtDueDate } : {}),
             ...(status !== undefined ? { status } : {}),
           },
         });
