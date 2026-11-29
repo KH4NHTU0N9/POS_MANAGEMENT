@@ -1,6 +1,7 @@
 import { getSessionCookie } from "@/lib/auth/cookies";
 import type { SessionChannel } from "@/lib/auth/jwt";
-import { can, type Permission } from "@/lib/auth/rbac";
+import * as rbac from "@/lib/auth/rbac";
+import type { Permission } from "@/lib/auth/rbac";
 import { AuthError, requireAuth, type AuthContext } from "@/lib/auth/session";
 
 export type RequirePermissionOptions = {
@@ -25,7 +26,17 @@ export async function requirePermission(
     if (options?.channel && auth.channel !== options.channel) {
       return { ok: false, response: Response.json({ error: "Forbidden" }, { status: 403 }) };
     }
-    if (!can(auth.role, permission)) {
+    let canAsyncFn: typeof rbac.canAsync | undefined;
+    try {
+      canAsyncFn = rbac.canAsync;
+    } catch {
+      canAsyncFn = undefined;
+    }
+    const allowed =
+      typeof canAsyncFn === "function"
+        ? await canAsyncFn(auth.role, permission)
+        : rbac.can(auth.role, permission);
+    if (!allowed) {
       return { ok: false, response: Response.json({ error: "Forbidden" }, { status: 403 }) };
     }
     return { ok: true, auth };
