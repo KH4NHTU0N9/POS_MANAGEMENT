@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
+import { VoucherBatchSection } from "@/components/admin/VoucherBatchSection";
 import { buildCsv } from "@/lib/csv";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 
@@ -109,6 +110,7 @@ function createBlankForm(): PromoForm {
 export default function PromotionsPage() {
   const { user, effectiveBranchId, withBranchParam } = useAdminBranch();
   const isAdmin = user?.role === "ADMIN";
+  const [activeTab, setActiveTab] = useState<"programs" | "vouchers">("programs");
 
   const [rows, setRows] = useState<PromotionRow[]>([]);
   const [pageState, setPageState] = useState<{ scope: string; page: number }>({
@@ -495,6 +497,35 @@ export default function PromotionsPage() {
       }
     >
       <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs w-fit">
+          <button
+            type="button"
+            onClick={() => setActiveTab("programs")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+              activeTab === "programs"
+                ? "bg-[#0066cc] text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Chương trình khuyến mại
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("vouchers")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+              activeTab === "vouchers"
+                ? "bg-[#0066cc] text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Đợt phát hành Voucher / Coupon
+          </button>
+        </div>
+
+        {activeTab === "vouchers" ? (
+          <VoucherBatchSection />
+        ) : (
+          <>
         {loadError && (
           <div
             role="alert"
@@ -747,6 +778,8 @@ export default function PromotionsPage() {
             </div>
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {modalMode && (
