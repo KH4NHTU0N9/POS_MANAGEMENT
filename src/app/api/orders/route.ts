@@ -5,6 +5,7 @@ import {
   OverrideAction,
   PayStatus,
   Prisma,
+  ProductType,
   SaleChannel,
   ShiftStatus,
   TableStatus,
@@ -13,7 +14,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import {
   deductInventory,
@@ -733,16 +734,26 @@ export async function POST(request: Request) {
                 0,
               );
               const effectiveUnitPrice = basePrice + modifierExtra;
+              const isTimedService =
+                item.variant.product.productType === ProductType.TIMED_SERVICE;
+              const startedAt =
+                isTimedService &&
+                !pendingQrApproval &&
+                item.holdState !== CourseHoldState.HELD
+                  ? now
+                  : null;
 
               return {
                 variantId: item.variant.id,
                 quantity: item.quantity,
-                unitPrice: effectiveUnitPrice,
+                unitPrice: isTimedService ? modifierExtra : effectiveUnitPrice,
                 note: item.note,
                 course: item.course,
                 holdState: item.holdState,
                 firedAt: item.holdState === CourseHoldState.FIRED ? now : null,
                 seatLabel: item.seatLabel,
+                isTimedService,
+                startedAt,
                 modifiers: item.modifiers,
                 itemModifiersCreate,
                 modifiersJson: {
@@ -843,6 +854,9 @@ export async function POST(request: Request) {
                     holdState: item.holdState,
                     firedAt: item.firedAt,
                     seatLabel: item.seatLabel,
+                    isTimedService: item.isTimedService,
+                    startedAt: item.startedAt,
+                    pausedSeconds: 0,
                     ...(item.itemModifiersCreate.length > 0
                       ? {
                           itemModifiers: {
@@ -952,7 +966,7 @@ export async function POST(request: Request) {
             if (
               authRes.kind === "staff" &&
               hasPositiveManualDiscount(effectiveDiscount) &&
-              !can(authRes.auth.role, "discount.override")
+              !(await canAsync(authRes.auth.role, "discount.override"))
             ) {
               const overrideResourceId = effectiveTableId ?? effectiveBranchId;
               if (body.overrideToken) {
@@ -1005,6 +1019,9 @@ export async function POST(request: Request) {
                     holdState: item.holdState,
                     firedAt: item.firedAt,
                     seatLabel: item.seatLabel,
+                    isTimedService: item.isTimedService,
+                    startedAt: item.startedAt,
+                    pausedSeconds: 0,
                     ...(item.itemModifiersCreate.length > 0
                       ? {
                           itemModifiers: {
