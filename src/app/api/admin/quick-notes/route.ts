@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { parseJsonBody } from "@/lib/http";
 import {
   ApiHttpError,
@@ -85,7 +85,7 @@ export async function GET(request: Request) {
     const categoryIdParam = url.searchParams.get("categoryId")?.trim() || null;
     const exactCategory = url.searchParams.get("exactCategory") === "true";
     const includeInactiveParam = url.searchParams.get("includeInactive") === "true";
-    const includeInactive = includeInactiveParam && can(auth.role, "menu.write");
+    const includeInactive = includeInactiveParam && (await canAsync(auth.role, "menu.write"));
     const q = url.searchParams.get("q")?.trim() || null;
 
     let categoryFilter: Prisma.QuickNoteWhereInput | undefined;
