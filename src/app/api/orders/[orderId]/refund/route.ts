@@ -18,7 +18,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import {
   ensureAndLockInventoryBalances,
@@ -523,7 +523,7 @@ export async function POST(
           });
           approvedByUserId = consumed.approvedByUserId;
           overrideApprovalId = consumed.id;
-        } else if (can(auth.role, "payment.refund")) {
+        } else if (await canAsync(auth.role, "payment.refund")) {
           approvedByUserId = auth.userId;
         } else {
           throw new RefundOrderError(
@@ -591,6 +591,30 @@ export async function POST(
           }
         }
 
+        const rawTotalCollected = cashCollected + bankCollected;
+
+        // Cumulative refund guard: subtract any prior partial returns from /admin/returns
+        const priorRefundCashAgg = await tx.cashEntry.aggregate({
+          where: {
+            branchId: order.branchId,
+            orderId: order.id,
+            type: CashEntryType.EXPENSE,
+            status: CashEntryStatus.ACTIVE,
+            category: "Hoàn tiền đơn hàng",
+          },
+          _sum: { amount: true },
+        });
+        const alreadyRefunded = Math.max(
+          0,
+          Math.round(toNumber(priorRefundCashAgg._sum.amount, 0)),
+        );
+        const remainingRefundable = Math.max(0, rawTotalCollected - alreadyRefunded);
+        if (rawTotalCollected > 0 && alreadyRefunded > 0) {
+          const ratio = remainingRefundable / rawTotalCollected;
+          cashCollected = Math.round(cashCollected * ratio);
+          bankCollected = Math.max(0, remainingRefundable - cashCollected);
+        }
+
         const totalCollected = cashCollected + bankCollected;
         const shortId = order.id.slice(0, 8).toUpperCase();
         const partnerName = order.customer?.name ?? "Khách lẻ";
@@ -598,23 +622,26 @@ export async function POST(
         const refundCodePrefix = `REF-${order.id.slice(0, 8)}-${Date.now().toString(36)}`;
 
         // Strictly append-only compensating reversal CashEntry rows (type: EXPENSE)
-        const activeIncomeCashEntries = await tx.cashEntry.findMany({
-          where: {
-            branchId: order.branchId,
-            orderId: order.id,
-            type: CashEntryType.INCOME,
-            status: CashEntryStatus.ACTIVE,
-            reversesEntryId: null,
-            reversedBy: { is: null },
-          },
-          orderBy: { createdAt: "asc" },
-          select: {
-            id: true,
-            code: true,
-            amount: true,
-            partner: true,
-          },
-        });
+        const activeIncomeCashEntries =
+          alreadyRefunded === 0
+            ? await tx.cashEntry.findMany({
+                where: {
+                  branchId: order.branchId,
+                  orderId: order.id,
+                  type: CashEntryType.INCOME,
+                  status: CashEntryStatus.ACTIVE,
+                  reversesEntryId: null,
+                  reversedBy: { is: null },
+                },
+                orderBy: { createdAt: "asc" },
+                select: {
+                  id: true,
+                  code: true,
+                  amount: true,
+                  partner: true,
+                },
+              })
+            : [];
 
         const createdCashEntryIds: string[] = [];
         let reversedViaOriginals = 0;
