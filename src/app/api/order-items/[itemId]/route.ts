@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import { mapPrismaError, parseJsonBody } from "@/lib/http";
 import { emitBranchEvent, emitOrderEvent, emitTableEvent, getIO } from "@/lib/realtime";
@@ -110,7 +110,7 @@ export async function PATCH(
 
     const isRecall = action === "RECALL";
     if (isRecall) {
-      if (!can(auth.role, "kds.write")) {
+      if (!(await canAsync(auth.role, "kds.write"))) {
         return Response.json(
           {
             error: "Chỉ bếp hoặc quản lý (kds.write) mới được gọi lại món (Recall)",
@@ -244,7 +244,14 @@ export async function PATCH(
 
         const updatedItem = await tx.orderItem.update({
           where: { id: itemId },
-          data: { status: nextItemStatus },
+          data: {
+            status: nextItemStatus,
+            ...(nextItemStatus === ItemStatus.SERVED
+              ? { servedByUserId: auth.userId }
+              : isRecall
+                ? { servedByUserId: null }
+                : {}),
+          },
           include: {
             variant: { include: { product: true } },
             voidReason: { select: { code: true, label: true } },
@@ -301,7 +308,8 @@ export async function PATCH(
             newValue: {
               status: nextItemStatus,
               orderStatus: nextOrderStatus,
-              ...(isRecall ? { recall: true, reason: reason ?? null } : {}),
+              ...(nextItemStatus === ItemStatus.SERVED ? { servedByUserId: auth.userId } : {}),
+              ...(isRecall ? { recall: true, reason: reason ?? null, servedByUserId: null } : {}),
             },
           },
         });
