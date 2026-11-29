@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import {
@@ -13,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock3,
   Download,
   FlaskConical,
   ImagePlus,
@@ -35,9 +37,17 @@ import {
   X,
 } from "lucide-react";
 import { buildCsv } from "@/lib/csv";
+import { ImportExcelModal } from "@/components/admin/ImportExcelModal";
+import {
+  downloadWorkbookBuffer,
+  exportWorkbookBuffer,
+  type ExcelColumnDef,
+} from "@/lib/excel";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
+import { calculateTimedServiceCharge } from "@/lib/pos/timed-service";
 
 type KitchenStation = "HOT" | "COLD" | "BAR";
+type ProductType = "STANDARD" | "COMBO" | "TIMED_SERVICE";
 type MenuSection = "menu" | "quick-notes";
 type MenuTab = "products" | "modifiers" | "bom" | "pricing";
 
@@ -53,7 +63,41 @@ type QuickNoteDto = {
   branch: { id: string; name: string } | null;
 };
 
-const UNIT_PRESETS = ["Phần", "Đĩa", "Nồi", "Kg", "Ly", "Chai"] as const;
+const UNIT_PRESETS = ["Phần", "Đĩa", "Nồi", "Kg", "Ly", "Chai", "Giờ"] as const;
+
+type MenuExcelRow = {
+  name: string;
+  categoryName?: string;
+  unit?: string;
+  price: number;
+  sku?: string;
+  station?: "HOT" | "COLD" | "BAR";
+  productType?: "STANDARD" | "COMBO" | "TIMED_SERVICE";
+};
+
+const MENU_EXCEL_COLUMNS: readonly ExcelColumnDef<MenuExcelRow>[] = [
+  { key: "name", header: "Tên món / Dịch vụ", required: true, width: 28 },
+  { key: "categoryName", header: "Nhóm hàng", defaultValue: "Món chính", width: 18 },
+  { key: "unit", header: "Đơn vị tính", defaultValue: "Phần", width: 12 },
+  { key: "price", header: "Giá bán (VNĐ)", required: true, type: "number", width: 16 },
+  { key: "sku", header: "Mã SKU (tùy chọn)", width: 18 },
+  {
+    key: "station",
+    header: "Trạm bếp (HOT/COLD/BAR)",
+    type: "enum",
+    enumValues: ["HOT", "COLD", "BAR"],
+    defaultValue: "HOT",
+    width: 20,
+  },
+  {
+    key: "productType",
+    header: "Loại hàng (STANDARD/COMBO/TIMED_SERVICE)",
+    type: "enum",
+    enumValues: ["STANDARD", "COMBO", "TIMED_SERVICE"],
+    defaultValue: "STANDARD",
+    width: 30,
+  },
+];
 
 type CategoryOption = { id: string; name: string };
 type TaxCategoryOption = { id: string; name: string; productsCount?: number };
@@ -124,6 +168,11 @@ type ProductDto = {
   unit?: string;
   allowDecimalQty?: boolean;
   isOpenPrice?: boolean;
+  productType?: ProductType;
+  billingUnitMinutes?: number | null;
+  hourlyRate?: number | null;
+  minChargeMinutes?: number | null;
+  roundingMinutes?: number | null;
   categoryId: string;
   category: CategoryOption;
   taxCategoryId: string;
@@ -208,6 +257,30 @@ function formatVariantLabel(
   return variantName ? `${productName} (${variantName}) · ${sku}` : `${productName} · ${sku}`;
 }
 
+function MenuSearchParamsSync({
+  onSync,
+}: {
+  onSync: (section: MenuSection, tab: MenuTab) => void;
+}) {
+  const searchParams = useSearchParams();
+
+  useEffect(() => {
+    const sec = searchParams?.get("section") ?? null;
+    const tab = searchParams?.get("tab") ?? null;
+    if (sec === "quick-notes") {
+      onSync("quick-notes", "products");
+      return;
+    }
+    const nextTab: MenuTab =
+      tab === "products" || tab === "modifiers" || tab === "bom" || tab === "pricing"
+        ? tab
+        : "products";
+    onSync("menu", nextTab);
+  }, [searchParams, onSync]);
+
+  return null;
+}
+
 export default function EnterpriseMenuPage() {
   const { user, branches: contextBranches, effectiveBranchId, withBranchParam } = useAdminBranch();
   const isHqAdmin = user?.role === "ADMIN";
@@ -215,9 +288,17 @@ export default function EnterpriseMenuPage() {
 
   const [menuSection, setMenuSection] = useState<MenuSection>("menu");
   const [activeTab, setActiveTab] = useState<MenuTab>("products");
+
+  const handleSearchParamsSync = useCallback((section: MenuSection, tab: MenuTab) => {
+    setMenuSection(section);
+    if (section === "menu") {
+      setActiveTab(tab);
+    }
+  }, []);
   const [notice, setNotice] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [importExcelOpen, setImportExcelOpen] = useState(false);
 
   // --- SECTION 2: QUICK NOTES (G8) ---
   const [quickNotes, setQuickNotes] = useState<QuickNoteDto[]>([]);
@@ -287,6 +368,11 @@ export default function EnterpriseMenuPage() {
   const [prodUnit, setProdUnit] = useState("Phần");
   const [prodAllowDecimalQty, setProdAllowDecimalQty] = useState(false);
   const [prodIsOpenPrice, setProdIsOpenPrice] = useState(false);
+  const [prodType, setProdType] = useState<ProductType>("STANDARD");
+  const [prodHourlyRate, setProdHourlyRate] = useState("100000");
+  const [prodBillingUnitMinutes, setProdBillingUnitMinutes] = useState("15");
+  const [prodMinChargeMinutes, setProdMinChargeMinutes] = useState("0");
+  const [prodRoundingMinutes, setProdRoundingMinutes] = useState("15");
   const [prodActive, setProdActive] = useState(true);
   const [draftVariants, setDraftVariants] = useState<VariantDraftRow[]>([
     { key: "v1", name: "Size M", sku: "", price: "0" },
@@ -774,6 +860,11 @@ export default function EnterpriseMenuPage() {
     setProdUnit("Phần");
     setProdAllowDecimalQty(false);
     setProdIsOpenPrice(false);
+    setProdType("STANDARD");
+    setProdHourlyRate("100000");
+    setProdBillingUnitMinutes("15");
+    setProdMinChargeMinutes("0");
+    setProdRoundingMinutes("15");
     setProdActive(true);
     setDraftVariants([{ key: `v-${Date.now()}`, name: "Size M", sku: "", price: "35000" }]);
     setProdFormError(null);
@@ -792,6 +883,13 @@ export default function EnterpriseMenuPage() {
     setProdUnit(product.unit?.trim() || "Phần");
     setProdAllowDecimalQty(Boolean(product.allowDecimalQty));
     setProdIsOpenPrice(Boolean(product.isOpenPrice));
+    setProdType(product.productType ?? "STANDARD");
+    setProdHourlyRate(
+      String(product.hourlyRate ?? product.variants[0]?.price ?? 100000),
+    );
+    setProdBillingUnitMinutes(String(product.billingUnitMinutes ?? 15));
+    setProdMinChargeMinutes(String(product.minChargeMinutes ?? 0));
+    setProdRoundingMinutes(String(product.roundingMinutes ?? product.billingUnitMinutes ?? 15));
     setProdActive(product.isActive);
     setProdFormError(null);
     setProductModalMode("edit");
@@ -846,6 +944,31 @@ export default function EnterpriseMenuPage() {
       return;
     }
 
+    const isTimedProduct = prodType === "TIMED_SERVICE";
+    const parsedHourlyRate = Math.round(Number(prodHourlyRate));
+    const parsedBillingUnit = Math.floor(Number(prodBillingUnitMinutes));
+    const parsedMinCharge = Math.floor(Number(prodMinChargeMinutes));
+    const parsedRounding = Math.floor(Number(prodRoundingMinutes));
+
+    if (isTimedProduct) {
+      if (!Number.isFinite(parsedHourlyRate) || parsedHourlyRate < 0) {
+        setProdFormError("Đơn giá theo giờ phải là số không âm.");
+        return;
+      }
+      if (!Number.isFinite(parsedBillingUnit) || parsedBillingUnit <= 0) {
+        setProdFormError("Block tính giờ phải >= 1 phút.");
+        return;
+      }
+      if (!Number.isFinite(parsedMinCharge) || parsedMinCharge < 0) {
+        setProdFormError("Thời gian tối thiểu không được âm.");
+        return;
+      }
+      if (!Number.isFinite(parsedRounding) || parsedRounding <= 0) {
+        setProdFormError("Bước làm tròn phải >= 1 phút.");
+        return;
+      }
+    }
+
     setSavingProduct(true);
     setProdFormError(null);
     try {
@@ -875,9 +998,18 @@ export default function EnterpriseMenuPage() {
           name: trimmedName,
           description: prodDesc.trim() || null,
           imageUrl: prodImageUrl,
-          unit: prodUnit.trim() || "Phần",
+          unit: prodUnit.trim() || (isTimedProduct ? "Giờ" : "Phần"),
           allowDecimalQty: prodAllowDecimalQty,
           isOpenPrice: prodIsOpenPrice,
+          productType: prodType,
+          ...(isTimedProduct
+            ? {
+                hourlyRate: parsedHourlyRate,
+                billingUnitMinutes: parsedBillingUnit,
+                minChargeMinutes: parsedMinCharge,
+                roundingMinutes: parsedRounding,
+              }
+            : {}),
           station: prodStation,
           isActive: prodActive,
           variants: parsedVariants,
@@ -905,9 +1037,23 @@ export default function EnterpriseMenuPage() {
           productName: trimmedName,
           description: prodDesc.trim() || null,
           imageUrl: prodImageUrl,
-          unit: prodUnit.trim() || "Phần",
+          unit: prodUnit.trim() || (isTimedProduct ? "Giờ" : "Phần"),
           allowDecimalQty: prodAllowDecimalQty,
           isOpenPrice: prodIsOpenPrice,
+          productType: prodType,
+          ...(isTimedProduct
+            ? {
+                hourlyRate: parsedHourlyRate,
+                billingUnitMinutes: parsedBillingUnit,
+                minChargeMinutes: parsedMinCharge,
+                roundingMinutes: parsedRounding,
+              }
+            : {
+                hourlyRate: null,
+                billingUnitMinutes: null,
+                minChargeMinutes: null,
+                roundingMinutes: null,
+              }),
           station: prodStation,
           isActive: prodActive,
           ...(creatingNewCat && prodNewCategory.trim()
@@ -1101,6 +1247,77 @@ export default function EnterpriseMenuPage() {
     anchor.click();
     URL.revokeObjectURL(url);
     setNotice(`Đã xuất ${rows.length} dòng biến thể ra tệp CSV.`);
+  }
+
+  async function exportProductsExcel() {
+    const exportRows = products.flatMap((p) =>
+      p.variants.map((v) => ({
+        sku: v.sku,
+        name: p.name,
+        variantName: v.name ?? "",
+        categoryName: p.category.name,
+        unit: p.unit,
+        taxCategoryName: p.taxCategory.name,
+        station: STATION_LABELS[p.kitchenStation] ?? p.kitchenStation,
+        price: v.price,
+        status: v.isActive ? "Đang bán" : "Tạm dừng",
+        availability: v.isAvailable ? "Còn hàng" : "Hết món (86)",
+      })),
+    );
+    const bytes = await exportWorkbookBuffer({
+      sheetName: "Thực đơn",
+      columns: [
+        { key: "sku", header: "Mã SKU", width: 16 },
+        { key: "name", header: "Tên sản phẩm", width: 26 },
+        { key: "variantName", header: "Biến thể", width: 16 },
+        { key: "categoryName", header: "Nhóm hàng", width: 18 },
+        { key: "unit", header: "ĐVT", width: 10 },
+        { key: "taxCategoryName", header: "Thuế", width: 14 },
+        { key: "station", header: "Trạm bếp", width: 14 },
+        { key: "price", header: "Giá bán (VNĐ)", type: "number", width: 16 },
+        { key: "status", header: "Trạng thái bán", width: 14 },
+        { key: "availability", header: "Tình trạng", width: 14 },
+      ],
+      rows: exportRows,
+    });
+    downloadWorkbookBuffer(`thuc-don-${getVnDateKey()}.xlsx`, bytes);
+    setNotice(`Đã xuất ${exportRows.length} dòng thực đơn ra file Excel.`);
+  }
+
+  async function handleImportMenuExcel(validRows: MenuExcelRow[]) {
+    let createdCount = 0;
+    const errors: string[] = [];
+    for (let i = 0; i < validRows.length; i += 1) {
+      const row = validRows[i]!;
+      const res = await fetch("/api/admin/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: row.name.trim(),
+          categoryName: row.categoryName?.trim() || "Món chính",
+          unit: row.unit?.trim() || "Phần",
+          price: Math.max(0, Number(row.price ?? 0)),
+          ...(row.sku?.trim() ? { sku: row.sku.trim() } : {}),
+          station: row.station || "HOT",
+          productType: row.productType || "STANDARD",
+        }),
+      });
+      if (!res.ok) {
+        errors.push(`Dòng ${i + 1} (${row.name}): ${await extractError(res, "lỗi lưu món")}`);
+      } else {
+        createdCount += 1;
+      }
+    }
+    if (createdCount === 0 && errors.length > 0) {
+      throw new Error(errors[0]!);
+    }
+    await reloadActiveTab();
+    const msg =
+      errors.length > 0
+        ? `Đã nhập ${createdCount} món (${errors.length} dòng bỏ qua: ${errors[0]})`
+        : `Đã nhập thành công ${createdCount} món từ Excel.`;
+    setNotice(msg);
+    return { message: msg };
   }
 
   // --- TAB 2 HANDLERS (MODIFIERS) ---
@@ -1927,6 +2144,29 @@ export default function EnterpriseMenuPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => void exportProductsExcel()}
+                  disabled={products.length === 0}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                >
+                  <Download size={15} />
+                  Xuất Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportExcelOpen(true)}
+                  disabled={!isHqAdmin}
+                  title={
+                    isHqAdmin
+                      ? "Nhập danh sách món từ file Excel"
+                      : "Chỉ Quản trị HQ (ADMIN) mới được nhập món toàn hệ thống"
+                  }
+                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Upload size={15} />
+                  Nhập Excel
+                </button>
+                <button
+                  type="button"
                   onClick={openCreateProductModal}
                   disabled={!isHqAdmin}
                   title={
@@ -1945,6 +2185,9 @@ export default function EnterpriseMenuPage() {
         </div>
       }
     >
+      <Suspense fallback={null}>
+        <MenuSearchParamsSync onSync={handleSearchParamsSync} />
+      </Suspense>
       <div className="space-y-4">
         {/* Top Sub-Tab Toggle: Thực đơn món ăn | Ghi chú nhanh 1 chạm */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2502,6 +2745,13 @@ export default function EnterpriseMenuPage() {
                                 <span className="inline-flex items-center gap-1 rounded bg-purple-100 px-2 py-0.5 text-xs font-bold text-purple-800">
                                   <Sparkles size={11} />
                                   Thời giá
+                                </span>
+                              )}
+                              {product.productType === "TIMED_SERVICE" && (
+                                <span className="inline-flex items-center gap-1 rounded bg-teal-100 px-2 py-0.5 text-xs font-bold text-teal-900">
+                                  <Clock3 size={11} />
+                                  Tính giờ · {formatVnd(product.hourlyRate ?? 0)}/giờ · Block{" "}
+                                  {product.billingUnitMinutes ?? 15}p
                                 </span>
                               )}
                               <span
@@ -3843,6 +4093,124 @@ export default function EnterpriseMenuPage() {
                     </datalist>
                   </div>
 
+                  <div>
+                    <label
+                      htmlFor="prod-type"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Loại hàng hóa / dịch vụ
+                    </label>
+                    <select
+                      id="prod-type"
+                      value={prodType}
+                      onChange={(e) => {
+                        const next = e.target.value as ProductType;
+                        setProdType(next);
+                        if (next === "TIMED_SERVICE" && (!prodUnit || prodUnit === "Phần")) {
+                          setProdUnit("Giờ");
+                        }
+                      }}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                    >
+                      <option value="STANDARD">Hàng hóa / Món ăn chuẩn</option>
+                      <option value="COMBO">Combo / Set menu</option>
+                      <option value="TIMED_SERVICE">Dịch vụ tính giờ (Bida / Karaoke / Phòng VIP)</option>
+                    </select>
+                  </div>
+
+                  {prodType === "TIMED_SERVICE" && (
+                    <div className="sm:col-span-2 rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase text-teal-900">
+                          <Clock3 size={14} />
+                          Cấu hình tính tiền theo giờ (Block phút)
+                        </span>
+                        <span className="text-[11px] font-bold text-teal-800">
+                          VD 25 phút:{" "}
+                          {formatVnd(
+                            calculateTimedServiceCharge({
+                              startedAt: "2026-06-15T10:00:00.000Z",
+                              now: "2026-06-15T10:25:00.000Z",
+                              hourlyRate: Number(prodHourlyRate) || 0,
+                              billingUnitMinutes: Number(prodBillingUnitMinutes) || 15,
+                              minChargeMinutes: Number(prodMinChargeMinutes) || 0,
+                              roundingMinutes: Number(prodRoundingMinutes) || 15,
+                            }).totalAmount,
+                          )}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        <div>
+                          <label
+                            htmlFor="prod-hourly-rate"
+                            className="block text-[11px] font-bold text-slate-700"
+                          >
+                            Đơn giá / giờ (đ)
+                          </label>
+                          <input
+                            id="prod-hourly-rate"
+                            type="number"
+                            min={0}
+                            value={prodHourlyRate}
+                            onChange={(e) => setProdHourlyRate(e.target.value)}
+                            className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold outline-none focus:border-teal-600"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="prod-billing-unit"
+                            className="block text-[11px] font-bold text-slate-700"
+                          >
+                            Block tính (phút)
+                          </label>
+                          <input
+                            id="prod-billing-unit"
+                            type="number"
+                            min={1}
+                            max={1440}
+                            value={prodBillingUnitMinutes}
+                            onChange={(e) => setProdBillingUnitMinutes(e.target.value)}
+                            className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold outline-none focus:border-teal-600"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="prod-min-charge"
+                            className="block text-[11px] font-bold text-slate-700"
+                          >
+                            Tối thiểu (phút)
+                          </label>
+                          <input
+                            id="prod-min-charge"
+                            type="number"
+                            min={0}
+                            max={1440}
+                            value={prodMinChargeMinutes}
+                            onChange={(e) => setProdMinChargeMinutes(e.target.value)}
+                            className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold outline-none focus:border-teal-600"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="prod-rounding-min"
+                            className="block text-[11px] font-bold text-slate-700"
+                          >
+                            Làm tròn (phút)
+                          </label>
+                          <input
+                            id="prod-rounding-min"
+                            type="number"
+                            min={1}
+                            max={1440}
+                            value={prodRoundingMinutes}
+                            onChange={(e) => setProdRoundingMinutes(e.target.value)}
+                            className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold outline-none focus:border-teal-600"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="sm:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 cursor-pointer hover:border-cyan-300">
                       <input
@@ -4623,6 +4991,27 @@ export default function EnterpriseMenuPage() {
           </div>
         </div>
       )}
+      <ImportExcelModal<MenuExcelRow>
+        open={importExcelOpen}
+        onClose={() => setImportExcelOpen(false)}
+        title="Nhập thực đơn từ Excel"
+        subtitle="Tải file mẫu, điền danh sách món ăn / đồ uống / dịch vụ tính giờ rồi nhập hàng loạt."
+        templateFilename="mau-thuc-don.xlsx"
+        sheetName="Thực đơn"
+        columns={MENU_EXCEL_COLUMNS}
+        exampleRows={[
+          {
+            name: "Phở Bò Đặc Biệt",
+            categoryName: "Món chính",
+            unit: "Tô",
+            price: 65000,
+            sku: "PHO-DB",
+            station: "HOT",
+            productType: "STANDARD",
+          },
+        ]}
+        onCommit={handleImportMenuExcel}
+      />
     </AppShell>
   );
 }
