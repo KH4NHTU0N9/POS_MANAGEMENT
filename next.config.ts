@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  serverExternalPackages: ["exceljs"],
   async headers() {
     const securityHeaders: Array<{ key: string; value: string }> = [
       { key: "X-Frame-Options", value: "DENY" },
