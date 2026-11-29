@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getSessionCookie } from "@/lib/auth/cookies";
-import { can } from "@/lib/auth/rbac";
+import { canWithMatrix, resolveRolePermissionsMatrix } from "@/lib/auth/rbac";
 import { AuthError, requireAuth, type AuthContext } from "@/lib/auth/session";
 import { getVnDateKey, toNumber } from "@/lib/format";
 import { handleAdminApiError, resolveScopedBranchId } from "@/app/api/admin/_helpers";
@@ -126,7 +126,8 @@ export async function GET(request: Request) {
   if (!authResult.ok) return authResult.response;
   const auth = authResult.auth;
 
-  if (!can(auth.role, "report.read") && !can(auth.role, "shift.manage")) {
+  const rbacMatrix = await resolveRolePermissionsMatrix();
+  if (!canWithMatrix(auth.role, "report.read", rbacMatrix) && !canWithMatrix(auth.role, "shift.manage", rbacMatrix)) {
     return Response.json({ error: "Forbidden" }, { status: 403 });
   }
 
