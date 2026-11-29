@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type RefObject } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
   Ban,
   Calculator,
+  Clock3,
   CopyPlus,
   Flame,
   Home,
@@ -13,9 +14,11 @@ import {
   Minus,
   MoreHorizontal,
   PauseCircle,
+  Play,
   Plus,
   Printer,
   Send,
+  Square,
   Tag,
   Trash2,
   UserRound,
@@ -23,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { formatVnd, toNumber } from "@/lib/format";
+import { calculateTimedServiceCharge, formatDurationHms } from "@/lib/pos/timed-service";
 import {
   formatQty,
   parseNonNegativeNumber,
@@ -58,6 +62,9 @@ type OrderCartPanelProps = {
   recalculatingPricing: boolean;
   firingItemId: string | null;
   voidingItemId: string | null;
+  timerBusyItemId?: string | null;
+  liveNowMs?: number;
+  customerSearchInputRef?: RefObject<HTMLInputElement | null>;
   onSelectLineKey: (key: string | null) => void;
   onSelectOrderOnTable: (orderId: string) => void;
   onUpdateDraft: (next: Partial<DraftSale>) => void;
@@ -74,6 +81,7 @@ type OrderCartPanelProps = {
   onCancelOrder: () => void;
   onFireItem: (item: PosOrderItem, holdState: "HELD" | "FIRED", fireCourse?: boolean) => void;
   onVoidItem: (item: PosOrderItem, voidReason: PosVoidReason, note: string) => Promise<boolean>;
+  onTimerAction?: (item: PosOrderItem, action: "START" | "PAUSE" | "RESUME" | "STOP") => void;
 };
 
 function getItemStatusMeta(status: string): { label: string; className: string } {
@@ -111,6 +119,9 @@ export function OrderCartPanel({
   recalculatingPricing,
   firingItemId,
   voidingItemId,
+  timerBusyItemId = null,
+  liveNowMs,
+  customerSearchInputRef,
   onSelectLineKey,
   onSelectOrderOnTable,
   onUpdateDraft,
@@ -127,6 +138,7 @@ export function OrderCartPanel({
   onCancelOrder,
   onFireItem,
   onVoidItem,
+  onTimerAction,
 }: OrderCartPanelProps) {
   const [customerQuery, setCustomerQuery] = useState("");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -301,10 +313,11 @@ export function OrderCartPanel({
             <div className="flex items-center rounded-lg border border-slate-300 bg-white px-2 h-8 focus-within:border-[#0066cc]">
               <UserRound size={13} className="shrink-0 text-slate-400" />
               <input
+                ref={customerSearchInputRef}
                 aria-label="Tìm khách hàng"
                 value={customerQuery}
                 onChange={(e) => setCustomerQuery(e.target.value)}
-                placeholder={`${activeCustomer.name}${activeCustomer.phone ? ` · ${activeCustomer.phone}` : ""}`}
+                placeholder={`${activeCustomer.name}${activeCustomer.phone ? ` · ${activeCustomer.phone}` : ""} (F4)`}
                 className="min-w-0 flex-1 bg-transparent px-1.5 text-xs font-semibold text-slate-900 placeholder:text-slate-600 focus:outline-none"
               />
               {customerQuery && (
@@ -378,7 +391,7 @@ export function OrderCartPanel({
             onClick={onSendToKitchen}
             className="shrink-0 rounded-md bg-orange-600 px-2.5 py-1 text-[11px] font-black text-white hover:bg-orange-700 disabled:opacity-45 transition"
           >
-            Báo bếp (F4)
+            Báo bếp (F10)
           </button>
         </div>
       )}
@@ -665,12 +678,37 @@ export function OrderCartPanel({
             <div className="space-y-2">
               {(activeOrder.items ?? []).map((item) => {
                 const isCancelled = item.status === "CANCELLED";
-                const unitPrice = toNumber(item.unitPrice ?? item.variant?.price, 0);
+                const isTimed = Boolean(
+                  item.isTimedService || item.variant?.product?.productType === "TIMED_SERVICE",
+                );
+                const modExtra = Array.isArray(item.itemModifiers)
+                  ? item.itemModifiers.reduce(
+                      (sum, m) => sum + Math.max(0, toNumber(m.extraPriceSnapshot, 0)),
+                      0,
+                    )
+                  : 0;
+                const timedCharge = isTimed
+                  ? calculateTimedServiceCharge({
+                      startedAt: item.startedAt ?? null,
+                      endedAt: item.endedAt ?? null,
+                      pausedAt: item.pausedAt ?? null,
+                      pausedSeconds: item.pausedSeconds ?? 0,
+                      hourlyRate: item.variant?.product?.hourlyRate ?? 0,
+                      billingUnitMinutes: item.variant?.product?.billingUnitMinutes ?? null,
+                      minChargeMinutes: item.variant?.product?.minChargeMinutes ?? null,
+                      roundingMinutes: item.variant?.product?.roundingMinutes ?? null,
+                      now: liveNowMs,
+                    })
+                  : null;
+                const unitPrice = timedCharge
+                  ? timedCharge.totalAmount + modExtra
+                  : toNumber(item.unitPrice ?? item.variant?.price, 0);
                 const statusMeta = getItemStatusMeta(item.status);
                 const holdState = item.holdState ?? "NONE";
                 const course = item.course ?? 1;
                 const isFiring = firingItemId === item.id;
                 const isVoiding = voidingItemId === item.id;
+                const isTimerBusy = timerBusyItemId === item.id;
 
                 return (
                   <div
@@ -713,6 +751,28 @@ export function OrderCartPanel({
                             Hủy: {item.voidReason.label}
                           </div>
                         )}
+                        {timedCharge && !isCancelled && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50/70 px-2 py-1 text-[10px]">
+                            <span className="inline-flex items-center gap-1 font-black text-teal-900 tabular-nums">
+                              <Clock3 size={11} />
+                              {formatDurationHms(timedCharge.elapsedSeconds)}
+                            </span>
+                            <span className="font-semibold text-teal-800">
+                              {timedCharge.state === "RUNNING"
+                                ? "Đang tính giờ"
+                                : timedCharge.state === "PAUSED"
+                                  ? "Đang tạm dừng"
+                                  : timedCharge.state === "STOPPED"
+                                    ? "Đã chốt giờ"
+                                    : "Chưa bắt đầu"}
+                            </span>
+                            {timedCharge.billableMinutes > 0 && (
+                              <span className="text-teal-700 font-semibold">
+                                ({timedCharge.billableMinutes}p · {timedCharge.blocks} block)
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                       <span
                         className={`shrink-0 font-black ${
@@ -722,6 +782,67 @@ export function OrderCartPanel({
                         {formatVnd(Math.round(item.quantity * unitPrice))}
                       </span>
                     </div>
+
+                    {/* Timed Service Controls */}
+                    {timedCharge && !isCancelled && onTimerAction && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        {timedCharge.state === "NOT_STARTED" && (
+                          <button
+                            type="button"
+                            disabled={isTimerBusy}
+                            onClick={() => onTimerAction(item, "START")}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            <Play size={10} />
+                            <span>Bắt đầu</span>
+                          </button>
+                        )}
+                        {timedCharge.state === "RUNNING" && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isTimerBusy}
+                              onClick={() => onTimerAction(item, "PAUSE")}
+                              className="inline-flex items-center gap-1 rounded bg-amber-500 px-2 py-0.5 text-[10px] font-black text-slate-950 hover:bg-amber-600 disabled:opacity-50"
+                            >
+                              <PauseCircle size={10} />
+                              <span>Tạm dừng</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isTimerBusy}
+                              onClick={() => onTimerAction(item, "STOP")}
+                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-0.5 text-[10px] font-black text-white hover:bg-teal-800 disabled:opacity-50"
+                            >
+                              <Square size={10} />
+                              <span>Chốt giờ</span>
+                            </button>
+                          </>
+                        )}
+                        {timedCharge.state === "PAUSED" && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isTimerBusy}
+                              onClick={() => onTimerAction(item, "RESUME")}
+                              className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              <Play size={10} />
+                              <span>Tiếp tục</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isTimerBusy}
+                              onClick={() => onTimerAction(item, "STOP")}
+                              className="inline-flex items-center gap-1 rounded bg-teal-700 px-2 py-0.5 text-[10px] font-black text-white hover:bg-teal-800 disabled:opacity-50"
+                            >
+                              <Square size={10} />
+                              <span>Chốt giờ</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
 
                     {/* Status + Course + Hold/Fire + Void action row */}
                     <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
@@ -1016,7 +1137,7 @@ export function OrderCartPanel({
             className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-amber-500 text-xs font-black text-slate-950 hover:bg-amber-600 disabled:opacity-40 transition"
           >
             <Send size={14} />
-            <span>{submittingOrder ? "Đang gửi..." : "Báo bếp (F4)"}</span>
+            <span>{submittingOrder ? "Đang gửi..." : "Báo bếp (F10)"}</span>
           </button>
           <button
             type="button"
