@@ -78,6 +78,13 @@ export function sanitizeAmount(amount: number): number {
   return roundCurrency(amount);
 }
 
+export function resolveTimedLineUnitPrice(
+  chargeTotalAmount: number,
+  modifierExtra: number = 0,
+): number {
+  return sanitizeAmount(chargeTotalAmount) + sanitizeAmount(modifierExtra);
+}
+
 export function computeDiscount(baseAmount: number, discount?: DiscountInput): number {
   if (!discount || discount.type === "NONE") return 0;
   const safeBase = sanitizeAmount(baseAmount);
