@@ -17,7 +17,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSessionCookie } from "@/lib/auth/cookies";
 import { verifyQrSession, type QrSessionPayload } from "@/lib/auth/qr-token";
-import { can, type Permission } from "@/lib/auth/rbac";
+import { canAsync, type Permission } from "@/lib/auth/rbac";
 import { AuthError, requireAuth, type AuthContext } from "@/lib/auth/session";
 import { restoreInventory } from "@/lib/enterprise/inventory";
 import { resolvePricesMap } from "@/lib/enterprise/pricing";
@@ -188,6 +188,12 @@ export function serializeOrderItem<
     holdState?: CourseHoldState;
     firedAt?: Date | string | null;
     seatLabel?: string | null;
+    isTimedService?: boolean;
+    startedAt?: Date | string | null;
+    endedAt?: Date | string | null;
+    pausedAt?: Date | string | null;
+    pausedSeconds?: number | null;
+    servedByUserId?: string | null;
     voidReasonId?: string | null;
     voidReason?: VoidReasonInput | null;
     voidedByUserId?: string | null;
@@ -199,6 +205,11 @@ export function serializeOrderItem<
         unit?: string;
         allowDecimalQty?: boolean;
         isOpenPrice?: boolean;
+        productType?: string;
+        billingUnitMinutes?: number | null;
+        hourlyRate?: unknown;
+        minChargeMinutes?: number | null;
+        roundingMinutes?: number | null;
         [key: string]: unknown;
       };
       [key: string]: unknown;
@@ -226,6 +237,12 @@ export function serializeOrderItem<
     holdState: item.holdState ?? CourseHoldState.NONE,
     firedAt: item.firedAt ?? null,
     seatLabel: item.seatLabel ?? null,
+    isTimedService: Boolean(item.isTimedService || item.variant.product.productType === "TIMED_SERVICE"),
+    startedAt: item.startedAt ?? null,
+    endedAt: item.endedAt ?? null,
+    pausedAt: item.pausedAt ?? null,
+    pausedSeconds: typeof item.pausedSeconds === "number" ? item.pausedSeconds : 0,
+    servedByUserId: item.servedByUserId ?? null,
     voidReasonId: item.voidReasonId ?? null,
     voidReason: item.voidReason
       ? {
@@ -244,6 +261,14 @@ export function serializeOrderItem<
         unit: item.variant.product.unit ?? "Phần",
         allowDecimalQty: Boolean(item.variant.product.allowDecimalQty),
         isOpenPrice: Boolean(item.variant.product.isOpenPrice),
+        productType: item.variant.product.productType ?? "STANDARD",
+        billingUnitMinutes: item.variant.product.billingUnitMinutes ?? null,
+        hourlyRate:
+          item.variant.product.hourlyRate !== null && item.variant.product.hourlyRate !== undefined
+            ? toNumber(item.variant.product.hourlyRate, 0)
+            : null,
+        minChargeMinutes: item.variant.product.minChargeMinutes ?? null,
+        roundingMinutes: item.variant.product.roundingMinutes ?? null,
         kitchenStation: item.variant.product.kitchenStation,
         station: item.variant.product.kitchenStation,
       },
@@ -393,7 +418,7 @@ export async function authenticateStaffOrQr(
   if (sessionToken) {
     try {
       const auth = await requireAuth(sessionToken);
-      if (!can(auth.role, staffPermission)) {
+      if (!(await canAsync(auth.role, staffPermission))) {
         return {
           ok: false,
           response: Response.json({ error: "Forbidden" }, { status: 403 }),
@@ -823,6 +848,12 @@ export async function loadMenuProducts(options: {
       unit: p.unit ?? "Phần",
       allowDecimalQty: Boolean(p.allowDecimalQty),
       isOpenPrice: Boolean(p.isOpenPrice),
+      productType: p.productType,
+      billingUnitMinutes: p.billingUnitMinutes ?? null,
+      hourlyRate:
+        p.hourlyRate !== null && p.hourlyRate !== undefined ? toNumber(p.hourlyRate, 0) : null,
+      minChargeMinutes: p.minChargeMinutes ?? null,
+      roundingMinutes: p.roundingMinutes ?? null,
       taxCategoryId: p.taxCategoryId,
       taxRate: resolvedTaxRate,
       category: p.category.name,
