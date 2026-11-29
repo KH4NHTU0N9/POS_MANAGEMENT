@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { KitchenStation, Role, type Prisma } from "@prisma/client";
+import { KitchenStation, ProductType, Role, type Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
@@ -48,6 +48,11 @@ const CreateProductSchema = z.object({
   unit: z.string().trim().min(1, "Đơn vị tính không được trống").max(30).optional(),
   allowDecimalQty: z.boolean().optional(),
   isOpenPrice: z.boolean().optional(),
+  productType: z.nativeEnum(ProductType).optional(),
+  billingUnitMinutes: z.number().int().min(1, "Block tính giờ phải >= 1 phút").max(1440).nullable().optional(),
+  hourlyRate: z.number().finite().min(0, "Đơn giá giờ không được âm").nullable().optional(),
+  minChargeMinutes: z.number().int().min(0, "Thời gian tối thiểu không được âm").max(1440).nullable().optional(),
+  roundingMinutes: z.number().int().min(1, "Bước làm tròn phải >= 1 phút").max(1440).nullable().optional(),
   categoryId: z.string().trim().min(1).optional(),
   categoryName: z.string().trim().min(1).max(80).optional(),
   taxCategoryId: z.string().trim().min(1).optional(),
@@ -125,6 +130,11 @@ const PatchSingleSchema = z.object({
   unit: z.string().trim().min(1, "Đơn vị tính không được trống").max(30).optional(),
   allowDecimalQty: z.boolean().optional(),
   isOpenPrice: z.boolean().optional(),
+  productType: z.nativeEnum(ProductType).optional(),
+  billingUnitMinutes: z.number().int().min(1, "Block tính giờ phải >= 1 phút").max(1440).nullable().optional(),
+  hourlyRate: z.number().finite().min(0, "Đơn giá giờ không được âm").nullable().optional(),
+  minChargeMinutes: z.number().int().min(0, "Thời gian tối thiểu không được âm").max(1440).nullable().optional(),
+  roundingMinutes: z.number().int().min(1, "Bước làm tròn phải >= 1 phút").max(1440).nullable().optional(),
   branchId: z.string().uuid().nullable().optional(),
   variants: z.array(VariantInputSchema).max(50).optional(),
 });
@@ -142,6 +152,46 @@ const DeleteProductSchema = z.union([
   z.object({ ids: z.array(z.string().trim().min(1)).min(1) }),
   z.object({ id: z.string().trim().min(1) }),
 ]);
+
+function buildTimedServicePatchFields(
+  single: z.infer<typeof PatchSingleSchema>,
+  existing: {
+    productType: ProductType;
+    billingUnitMinutes: number | null;
+    hourlyRate: number | null;
+    minChargeMinutes: number | null;
+    roundingMinutes: number | null;
+  },
+): Prisma.ProductUncheckedUpdateInput {
+  const nextType = single.productType ?? existing.productType;
+  if (single.productType === undefined && single.billingUnitMinutes === undefined && single.hourlyRate === undefined && single.minChargeMinutes === undefined && single.roundingMinutes === undefined) {
+    return {};
+  }
+  if (nextType !== ProductType.TIMED_SERVICE) {
+    return {
+      ...(single.productType !== undefined ? { productType: single.productType } : {}),
+      ...(single.billingUnitMinutes !== undefined ? { billingUnitMinutes: single.billingUnitMinutes } : single.productType !== undefined ? { billingUnitMinutes: null } : {}),
+      ...(single.hourlyRate !== undefined ? { hourlyRate: single.hourlyRate !== null ? Math.round(single.hourlyRate) : null } : single.productType !== undefined ? { hourlyRate: null } : {}),
+      ...(single.minChargeMinutes !== undefined ? { minChargeMinutes: single.minChargeMinutes } : single.productType !== undefined ? { minChargeMinutes: null } : {}),
+      ...(single.roundingMinutes !== undefined ? { roundingMinutes: single.roundingMinutes } : single.productType !== undefined ? { roundingMinutes: null } : {}),
+    };
+  }
+  const billingUnit = single.billingUnitMinutes !== undefined ? single.billingUnitMinutes : (existing.billingUnitMinutes ?? 15);
+  return {
+    ...(single.productType !== undefined ? { productType: single.productType } : {}),
+    billingUnitMinutes: billingUnit ?? 15,
+    hourlyRate:
+      single.hourlyRate !== undefined
+        ? single.hourlyRate !== null
+          ? Math.round(single.hourlyRate)
+          : 0
+        : (existing.hourlyRate ?? Math.round(single.price ?? 0)),
+    minChargeMinutes:
+      single.minChargeMinutes !== undefined ? (single.minChargeMinutes ?? 0) : (existing.minChargeMinutes ?? 0),
+    roundingMinutes:
+      single.roundingMinutes !== undefined ? (single.roundingMinutes ?? billingUnit ?? 15) : (existing.roundingMinutes ?? billingUnit ?? 15),
+  };
+}
 
 function generateSku(name: string, suffix?: string | null): string {
   const baseSource = suffix ? `${name}-${suffix}` : name;
@@ -393,6 +443,11 @@ export async function GET(request: Request) {
         unit: p.unit ?? "Phần",
         allowDecimalQty: Boolean(p.allowDecimalQty),
         isOpenPrice: Boolean(p.isOpenPrice),
+        productType: p.productType,
+        billingUnitMinutes: p.billingUnitMinutes ?? null,
+        hourlyRate: p.hourlyRate ?? null,
+        minChargeMinutes: p.minChargeMinutes ?? null,
+        roundingMinutes: p.roundingMinutes ?? null,
         categoryId: p.categoryId,
         category: p.category,
         taxCategoryId: p.taxCategoryId,
@@ -523,14 +578,28 @@ export async function POST(request: Request) {
       const categoryId = await resolveCategoryId(tx, data.categoryId, data.categoryName);
       const taxCategoryId = await resolveTaxCategoryId(tx, data.taxCategoryId);
 
+      const productType = data.productType ?? ProductType.STANDARD;
+      const isTimed = productType === ProductType.TIMED_SERVICE;
+      const effectiveBillingUnit = isTimed ? (data.billingUnitMinutes ?? 15) : null;
+      const effectiveHourlyRate = isTimed
+        ? Math.round(data.hourlyRate ?? variantSpecs[0]?.price ?? initialPrice ?? 0)
+        : null;
+      const effectiveMinCharge = isTimed ? (data.minChargeMinutes ?? 0) : null;
+      const effectiveRounding = isTimed ? (data.roundingMinutes ?? effectiveBillingUnit ?? 15) : null;
+
       const product = await tx.product.create({
         data: {
           name: data.name,
           description: data.description ?? null,
           imageUrl: safeCreateImageUrl,
-          unit: data.unit ?? "Phần",
+          unit: data.unit ?? (isTimed ? "Giờ" : "Phần"),
           allowDecimalQty: data.allowDecimalQty ?? false,
           isOpenPrice: data.isOpenPrice ?? false,
+          productType,
+          billingUnitMinutes: effectiveBillingUnit,
+          hourlyRate: effectiveHourlyRate,
+          minChargeMinutes: effectiveMinCharge,
+          roundingMinutes: effectiveRounding,
           categoryId,
           taxCategoryId,
           kitchenStation,
@@ -587,6 +656,11 @@ export async function POST(request: Request) {
             unit: product.unit,
             allowDecimalQty: product.allowDecimalQty,
             isOpenPrice: product.isOpenPrice,
+            productType: product.productType,
+            billingUnitMinutes: product.billingUnitMinutes,
+            hourlyRate: product.hourlyRate,
+            minChargeMinutes: product.minChargeMinutes,
+            roundingMinutes: product.roundingMinutes,
             isActive: product.isActive,
             variants: createdVariants.map((v) => ({
               id: v.id,
@@ -609,6 +683,11 @@ export async function POST(request: Request) {
         unit: product.unit ?? "Phần",
         allowDecimalQty: Boolean(product.allowDecimalQty),
         isOpenPrice: Boolean(product.isOpenPrice),
+        productType: product.productType,
+        billingUnitMinutes: product.billingUnitMinutes ?? null,
+        hourlyRate: product.hourlyRate ?? null,
+        minChargeMinutes: product.minChargeMinutes ?? null,
+        roundingMinutes: product.roundingMinutes ?? null,
         categoryId: product.categoryId,
         category: product.category,
         taxCategoryId: product.taxCategoryId,
@@ -981,6 +1060,11 @@ export async function PATCH(request: Request) {
               unit: src.product.unit ?? "Phần",
               allowDecimalQty: Boolean(src.product.allowDecimalQty),
               isOpenPrice: Boolean(src.product.isOpenPrice),
+              productType: src.product.productType,
+              billingUnitMinutes: src.product.billingUnitMinutes ?? null,
+              hourlyRate: src.product.hourlyRate ?? null,
+              minChargeMinutes: src.product.minChargeMinutes ?? null,
+              roundingMinutes: src.product.roundingMinutes ?? null,
               categoryId: src.product.categoryId,
               taxCategoryId: src.product.taxCategoryId,
               kitchenStation: src.product.kitchenStation,
@@ -1152,6 +1236,7 @@ export async function PATCH(request: Request) {
             ? { allowDecimalQty: single.allowDecimalQty }
             : {}),
           ...(single.isOpenPrice !== undefined ? { isOpenPrice: single.isOpenPrice } : {}),
+          ...buildTimedServicePatchFields(single, variant.product),
           ...(nextCategoryId !== undefined ? { category: { connect: { id: nextCategoryId } } } : {}),
           ...(nextTaxCategoryId !== undefined
             ? { taxCategory: { connect: { id: nextTaxCategoryId } } }
@@ -1209,6 +1294,11 @@ export async function PATCH(request: Request) {
               unit: variant.product.unit,
               allowDecimalQty: variant.product.allowDecimalQty,
               isOpenPrice: variant.product.isOpenPrice,
+              productType: variant.product.productType,
+              billingUnitMinutes: variant.product.billingUnitMinutes,
+              hourlyRate: variant.product.hourlyRate,
+              minChargeMinutes: variant.product.minChargeMinutes,
+              roundingMinutes: variant.product.roundingMinutes,
               isActive: variant.isActive,
               isAvailable: variant.isAvailable,
             }),
@@ -1219,6 +1309,11 @@ export async function PATCH(request: Request) {
               unit: updatedProduct.unit,
               allowDecimalQty: updatedProduct.allowDecimalQty,
               isOpenPrice: updatedProduct.isOpenPrice,
+              productType: updatedProduct.productType,
+              billingUnitMinutes: updatedProduct.billingUnitMinutes,
+              hourlyRate: updatedProduct.hourlyRate,
+              minChargeMinutes: updatedProduct.minChargeMinutes,
+              roundingMinutes: updatedProduct.roundingMinutes,
               isActive: updatedVariant.isActive,
               isAvailable: updatedVariant.isAvailable,
               ...(updatedPrice !== undefined ? { price: updatedPrice } : {}),
@@ -1236,6 +1331,11 @@ export async function PATCH(request: Request) {
           unit: updatedProduct.unit ?? "Phần",
           allowDecimalQty: Boolean(updatedProduct.allowDecimalQty),
           isOpenPrice: Boolean(updatedProduct.isOpenPrice),
+          productType: updatedProduct.productType,
+          billingUnitMinutes: updatedProduct.billingUnitMinutes ?? null,
+          hourlyRate: updatedProduct.hourlyRate ?? null,
+          minChargeMinutes: updatedProduct.minChargeMinutes ?? null,
+          roundingMinutes: updatedProduct.roundingMinutes ?? null,
           isActive: updatedVariant.isActive,
           isAvailable: updatedVariant.isAvailable,
           ...(updatedPrice !== undefined ? { price: updatedPrice } : {}),
@@ -1276,6 +1376,7 @@ export async function PATCH(request: Request) {
             ? { allowDecimalQty: single.allowDecimalQty }
             : {}),
           ...(single.isOpenPrice !== undefined ? { isOpenPrice: single.isOpenPrice } : {}),
+          ...buildTimedServicePatchFields(single, existingProduct),
           ...(nextCategoryId !== undefined ? { categoryId: nextCategoryId } : {}),
           ...(nextTaxCategoryId !== undefined ? { taxCategoryId: nextTaxCategoryId } : {}),
           ...(kitchenStation !== undefined ? { kitchenStation } : {}),
@@ -1386,6 +1487,11 @@ export async function PATCH(request: Request) {
             unit: existingProduct.unit,
             allowDecimalQty: existingProduct.allowDecimalQty,
             isOpenPrice: existingProduct.isOpenPrice,
+            productType: existingProduct.productType,
+            billingUnitMinutes: existingProduct.billingUnitMinutes,
+            hourlyRate: existingProduct.hourlyRate,
+            minChargeMinutes: existingProduct.minChargeMinutes,
+            roundingMinutes: existingProduct.roundingMinutes,
             isActive: existingProduct.isActive,
           }),
           newValue: toAuditJson({
@@ -1393,6 +1499,11 @@ export async function PATCH(request: Request) {
             unit: updatedProduct.unit,
             allowDecimalQty: updatedProduct.allowDecimalQty,
             isOpenPrice: updatedProduct.isOpenPrice,
+            productType: updatedProduct.productType,
+            billingUnitMinutes: updatedProduct.billingUnitMinutes,
+            hourlyRate: updatedProduct.hourlyRate,
+            minChargeMinutes: updatedProduct.minChargeMinutes,
+            roundingMinutes: updatedProduct.roundingMinutes,
             isActive: updatedProduct.isActive,
             variantsUpdated: single.variants?.length ?? 0,
           }),
@@ -1407,6 +1518,11 @@ export async function PATCH(request: Request) {
         unit: updatedProduct.unit ?? "Phần",
         allowDecimalQty: Boolean(updatedProduct.allowDecimalQty),
         isOpenPrice: Boolean(updatedProduct.isOpenPrice),
+        productType: updatedProduct.productType,
+        billingUnitMinutes: updatedProduct.billingUnitMinutes ?? null,
+        hourlyRate: updatedProduct.hourlyRate ?? null,
+        minChargeMinutes: updatedProduct.minChargeMinutes ?? null,
+        roundingMinutes: updatedProduct.roundingMinutes ?? null,
         isActive: updatedProduct.isActive,
       };
     });
