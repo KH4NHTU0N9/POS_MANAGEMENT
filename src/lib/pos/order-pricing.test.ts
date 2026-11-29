@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   taxRuleFindMany: vi.fn(),
   modifierOptionFindMany: vi.fn(),
   promotionFindMany: vi.fn(),
+  voucherCodeFindUnique: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -28,6 +29,7 @@ vi.mock("@/lib/db", () => ({
     taxRule: { findMany: mocks.taxRuleFindMany },
     modifierOption: { findMany: mocks.modifierOptionFindMany },
     promotion: { findMany: mocks.promotionFindMany },
+    voucherCode: { findUnique: mocks.voucherCodeFindUnique },
   },
 }));
 
@@ -58,6 +60,7 @@ describe("order pricing (unified server & client canonical pipeline)", () => {
     vi.clearAllMocks();
     mocks.priceBookEntryFindMany.mockResolvedValue([]);
     mocks.modifierOptionFindMany.mockResolvedValue([]);
+    mocks.voucherCodeFindUnique.mockResolvedValue(null);
     setupDefaultBranchMocks();
   });
 
@@ -498,5 +501,111 @@ describe("order pricing (unified server & client canonical pipeline)", () => {
     await expect(calculateOrderTotals("ord-bad", { now: fixedNow })).rejects.toThrow(
       /Invalid unitPrice/,
     );
+  });
+
+  it("computes TIMED_SERVICE items from Product.hourlyRate (never OrderItem.unitPrice) and freezes once endedAt is set", async () => {
+    const start = new Date("2026-06-15T11:20:00.000Z"); // 40m before fixedNow (12:00:00Z)
+    mocks.orderFindUnique.mockResolvedValueOnce({
+      id: "ord-timed",
+      branchId: "b1",
+      pricing: { orderDiscount: { type: "PERCENT", value: 10 } },
+      customer: null,
+      items: [
+        {
+          id: "item-bida",
+          variantId: "v-bida",
+          quantity: 1,
+          status: ItemStatus.PENDING,
+          // Simulate stale/frozen OrderItem.unitPrice = 999999 — must NOT be used as hourlyRate!
+          unitPrice: 999999,
+          isTimedService: true,
+          startedAt: start,
+          endedAt: null,
+          pausedAt: null,
+          pausedSeconds: 600, // 10m paused -> 30m elapsed -> 2 x 15m blocks @ 120,000/h = 60,000
+          itemModifiers: [
+            { id: "im-cue", modifierOptionId: "m-cue", nameSnapshot: "Gậy VIP", extraPriceSnapshot: 20000 },
+          ],
+          modifiers: null,
+          variant: {
+            product: {
+              categoryId: "cat-svc",
+              taxCategoryId: "tc-food",
+              productType: "TIMED_SERVICE",
+              hourlyRate: 120000,
+              billingUnitMinutes: 15,
+              minChargeMinutes: 15,
+              roundingMinutes: 15,
+            },
+          },
+        },
+        {
+          id: "item-drink",
+          variantId: "v-drink",
+          quantity: 1,
+          status: ItemStatus.SERVED,
+          unitPrice: 20000,
+          isTimedService: false,
+          itemModifiers: [],
+          modifiers: null,
+          variant: { product: { categoryId: "cat-bev", taxCategoryId: "tc-food", productType: "STANDARD" } },
+        },
+      ],
+    });
+
+    const runningRes = await calculateOrderTotals("ord-timed", { now: fixedNow });
+    // Timed: 60,000 + 20,000 mod = 80,000; Drink: 20,000 -> Subtotal 100,000
+    // 10% order discount = 10,000 -> net 90,000 -> 8% tax = 7,200 -> grand 97,200
+    expect(runningRes.computed).toEqual(
+      computeOrderPricing({
+        lines: [
+          { qty: 1, unitPrice: 80000, taxRate: 0.08 },
+          { qty: 1, unitPrice: 20000, taxRate: 0.08 },
+        ],
+        orderDiscount: { type: "PERCENT", value: 10 },
+      }),
+    );
+    expect(runningRes.finalGrandTotal).toBe(97200);
+
+    // Stopped timed item: advancing `now` by 5 hours produces identical frozen total
+    mocks.orderFindUnique.mockResolvedValueOnce({
+      id: "ord-timed-stopped",
+      branchId: "b1",
+      pricing: null,
+      customer: null,
+      items: [
+        {
+          id: "item-bida",
+          variantId: "v-bida",
+          quantity: 1,
+          status: ItemStatus.SERVED,
+          unitPrice: 60000,
+          isTimedService: true,
+          startedAt: start,
+          endedAt: new Date("2026-06-15T11:50:00.000Z"),
+          pausedAt: null,
+          pausedSeconds: 0,
+          itemModifiers: [],
+          modifiers: null,
+          variant: {
+            product: {
+              categoryId: "cat-svc",
+              taxCategoryId: "tc-food",
+              productType: "TIMED_SERVICE",
+              hourlyRate: 120000,
+              billingUnitMinutes: 15,
+              minChargeMinutes: 15,
+              roundingMinutes: 15,
+            },
+          },
+        },
+      ],
+    });
+
+    const stoppedRes = await calculateOrderTotals("ord-timed-stopped", {
+      now: new Date("2026-06-15T17:00:00.000Z"),
+    });
+    expect(stoppedRes.computed.subtotal).toBe(60000);
+    expect(stoppedRes.finalGrandTotal).toBe(64800);
   });
 });
