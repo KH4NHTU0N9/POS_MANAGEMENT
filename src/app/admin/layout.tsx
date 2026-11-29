@@ -45,6 +45,7 @@ export default async function AdminLayout({
     branchId: session.branchId,
     channel: session.channel,
     role: session.role,
+    twoFactorEnabled: session.twoFactorEnabled,
     permissions: [...session.permissions],
   };
 
