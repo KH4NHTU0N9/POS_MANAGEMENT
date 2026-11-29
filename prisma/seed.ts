@@ -7,12 +7,20 @@ import {
   DocumentType,
   KitchenStation,
   PaymentMethod,
+  PrinterMode,
+  PrinterStation,
   PrismaClient,
   ReservationStatus,
+  Role,
 } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { hashPassword } from "../src/lib/auth/password";
+import {
+  ALL_PERMISSIONS,
+  LOCKED_ADMIN_PERMISSIONS,
+  listPermissions,
+} from "../src/lib/auth/rbac";
 
 if (process.env["NODE_ENV"] === "production") {
   console.error("Refusing to run prisma/seed.ts in production environment.");
@@ -89,6 +97,17 @@ function computeSeedQrToken(tableName: string): string {
     .toString("base64url");
 }
 
+function slugifyBranchName(name: string): string {
+  const normalized = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return normalized || "branch";
+}
+
 async function main() {
   console.log("Seeding POSmangement demo data (idempotent)...");
 
@@ -108,6 +127,7 @@ async function main() {
   const branch = await prisma.branch.upsert({
     where: { name: "Main Branch" },
     update: {
+      slug: "main-branch",
       regionId: region.id,
       timezone: "Asia/Ho_Chi_Minh",
       currency: "VND",
@@ -118,6 +138,7 @@ async function main() {
     },
     create: {
       name: "Main Branch",
+      slug: "main-branch",
       address: "123 Nguyễn Huệ, Quận 1, TP. HCM",
       regionId: region.id,
       timezone: "Asia/Ho_Chi_Minh",
@@ -129,7 +150,35 @@ async function main() {
     },
   });
 
-  // 2. Roles (5 standard roles)
+  // Backfill deterministic slugs for any existing branches without a slug
+  const branchesWithoutSlug = await prisma.branch.findMany({
+    where: { slug: null },
+    select: { id: true, name: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  if (branchesWithoutSlug.length > 0) {
+    const existingSlugRows = await prisma.branch.findMany({
+      where: { slug: { not: null } },
+      select: { slug: true },
+    });
+    const usedSlugs = new Set(existingSlugRows.map((b) => b.slug).filter((s): s is string => Boolean(s)));
+    for (const b of branchesWithoutSlug) {
+      const base = slugifyBranchName(b.name);
+      let candidate = base;
+      let suffix = 1;
+      while (usedSlugs.has(candidate)) {
+        suffix += 1;
+        candidate = `${base}-${suffix}`;
+      }
+      usedSlugs.add(candidate);
+      await prisma.branch.update({
+        where: { id: b.id },
+        data: { slug: candidate },
+      });
+    }
+  }
+
+  // 2. Roles (5 standard roles) & Dynamic RBAC Matrix (Permission + RolePermission)
   const roleNames = ["ADMIN", "MANAGER", "CASHIER", "WAITER", "CHEF"] as const;
   const rolesByName = new Map<string, { id: string; name: string }>();
   for (const name of roleNames) {
@@ -139,6 +188,48 @@ async function main() {
       create: { name },
     });
     rolesByName.set(name, role);
+  }
+
+  const permissionByCode = new Map<string, string>();
+  for (const code of ALL_PERMISSIONS) {
+    const perm = await prisma.permission.upsert({
+      where: { code },
+      update: {},
+      create: { code },
+    });
+    permissionByCode.set(code, perm.id);
+  }
+
+  const existingRolePermissionCount = await prisma.rolePermission.count();
+  if (existingRolePermissionCount === 0) {
+    for (const roleName of roleNames) {
+      const role = rolesByName.get(roleName)!;
+      const defaultPerms = listPermissions(Role[roleName]);
+      const links = defaultPerms
+        .map((code) => permissionByCode.get(code))
+        .filter((permissionId): permissionId is string => Boolean(permissionId))
+        .map((permissionId) => ({ roleId: role.id, permissionId }));
+      if (links.length > 0) {
+        await prisma.rolePermission.createMany({
+          data: links,
+          skipDuplicates: true,
+        });
+      }
+    }
+  } else {
+    const adminRole = rolesByName.get("ADMIN");
+    if (adminRole) {
+      const lockedAdminLinks = LOCKED_ADMIN_PERMISSIONS
+        .map((code) => permissionByCode.get(code))
+        .filter((permissionId): permissionId is string => Boolean(permissionId))
+        .map((permissionId) => ({ roleId: adminRole.id, permissionId }));
+      if (lockedAdminLinks.length > 0) {
+        await prisma.rolePermission.createMany({
+          data: lockedAdminLinks,
+          skipDuplicates: true,
+        });
+      }
+    }
   }
 
   // 3. Seed 5 sample accounts (strong >=12-char passwords for Admin/Manager, non-weak 6-digit PINs)
@@ -1053,6 +1144,42 @@ async function main() {
           batchCode: "BATCH-INIT-001",
           expiryDate: new Date("2027-12-31T00:00:00.000Z"),
         },
+      });
+    }
+  }
+
+  // 16. Default WorkShiftTemplates & PrinterConfigs (idempotent by branchId + name)
+  const shiftTemplateDefs = [
+    { name: "Ca sáng", startTime: "07:00", endTime: "15:00", breakMinutes: 30, standardWorkUnits: 1, graceLateMinutes: 5, latePenaltyPerUnit: 50000, color: "#0ea5e9" },
+    { name: "Ca chiều", startTime: "15:00", endTime: "23:00", breakMinutes: 30, standardWorkUnits: 1, graceLateMinutes: 5, latePenaltyPerUnit: 50000, color: "#f59e0b" },
+    { name: "Ca Full-time", startTime: "08:00", endTime: "17:30", breakMinutes: 60, standardWorkUnits: 1, graceLateMinutes: 10, latePenaltyPerUnit: 50000, color: "#10b981" },
+  ];
+  for (const tpl of shiftTemplateDefs) {
+    const existingTpl = await prisma.workShiftTemplate.findFirst({
+      where: { branchId: branch.id, name: tpl.name },
+      select: { id: true },
+    });
+    if (!existingTpl) {
+      await prisma.workShiftTemplate.create({
+        data: { branchId: branch.id, ...tpl, isActive: true },
+      });
+    }
+  }
+
+  const printerDefs = [
+    { name: "Máy in Thu ngân", station: PrinterStation.CASHIER, mode: PrinterMode.BROWSER, paperWidth: 80 },
+    { name: "Máy in Bếp nóng", station: PrinterStation.HOT, mode: PrinterMode.BROWSER, paperWidth: 80 },
+    { name: "Máy in Bếp lạnh", station: PrinterStation.COLD, mode: PrinterMode.BROWSER, paperWidth: 80 },
+    { name: "Máy in Quầy bar", station: PrinterStation.BAR, mode: PrinterMode.BROWSER, paperWidth: 80 },
+  ];
+  for (const pr of printerDefs) {
+    const existingPr = await prisma.printerConfig.findFirst({
+      where: { branchId: branch.id, name: pr.name },
+      select: { id: true },
+    });
+    if (!existingPr) {
+      await prisma.printerConfig.create({
+        data: { branchId: branch.id, ...pr, port: 9100, copies: 1, isActive: true },
       });
     }
   }
