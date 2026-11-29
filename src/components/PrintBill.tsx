@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Printer, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FlaskConical, Printer, Wifi, X } from "lucide-react";
 import { formatVnd, toNumber } from "@/lib/format";
 
 export type BillPrintMode = "BILL" | "KITCHEN_DOCKET" | "KITCHEN_VOID" | "TABLE_TRANSFER";
@@ -153,6 +153,27 @@ function waitForWindowImages(win: Window, timeoutMs = 3000): Promise<void> {
   });
 }
 
+type ConfiguredPrinterInfo = {
+  id: string;
+  name: string;
+  station: "HOT" | "COLD" | "BAR" | "CASHIER";
+  mode: "BROWSER" | "ESCPOS_BRIDGE";
+  bridgeUrl?: string | null;
+  paperWidth: number;
+};
+
+type BridgeDispatchJob = {
+  ok: boolean;
+  simulated: boolean;
+  driver: string;
+  station: string;
+  printerName: string;
+  jobId: string;
+  byteLength: number;
+  previewText: string;
+  error?: string;
+};
+
 export function PrintBill({
   orderId,
   tableName,
@@ -194,6 +215,34 @@ export function PrintBill({
   const [readyAfterPopupBlock, setReadyAfterPopupBlock] = useState(false);
   const [stationFilter, setStationFilter] = useState<StationFilter>("ALL");
   const [fallbackTimestamp] = useState<string>(() => new Date().toISOString());
+  const [configuredPrinters, setConfiguredPrinters] = useState<ConfiguredPrinterInfo[]>([]);
+  const [bridgeDispatching, setBridgeDispatching] = useState(false);
+  const [bridgeSandbox, setBridgeSandbox] = useState(true);
+  const [bridgeJobs, setBridgeJobs] = useState<BridgeDispatchJob[]>([]);
+  const [bridgePreviewOpen, setBridgePreviewOpen] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/pos/printers", { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { printers?: ConfiguredPrinterInfo[] } | null) => {
+        if (!alive || !body || !Array.isArray(body.printers)) return;
+        setConfiguredPrinters(body.printers);
+        const hasLiveHttpBridge = body.printers.some(
+          (p) =>
+            p.mode === "ESCPOS_BRIDGE" &&
+            p.bridgeUrl &&
+            !p.bridgeUrl.trim().toLowerCase().startsWith("sandbox://"),
+        );
+        if (hasLiveHttpBridge) {
+          setBridgeSandbox(false);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -427,6 +476,72 @@ export function PrintBill({
     }, 250);
   }
 
+  async function ensurePrintAuditLogged(
+    overrideToken: string | undefined,
+    onRetry: (token: string) => Promise<void>,
+  ): Promise<{ ok: true; loggedSeq: number | null } | { ok: false }> {
+    const shouldLogToServer =
+      enableAuditLog && mode !== "KITCHEN_DOCKET" && mode !== "TABLE_TRANSFER";
+    if (!shouldLogToServer) {
+      return { ok: true, loggedSeq: printSeq };
+    }
+
+    let loggedSeq: number | null = printSeq;
+
+    if (beforePrint) {
+      const hookRes = await beforePrint(overrideToken);
+      if (!hookRes.ok) {
+        if (hookRes.overrideRequired && onOverrideRequired) {
+          onOverrideRequired(onRetry);
+          return { ok: false };
+        }
+        setPrintError(hookRes.error || "Không thể ghi nhận lượt in.");
+        return { ok: false };
+      }
+      if (hookRes.printSeq !== undefined) {
+        loggedSeq = hookRes.printSeq;
+        setPrintSeq(hookRes.printSeq);
+        onPrintLogged?.({ printSeq: hookRes.printSeq, printType: effectivePrintType });
+      }
+      return { ok: true, loggedSeq };
+    }
+
+    const res = await fetch(`/api/pos/orders/${encodeURIComponent(safeOrderId)}/print-bill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        printType: effectivePrintType,
+        ...(orderVersion !== undefined ? { expectedVersion: orderVersion } : {}),
+        hasUnsavedDraftChanges,
+        ...(overrideToken ? { overrideToken } : {}),
+        ...(voidReasonLabel ? { reason: voidReasonLabel } : {}),
+      }),
+    });
+
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      printSeq?: number;
+    };
+
+    if (!res.ok) {
+      if (res.status === 403 && body.code === "OVERRIDE_REQUIRED" && onOverrideRequired) {
+        onOverrideRequired(onRetry);
+        return { ok: false };
+      }
+      setPrintError(body.error || `Không thể in phiếu (${res.status}).`);
+      return { ok: false };
+    }
+
+    if (typeof body.printSeq === "number") {
+      loggedSeq = body.printSeq;
+      setPrintSeq(body.printSeq);
+      onPrintLogged?.({ printSeq: body.printSeq, printType: effectivePrintType });
+    }
+    return { ok: true, loggedSeq };
+  }
+
   async function runPrintFlow(overrideToken?: string) {
     setPrintError(null);
 
@@ -435,83 +550,99 @@ export function PrintBill({
       return;
     }
 
-    // If we already logged this print attempt and only got blocked by browser popup policy, open directly
     if (readyAfterPopupBlock && !overrideToken) {
-      openPrintPopup(printSeq);
-      return;
-    }
-
-    const shouldLogToServer =
-      enableAuditLog && mode !== "KITCHEN_DOCKET" && mode !== "TABLE_TRANSFER";
-    if (!shouldLogToServer) {
       openPrintPopup(printSeq);
       return;
     }
 
     setPrinting(true);
     try {
-      let loggedSeq: number | null = printSeq;
-
-      if (beforePrint) {
-        const hookRes = await beforePrint(overrideToken);
-        if (!hookRes.ok) {
-          if (hookRes.overrideRequired && onOverrideRequired) {
-            onOverrideRequired(async (token) => {
-              await runPrintFlow(token);
-            });
-            return;
-          }
-          setPrintError(hookRes.error || "Không thể ghi nhận lượt in.");
-          return;
-        }
-        if (hookRes.printSeq !== undefined) {
-          loggedSeq = hookRes.printSeq;
-          setPrintSeq(hookRes.printSeq);
-          onPrintLogged?.({ printSeq: hookRes.printSeq, printType: effectivePrintType });
-        }
-      } else {
-        const res = await fetch(`/api/pos/orders/${encodeURIComponent(safeOrderId)}/print-bill`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({
-            printType: effectivePrintType,
-            ...(orderVersion !== undefined ? { expectedVersion: orderVersion } : {}),
-            hasUnsavedDraftChanges,
-            ...(overrideToken ? { overrideToken } : {}),
-            ...(voidReasonLabel ? { reason: voidReasonLabel } : {}),
-          }),
-        });
-
-        const body = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          code?: string;
-          printSeq?: number;
-        };
-
-        if (!res.ok) {
-          if (res.status === 403 && body.code === "OVERRIDE_REQUIRED" && onOverrideRequired) {
-            onOverrideRequired(async (token) => {
-              await runPrintFlow(token);
-            });
-            return;
-          }
-          setPrintError(body.error || `Không thể in phiếu (${res.status}).`);
-          return;
-        }
-
-        if (typeof body.printSeq === "number") {
-          loggedSeq = body.printSeq;
-          setPrintSeq(body.printSeq);
-          onPrintLogged?.({ printSeq: body.printSeq, printType: effectivePrintType });
-        }
-      }
-
-      openPrintPopup(loggedSeq);
+      const auditRes = await ensurePrintAuditLogged(overrideToken, async (token) => {
+        await runPrintFlow(token);
+      });
+      if (!auditRes.ok) return;
+      openPrintPopup(auditRes.loggedSeq);
     } catch {
       setPrintError("Không thể kết nối máy chủ để ghi nhận nhật ký in.");
     } finally {
       setPrinting(false);
+    }
+  }
+
+  async function runBridgeDispatchFlow(overrideToken?: string) {
+    setPrintError(null);
+
+    if (effectivePrintType === "PRE_BILL" && hasUnsavedDraftChanges) {
+      setPrintError("Vui lòng gửi bếp / lưu các món nháp trước khi in phiếu tạm tính.");
+      return;
+    }
+
+    setBridgeDispatching(true);
+    try {
+      const auditRes = await ensurePrintAuditLogged(overrideToken, async (token) => {
+        await runBridgeDispatchFlow(token);
+      });
+      if (!auditRes.ok) return;
+
+      const res = await fetch("/api/pos/printers/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          orderId: safeOrderId,
+          mode,
+          printType: effectivePrintType,
+          stationFilter,
+          tableName,
+          fromTableName,
+          toTableName,
+          voidReasonLabel,
+          printSeq: auditRes.loggedSeq,
+          items: normalizedItems.map((it) => ({
+            name: it.name,
+            quantity: it.quantity,
+            price: it.price,
+            note: it.note,
+            course: it.course,
+            holdState: it.holdState,
+            seatLabel: it.seatLabel,
+            station: it.station,
+          })),
+          subtotal: displaySubtotal,
+          discount: displayDiscount,
+          serviceCharge: displayServiceCharge,
+          surcharge: displaySurcharge,
+          tax: displayTax,
+          taxInclusive: Boolean(taxInclusive),
+          ...(hasPaidAmount ? { paidAmount: displayPaidAmount, changeAmount: displayChangeAmount } : {}),
+          sandbox: bridgeSandbox,
+        }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        hasBridgeFailure?: boolean;
+        results?: BridgeDispatchJob[];
+        error?: string;
+      };
+      if (!res.ok || !Array.isArray(body.results)) {
+        setPrintError(body.error || "Không thể gửi lệnh in tới Print Bridge.");
+        return;
+      }
+
+      setBridgeJobs(body.results);
+      setBridgePreviewOpen(true);
+      if (body.hasBridgeFailure) {
+        const failed = body.results.find((j) => !j.ok);
+        setPrintError(
+          failed?.error ||
+            "Không kết nối được LAN Print Bridge. Bạn có thể bấm 'In hóa đơn / phiếu' qua trình duyệt hoặc bật Sandbox.",
+        );
+      }
+    } catch {
+      setPrintError("Lỗi kết nối máy chủ khi gửi Print Bridge.");
+    } finally {
+      setBridgeDispatching(false);
     }
   }
 
@@ -1098,6 +1229,37 @@ export function PrintBill({
           </div>
         </div>
 
+        {bridgeJobs.length > 0 && (
+          <div className="no-print mx-4 mb-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-black text-emerald-900">
+                <CheckCircle2 size={14} />
+                Print Bridge: {bridgeJobs.filter((j) => j.ok).length}/{bridgeJobs.length} phiếu
+                {bridgeJobs.some((j) => j.simulated) ? " (Sandbox)" : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => setBridgePreviewOpen((prev) => !prev)}
+                className="font-bold text-[#0066cc] hover:underline"
+              >
+                {bridgePreviewOpen ? "Ẩn ESC/POS" : "Xem ESC/POS"}
+              </button>
+            </div>
+            {bridgePreviewOpen && (
+              <div className="max-h-36 overflow-y-auto space-y-1.5">
+                {bridgeJobs.map((job) => (
+                  <pre
+                    key={job.jobId}
+                    className="rounded-lg bg-slate-950 p-2 text-[10px] text-emerald-300 font-mono whitespace-pre-wrap"
+                  >
+                    {`[${job.station} · ${job.driver} · ${job.byteLength}B]\n${job.previewText}`}
+                  </pre>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {printError && (
           <div
             role="alert"
@@ -1108,37 +1270,72 @@ export function PrintBill({
         )}
 
         {/* Action buttons */}
-        <div className="no-print border-t border-slate-200 bg-slate-50 p-4 flex gap-3">
-          <button
-            type="button"
-            disabled={
-              printing ||
-              (effectivePrintType === "PRE_BILL" && hasUnsavedDraftChanges) ||
-              (mode === "KITCHEN_DOCKET" && stationTicketGroups.length === 0)
-            }
-            onClick={() => void runPrintFlow()}
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#0066cc] px-4 py-2.5 font-bold text-white text-sm hover:bg-[#0052a3] disabled:opacity-45 transition"
-          >
-            <Printer size={17} />
-            {printing
-              ? "Đang ghi nhận..."
-              : readyAfterPopupBlock
-                ? "Mở cửa sổ in ngay"
-                : mode === "KITCHEN_DOCKET"
-                  ? "In phiếu bếp"
-                  : mode === "KITCHEN_VOID"
-                    ? "In phiếu hủy món"
-                    : mode === "TABLE_TRANSFER"
-                      ? "In phiếu chuyển bàn"
-                      : "In hóa đơn"}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 font-bold text-slate-700 text-sm hover:bg-slate-100 transition"
-          >
-            Đóng
-          </button>
+        <div className="no-print border-t border-slate-200 bg-slate-50 p-4 space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+            <span className="inline-flex items-center gap-1">
+              <Wifi size={12} className="text-[#0066cc]" />
+              {configuredPrinters.length > 0
+                ? `${configuredPrinters.length} máy in đang bật`
+                : "In trình duyệt / Print Bridge ESC/POS"}
+            </span>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-purple-800">
+              <input
+                type="checkbox"
+                checked={bridgeSandbox}
+                onChange={(e) => setBridgeSandbox(e.target.checked)}
+                className="h-3.5 w-3.5 accent-purple-700"
+              />
+              <FlaskConical size={12} />
+              <span>Sandbox mô phỏng</span>
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={
+                printing ||
+                bridgeDispatching ||
+                (effectivePrintType === "PRE_BILL" && hasUnsavedDraftChanges) ||
+                (mode === "KITCHEN_DOCKET" && stationTicketGroups.length === 0)
+              }
+              onClick={() => void runPrintFlow()}
+              className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0066cc] px-4 py-2.5 font-bold text-white text-sm hover:bg-[#0052a3] disabled:opacity-45 transition"
+            >
+              <Printer size={17} />
+              {printing
+                ? "Đang ghi nhận..."
+                : readyAfterPopupBlock
+                  ? "Mở cửa sổ in ngay"
+                  : mode === "KITCHEN_DOCKET"
+                    ? "In phiếu bếp"
+                    : mode === "KITCHEN_VOID"
+                      ? "In phiếu hủy món"
+                      : mode === "TABLE_TRANSFER"
+                        ? "In phiếu chuyển bàn"
+                        : "In hóa đơn"}
+            </button>
+            <button
+              type="button"
+              disabled={
+                printing ||
+                bridgeDispatching ||
+                (effectivePrintType === "PRE_BILL" && hasUnsavedDraftChanges) ||
+                (mode === "KITCHEN_DOCKET" && stationTicketGroups.length === 0)
+              }
+              onClick={() => void runBridgeDispatchFlow()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2.5 font-bold text-indigo-800 text-xs hover:bg-indigo-100 disabled:opacity-45 transition"
+            >
+              <Wifi size={15} />
+              <span>{bridgeDispatching ? "Đang gửi..." : "Gửi Bridge ESC/POS"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-bold text-slate-700 text-sm hover:bg-slate-100 transition"
+            >
+              Đóng
+            </button>
+          </div>
         </div>
       </div>
     </div>
