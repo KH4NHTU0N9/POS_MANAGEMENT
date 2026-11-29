@@ -10,7 +10,9 @@ import {
   ChefHat,
   Clock3,
   CloudOff,
+  ConciergeBell,
   FilePlus2,
+  HelpCircle,
   KeyRound,
   LogOut,
   Monitor,
@@ -56,6 +58,7 @@ type PosTopBarProps = {
   syncMode: "online" | "offline";
   offlineQueueCount: number;
   onOpenOfflineDrawer: () => void;
+  onOpenShortcutHelp?: () => void;
   onOpenStaffSwitch: () => void;
   onLogout: () => void;
   loggingOut?: boolean;
@@ -99,6 +102,7 @@ export function PosTopBar({
   syncMode,
   offlineQueueCount,
   onOpenOfflineDrawer,
+  onOpenShortcutHelp,
   onOpenStaffSwitch,
   onLogout,
   loggingOut = false,
@@ -293,7 +297,27 @@ export function PosTopBar({
             )}
           </button>
 
-          {/* KDS Link */}
+          {/* Quick Navigation Links: Lễ tân (/admin/reservations), Phục vụ (/waiter), KDS (/kds) */}
+          {hasAdminLink && (
+            <Link
+              href="/admin/reservations"
+              prefetch={false}
+              title="Quản lý đặt bàn Lễ tân"
+              className="hidden 2xl:flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 whitespace-nowrap"
+            >
+              <CalendarClock size={14} />
+              <span>Lễ tân</span>
+            </Link>
+          )}
+          <Link
+            href="/waiter"
+            prefetch={false}
+            title="Màn hình Phục vụ (/waiter)"
+            className="hidden lg:flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 whitespace-nowrap"
+          >
+            <ConciergeBell size={14} />
+            <span className="hidden xl:inline">Phục vụ</span>
+          </Link>
           <Link
             href="/kds"
             title="Màn hình bếp KDS"
@@ -302,6 +326,19 @@ export function PosTopBar({
             <ChefHat size={14} />
             <span>KDS</span>
           </Link>
+
+          {/* Shortcut Help (?) */}
+          {onOpenShortcutHelp && (
+            <button
+              type="button"
+              onClick={onOpenShortcutHelp}
+              aria-label="Bảng phím tắt (?)"
+              title="Phím tắt POS (?)"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25 transition"
+            >
+              <HelpCircle size={15} />
+            </button>
+          )}
 
           {/* Staff Quick-Switch */}
           <button
