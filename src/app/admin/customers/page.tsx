@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Award,
+  BellRing,
   ChevronLeft,
   ChevronRight,
   Crown,
   Download,
+  FileSpreadsheet,
   Filter,
   HandCoins,
   Loader2,
@@ -19,11 +22,18 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
+import { ImportExcelModal } from "@/components/admin/ImportExcelModal";
 import { buildCsv } from "@/lib/csv";
+import {
+  downloadWorkbookBuffer,
+  exportWorkbookBuffer,
+  type ExcelColumnDef,
+} from "@/lib/excel";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 import {
   DEFAULT_LOYALTY_CONFIG,
@@ -37,11 +47,56 @@ type CustomerRow = {
   code: string;
   name: string;
   phone: string;
+  email?: string | null;
+  birthday?: string | null;
+  address?: string | null;
+  taxCode?: string | null;
+  customerType?: "INDIVIDUAL" | "COMPANY";
   group: string;
   points: number;
   debt: number;
+  creditLimit?: number | null;
+  debtDueDate?: string | null;
+  isOverCreditLimit?: boolean;
+  isDebtOverdue?: boolean;
+  isDebtDueSoon?: boolean;
   status: string;
 };
+
+type CustomerExcelRow = {
+  code: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  birthday?: string;
+  address?: string;
+  taxCode?: string;
+  customerType?: string;
+  group?: string;
+  creditLimit?: number;
+  debtDueDate?: string;
+};
+
+const CUSTOMER_EXCEL_COLUMNS: readonly ExcelColumnDef<CustomerExcelRow>[] = [
+  { key: "code", header: "Mã khách hàng", required: true, width: 16 },
+  { key: "name", header: "Tên khách hàng", required: true, width: 24 },
+  { key: "phone", header: "Số điện thoại", width: 16 },
+  { key: "email", header: "Email", width: 22 },
+  { key: "birthday", header: "Ngày sinh (YYYY-MM-DD)", width: 20 },
+  { key: "address", header: "Địa chỉ", width: 28 },
+  { key: "taxCode", header: "Mã số thuế", width: 16 },
+  {
+    key: "customerType",
+    header: "Loại khách (INDIVIDUAL/COMPANY)",
+    type: "enum",
+    enumValues: ["INDIVIDUAL", "COMPANY"],
+    defaultValue: "INDIVIDUAL",
+    width: 22,
+  },
+  { key: "group", header: "Hạng khách", defaultValue: "Thường", width: 14 },
+  { key: "creditLimit", header: "Hạn mức nợ (VNĐ)", type: "integer", width: 18 },
+  { key: "debtDueDate", header: "Hạn trả nợ (YYYY-MM-DD)", width: 20 },
+];
 
 type CustomerSummary = {
   totalCount: number;
@@ -186,13 +241,31 @@ export default function CustomersPage() {
   const [formCode, setFormCode] = useState("");
   const [formName, setFormName] = useState("");
   const [formPhone, setFormPhone] = useState("");
+  const [formEmail, setFormEmail] = useState("");
+  const [formBirthday, setFormBirthday] = useState("");
+  const [formAddress, setFormAddress] = useState("");
+  const [formTaxCode, setFormTaxCode] = useState("");
+  const [formCustomerType, setFormCustomerType] = useState<"INDIVIDUAL" | "COMPANY">("INDIVIDUAL");
   const [formGroup, setFormGroup] = useState("Thường");
   const [formPoints, setFormPoints] = useState("0");
   const [formDebt, setFormDebt] = useState("0");
+  const [formCreditLimit, setFormCreditLimit] = useState("");
+  const [formDebtDueDate, setFormDebtDueDate] = useState("");
   const [formStatus, setFormStatus] = useState("Đang phục vụ");
   const [formReason, setFormReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Excel import + debt alerts reminder
+  const [importOpen, setImportOpen] = useState(false);
+  const [debtAlertSummary, setDebtAlertSummary] = useState<{
+    overLimitCount: number;
+    overdueCount: number;
+    dueSoonCount: number;
+  }>({ overLimitCount: 0, overdueCount: 0, dueSoonCount: 0 });
+  const [remindingRow, setRemindingRow] = useState<CustomerRow | null>(null);
+  const [remindChannel, setRemindChannel] = useState<"ZALO_ZNS" | "SMS" | "EMAIL">("ZALO_ZNS");
+  const [reminding, setReminding] = useState(false);
 
   // Settle debt modal state
   const [settlingRow, setSettlingRow] = useState<CustomerRow | null>(null);
@@ -273,11 +346,34 @@ export default function CustomersPage() {
         code: String(c.code ?? ""),
         name: String(c.name ?? ""),
         phone: String(c.phone ?? ""),
+        email: c.email ?? null,
+        birthday: c.birthday ?? null,
+        address: c.address ?? null,
+        taxCode: c.taxCode ?? null,
+        customerType: c.customerType ?? "INDIVIDUAL",
         group: String(c.group ?? "Thường"),
         points: Math.round(toNumber(c.points, 0)),
         debt: Math.round(toNumber(c.debt, 0)),
+        creditLimit: c.creditLimit ?? null,
+        debtDueDate: c.debtDueDate ?? null,
+        isOverCreditLimit: Boolean(c.isOverCreditLimit),
+        isDebtOverdue: Boolean(c.isDebtOverdue),
+        isDebtDueSoon: Boolean(c.isDebtDueSoon),
         status: String(c.status ?? "Đang phục vụ"),
       }));
+
+      void fetch(withBranchParam("/api/admin/customers/debt-alerts"), { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { summary?: { overLimitCount?: number; overdueCount?: number; dueSoonCount?: number } } | null) => {
+          if (d?.summary) {
+            setDebtAlertSummary({
+              overLimitCount: d.summary.overLimitCount ?? 0,
+              overdueCount: d.summary.overdueCount ?? 0,
+              dueSoonCount: d.summary.dueSoonCount ?? 0,
+            });
+          }
+        })
+        .catch(() => {});
 
       const nextTotal = typeof data.total === "number" ? data.total : list.length;
       const fallbackPoints = list.reduce((s, r) => s + r.points, 0);
@@ -427,9 +523,16 @@ export default function CustomersPage() {
     setFormCode("");
     setFormName("");
     setFormPhone("");
+    setFormEmail("");
+    setFormBirthday("");
+    setFormAddress("");
+    setFormTaxCode("");
+    setFormCustomerType("INDIVIDUAL");
     setFormGroup("Thường");
     setFormPoints("0");
     setFormDebt("0");
+    setFormCreditLimit("");
+    setFormDebtDueDate("");
     setFormStatus("Đang phục vụ");
     setFormReason("");
     setFormError(null);
@@ -441,9 +544,16 @@ export default function CustomersPage() {
     setFormCode(row.code);
     setFormName(row.name);
     setFormPhone(row.phone);
+    setFormEmail(row.email ?? "");
+    setFormBirthday(row.birthday ?? "");
+    setFormAddress(row.address ?? "");
+    setFormTaxCode(row.taxCode ?? "");
+    setFormCustomerType(row.customerType ?? "INDIVIDUAL");
     setFormGroup(row.group);
     setFormPoints(String(row.points));
     setFormDebt(String(row.debt));
+    setFormCreditLimit(row.creditLimit !== null && row.creditLimit !== undefined ? String(row.creditLimit) : "");
+    setFormDebtDueDate(row.debtDueDate ?? "");
     setFormStatus(row.status);
     setFormReason("");
     setFormError(null);
@@ -495,7 +605,17 @@ export default function CustomersPage() {
         code,
         name,
         phone: formPhone.trim(),
+        email: formEmail.trim() || null,
+        birthday: formBirthday.trim() || null,
+        address: formAddress.trim() || null,
+        taxCode: formTaxCode.trim() || null,
+        customerType: formCustomerType,
         group: formGroup,
+        creditLimit:
+          formCreditLimit.trim() === ""
+            ? null
+            : Math.max(0, Math.round(Number(formCreditLimit) || 0)),
+        debtDueDate: formDebtDueDate.trim() || null,
         status: formStatus,
       };
       if (modalMode === "create") {
@@ -657,6 +777,77 @@ export default function CustomersPage() {
     setNotice(`Đã xuất ${exportList.length} khách hàng ra CSV.`);
   }
 
+  async function exportExcel() {
+    const exportList = isTierFiltered ? tierFilteredRows : rows;
+    const cols: ExcelColumnDef<CustomerRow>[] = [
+      { key: "code", header: "Mã khách hàng", width: 16 },
+      { key: "name", header: "Tên khách hàng", width: 24 },
+      { key: "phone", header: "Số điện thoại", width: 16 },
+      { key: "email", header: "Email", width: 22, transform: (r) => r.email ?? "" },
+      { key: "birthday", header: "Ngày sinh", width: 14, transform: (r) => r.birthday ?? "" },
+      { key: "address", header: "Địa chỉ", width: 28, transform: (r) => r.address ?? "" },
+      { key: "taxCode", header: "Mã số thuế", width: 16, transform: (r) => r.taxCode ?? "" },
+      { key: "group", header: "Hạng khách", width: 14 },
+      { key: "points", header: "Điểm tích lũy", type: "integer", width: 14 },
+      { key: "debt", header: "Công nợ (VNĐ)", type: "number", width: 18 },
+      { key: "creditLimit", header: "Hạn mức nợ (VNĐ)", type: "number", width: 18, transform: (r) => r.creditLimit ?? "" },
+      { key: "debtDueDate", header: "Hạn trả nợ", width: 14, transform: (r) => r.debtDueDate ?? "" },
+      { key: "status", header: "Trạng thái", width: 16 },
+    ];
+    const bytes = await exportWorkbookBuffer({
+      sheetName: "Khách hàng",
+      columns: cols,
+      rows: exportList,
+    });
+    downloadWorkbookBuffer(`khach-hang-${getVnDateKey()}.xlsx`, bytes);
+    setNotice(`Đã xuất ${exportList.length} khách hàng ra Excel.`);
+  }
+
+  async function handleImportCustomers(validRows: CustomerExcelRow[]) {
+    const res = await fetch(withBranchParam("/api/admin/customers"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ importRows: validRows }),
+    });
+    if (!res.ok) {
+      throw new Error(await extractError(res, "Không thể nhập danh sách khách hàng"));
+    }
+    const body = (await res.json()) as { createdCount?: number; updatedCount?: number };
+    const result = await fetchCustomers(page);
+    setRows(result.rows);
+    setTotal(result.total);
+    setSummary(result.summary);
+    const msg = `Đã nhập Excel: ${body.createdCount ?? 0} thêm mới, ${body.updatedCount ?? 0} cập nhật.`;
+    setNotice(msg);
+    return { message: msg };
+  }
+
+  async function handleSendDebtReminder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!remindingRow || reminding) return;
+    setReminding(true);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/customers/debt-alerts"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId: remindingRow.id,
+          channel: remindChannel,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(await extractError(res, "Không thể gửi nhắc nợ"));
+      }
+      const data = (await res.json()) as { messagePreview?: string };
+      setNotice(`Đã gửi nhắc nợ qua ${remindChannel} cho ${remindingRow.name}: "${data.messagePreview ?? ""}"`);
+      setRemindingRow(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Lỗi gửi nhắc nợ");
+    } finally {
+      setReminding(false);
+    }
+  }
+
   const parsedFormPoints = Math.max(0, Math.floor(Number(formPoints) || 0));
 
   return (
@@ -664,7 +855,7 @@ export default function CustomersPage() {
       title="Khách hàng"
       subtitle="Quản lý hồ sơ khách hàng, phân hạng thành viên Loyalty, giá trị điểm quy đổi và thu hồi công nợ có hạch toán sổ quỹ."
       right={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void handleRefresh()}
@@ -674,6 +865,23 @@ export default function CustomersPage() {
             aria-label="Tải lại danh sách khách hàng"
           >
             <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <Upload size={15} />
+            <span className="hidden sm:inline">Nhập Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportExcel()}
+            disabled={visibleRows.length === 0}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+          >
+            <FileSpreadsheet size={15} />
+            <span className="hidden sm:inline">Xuất Excel</span>
           </button>
           <button
             type="button"
@@ -728,6 +936,40 @@ export default function CustomersPage() {
               className="rounded p-1 text-[#0066cc] hover:bg-blue-100"
             >
               <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {/* Debt Alerts Banner */}
+        {(debtAlertSummary.overLimitCount > 0 ||
+          debtAlertSummary.overdueCount > 0 ||
+          debtAlertSummary.dueSoonCount > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-amber-600" />
+              <span className="font-black">Cảnh báo công nợ khách hàng:</span>
+              {debtAlertSummary.overLimitCount > 0 && (
+                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                  {debtAlertSummary.overLimitCount} vượt hạn mức
+                </span>
+              )}
+              {debtAlertSummary.overdueCount > 0 && (
+                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                  {debtAlertSummary.overdueCount} quá hạn trả
+                </span>
+              )}
+              {debtAlertSummary.dueSoonCount > 0 && (
+                <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                  {debtAlertSummary.dueSoonCount} sắp đến hạn (≤ 7 ngày)
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setOnlyDebt(true)}
+              className="rounded-md bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-800"
+            >
+              Lọc khách còn nợ
             </button>
           </div>
         )}
@@ -968,7 +1210,26 @@ export default function CustomersPage() {
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right font-black tabular-nums text-amber-700">
-                          {formatVnd(row.debt)}
+                          <div>{formatVnd(row.debt)}</div>
+                          {(row.isOverCreditLimit || row.isDebtOverdue || row.isDebtDueSoon) && (
+                            <div className="mt-0.5 flex flex-wrap justify-end gap-1">
+                              {row.isOverCreditLimit && (
+                                <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                  Vượt HM
+                                </span>
+                              )}
+                              {row.isDebtOverdue && (
+                                <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                  Quá hạn
+                                </span>
+                              )}
+                              {!row.isDebtOverdue && row.isDebtDueSoon && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                  Sắp hạn
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <span
@@ -984,14 +1245,25 @@ export default function CustomersPage() {
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <div className="flex justify-end gap-1.5">
                             {row.debt > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => openSettle(row)}
-                                className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-100 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-200"
-                              >
-                                <HandCoins size={13} />
-                                Thu nợ
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openSettle(row)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-100 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-200"
+                                >
+                                  <HandCoins size={13} />
+                                  Thu nợ
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRemindingRow(row)}
+                                  title="Nhắc nợ khách hàng"
+                                  className="inline-flex h-8 items-center gap-1 rounded-md bg-amber-100 px-2.5 text-xs font-bold text-amber-900 hover:bg-amber-200"
+                                >
+                                  <BellRing size={13} />
+                                  Nhắc nợ
+                                </button>
+                              </>
                             )}
                             <button
                               type="button"
@@ -1215,6 +1487,119 @@ export default function CustomersPage() {
                       step={1000}
                       value={formDebt}
                       onChange={(e) => setFormDebt(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cust-email"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Email
+                    </label>
+                    <input
+                      id="cust-email"
+                      type="email"
+                      value={formEmail}
+                      onChange={(e) => setFormEmail(e.target.value)}
+                      placeholder="khachhang@email.com"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cust-birthday"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Ngày sinh
+                    </label>
+                    <input
+                      id="cust-birthday"
+                      type="date"
+                      value={formBirthday}
+                      onChange={(e) => setFormBirthday(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cust-type"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Loại khách
+                    </label>
+                    <select
+                      id="cust-type"
+                      value={formCustomerType}
+                      onChange={(e) =>
+                        setFormCustomerType(e.target.value as "INDIVIDUAL" | "COMPANY")
+                      }
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    >
+                      <option value="INDIVIDUAL">Cá nhân</option>
+                      <option value="COMPANY">Công ty / Doanh nghiệp</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cust-tax-code"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Mã số thuế
+                    </label>
+                    <input
+                      id="cust-tax-code"
+                      value={formTaxCode}
+                      onChange={(e) => setFormTaxCode(e.target.value)}
+                      placeholder="031xxxxxxx"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label
+                      htmlFor="cust-address"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Địa chỉ
+                    </label>
+                    <input
+                      id="cust-address"
+                      value={formAddress}
+                      onChange={(e) => setFormAddress(e.target.value)}
+                      placeholder="Số nhà, đường, quận/huyện, tỉnh/thành..."
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cust-credit-limit"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Hạn mức công nợ (VND)
+                    </label>
+                    <input
+                      id="cust-credit-limit"
+                      type="number"
+                      min={0}
+                      step={50000}
+                      value={formCreditLimit}
+                      onChange={(e) => setFormCreditLimit(e.target.value)}
+                      placeholder="Không giới hạn"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cust-debt-due"
+                      className="block text-xs font-bold uppercase text-slate-700"
+                    >
+                      Ngày hạn trả nợ
+                    </label>
+                    <input
+                      id="cust-debt-due"
+                      type="date"
+                      value={formDebtDueDate}
+                      onChange={(e) => setFormDebtDueDate(e.target.value)}
                       className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                     />
                   </div>
@@ -1501,6 +1886,86 @@ export default function CustomersPage() {
           </div>
         </div>
       )}
+
+      {remindingRow && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <BellRing size={18} className="text-amber-600" />
+                <h3 className="text-base font-black text-slate-900">
+                  Gửi nhắc nợ: {remindingRow.name}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setRemindingRow(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSendDebtReminder(e)} className="space-y-4 p-5 text-xs">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                <div>
+                  Dư nợ hiện tại: <b className="text-amber-900">{formatVnd(remindingRow.debt)}</b>
+                </div>
+                {remindingRow.debtDueDate && (
+                  <div className="mt-0.5 text-amber-800">Hạn trả: {remindingRow.debtDueDate}</div>
+                )}
+              </div>
+              <div>
+                <label className="mb-1.5 block font-bold text-slate-700">Kênh gửi nhắc nợ</label>
+                <select
+                  value={remindChannel}
+                  onChange={(e) =>
+                    setRemindChannel(e.target.value as "ZALO_ZNS" | "SMS" | "EMAIL")
+                  }
+                  className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold"
+                >
+                  <option value="ZALO_ZNS">Zalo OA / ZNS</option>
+                  <option value="SMS">Tin nhắn SMS</option>
+                  <option value="EMAIL">Email</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRemindingRow(null)}
+                  className="h-9 rounded-lg border border-slate-200 px-4 font-bold text-slate-700"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={reminding}
+                  className="h-9 rounded-lg bg-amber-600 px-4 font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {reminding ? "Đang gửi..." : "Gửi nhắc nợ"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ImportExcelModal<CustomerExcelRow>
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Nhập danh sách khách hàng từ Excel"
+        subtitle="Tải file mẫu .xlsx, điền thông tin khách hàng và tải lên để kiểm tra hợp lệ từng dòng trước khi lưu."
+        templateFilename="mau-khach-hang.xlsx"
+        sheetName="Khách hàng"
+        columns={CUSTOMER_EXCEL_COLUMNS}
+        exampleRows={[
+          {
+            code: "KH1001",
+            name: "Nguyễn Văn A",
+            phone: "0901234567",
+            email: "vana@example.com",
+            group: "Vàng",
+            customerType: "INDIVIDUAL",
+            creditLimit: 5000000,
+          },
+        ]}
+        onCommit={handleImportCustomers}
+      />
     </AppShell>
   );
 }
