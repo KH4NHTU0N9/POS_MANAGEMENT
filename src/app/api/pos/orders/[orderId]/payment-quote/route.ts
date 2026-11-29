@@ -118,6 +118,15 @@ async function handlePaymentQuote(
       status: true,
       paymentStatus: true,
       debtAmount: true,
+      customer: {
+        select: {
+          id: true,
+          name: true,
+          debt: true,
+          creditLimit: true,
+          debtDueDate: true,
+        },
+      },
     },
   });
   if (!order) {
@@ -166,6 +175,18 @@ async function handlePaymentQuote(
 
   const balanceDue = Math.max(0, finalGrandTotal - paidAmount);
 
+  const currentCustomerDebt = order.customer
+    ? Math.max(0, Math.round(toNumber(order.customer.debt, 0)))
+    : 0;
+  const creditLimit = order.customer?.creditLimit ?? null;
+  const debtDueDate = order.customer?.debtDueDate ?? null;
+  const isOverdue = Boolean(
+    currentCustomerDebt > 0 && debtDueDate && debtDueDate.getTime() < Date.now(),
+  );
+  const wouldExceedCreditLimit = Boolean(
+    creditLimit !== null && creditLimit > 0 && currentCustomerDebt + balanceDue > creditLimit,
+  );
+
   return posSuccess({
     orderId: order.id,
     version: order.version,
@@ -175,6 +196,7 @@ async function handlePaymentQuote(
     promotionDiscount,
     appliedPromotions,
     promoCode,
+    voucherCodeId: totals.voucherCodeId ?? null,
     orderDiscount,
     orderDiscountAmount: computed.orderDiscountAmount,
     discount: computed.totalDiscount,
@@ -193,6 +215,16 @@ async function handlePaymentQuote(
     remainingAmount: balanceDue,
     debtAmount,
     discountOverrideThresholdPct,
+    creditWarning: order.customer
+      ? {
+          customerId: order.customer.id,
+          currentDebt: currentCustomerDebt,
+          creditLimit,
+          debtDueDate: debtDueDate ? debtDueDate.toISOString() : null,
+          isOverdue,
+          wouldExceedCreditLimit,
+        }
+      : null,
     suggestedAllocations: [
       { method: "CASH", amount: balanceDue },
       { method: "CARD", amount: 0 },
