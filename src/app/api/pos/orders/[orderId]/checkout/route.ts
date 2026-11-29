@@ -10,6 +10,7 @@ import {
   PaymentStatus,
   PayStatus,
   Prisma,
+  ProductType,
   ShiftStatus,
 } from "@prisma/client";
 import { z } from "zod";
@@ -18,7 +19,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import { getVnDateKey, toNumber } from "@/lib/format";
 import { mapPrismaError, parseJsonBody } from "@/lib/http";
@@ -30,7 +31,9 @@ import {
   loadBranchLoyaltyConfigInTx,
 } from "@/lib/pos/loyalty-server";
 import type { DiscountInput } from "@/lib/pos/pricing";
-import { emitBranchEvent, emitDisplayState, emitTableEvent } from "@/lib/realtime";
+import { calculateTimedServiceCharge } from "@/lib/pos/timed-service";
+import { redeemVoucherCodeInTx } from "@/lib/enterprise/vouchers";
+import { emitBranchEvent, emitDisplayState, emitTableEvent, getIO } from "@/lib/realtime";
 import {
   buildMergedOrderPricing,
   calculateOrderTotalsInTx,
@@ -40,7 +43,9 @@ import {
   ORDER_FULL_INCLUDE,
   PromotionCodeError,
   releaseAllOrderTablesInTx,
+  resolvePricesMapInTx,
   serializeOrder,
+  serializeOrderItem,
 } from "@/app/api/orders/_serialize";
 
 export const runtime = "nodejs";
@@ -67,6 +72,7 @@ const CheckoutBodySchema = z
     pointsToRedeem: z.number().int().min(0).optional(),
     expectedVersion: z.number().int().min(0).optional(),
     overrideToken: z.string().trim().min(1).optional(),
+    confirmOverCreditLimit: z.boolean().optional(),
     note: z.string().trim().max(500).nullable().optional(),
   })
   .refine(
@@ -358,7 +364,7 @@ export async function POST(
                 });
                 discountApprovedByUserId = consumed.approvedByUserId;
                 overrideApprovalId = consumed.id;
-              } else if (can(auth.role, "discount.override")) {
+              } else if (await canAsync(auth.role, "discount.override")) {
                 discountApprovedByUserId = auth.userId;
               } else {
                 throw new CheckoutError(
@@ -400,11 +406,21 @@ export async function POST(
               group: string;
               debt: Prisma.Decimal;
               points: number;
+              creditLimit: number | null;
+              debtDueDate: Date | null;
             } | null = null;
             if (effectiveCustomerId) {
               customerRecord = await tx.customer.findFirst({
                 where: { id: effectiveCustomerId, branchId: existing.branchId },
-                select: { id: true, name: true, group: true, debt: true, points: true },
+                select: {
+                  id: true,
+                  name: true,
+                  group: true,
+                  debt: true,
+                  points: true,
+                  creditLimit: true,
+                  debtDueDate: true,
+                },
               });
               if (!customerRecord) {
                 throw new CheckoutError(
@@ -412,6 +428,91 @@ export async function POST(
                   "NOT_FOUND",
                   "Không tìm thấy khách hàng trong chi nhánh",
                 );
+              }
+            }
+
+            // Auto-stop any active timed-service items before freezing order totals
+            const checkoutNow = new Date();
+            const openTimedItems = await tx.orderItem.findMany({
+              where: {
+                orderId: existing.id,
+                status: { not: ItemStatus.CANCELLED },
+                startedAt: { not: null },
+                endedAt: null,
+                OR: [
+                  { isTimedService: true },
+                  { variant: { product: { productType: ProductType.TIMED_SERVICE } } },
+                ],
+              },
+              include: {
+                itemModifiers: true,
+                variant: { include: { product: true } },
+              },
+            });
+
+            const autoStoppedTimers: Array<{
+              itemId: string;
+              charge: ReturnType<typeof calculateTimedServiceCharge>;
+            }> = [];
+
+            if (openTimedItems.length > 0) {
+              const missingRateVariantIds = openTimedItems
+                .filter(
+                  (i) =>
+                    i.variant.product.hourlyRate === null ||
+                    i.variant.product.hourlyRate === undefined,
+                )
+                .map((i) => i.variantId);
+              const fallbackPriceMap =
+                missingRateVariantIds.length > 0
+                  ? await resolvePricesMapInTx(tx, existing.branchId, missingRateVariantIds)
+                  : new Map<string, number>();
+
+              for (const timedItem of openTimedItems) {
+                const extraPause = timedItem.pausedAt
+                  ? Math.max(
+                      0,
+                      Math.floor(
+                        (checkoutNow.getTime() - timedItem.pausedAt.getTime()) / 1000,
+                      ),
+                    )
+                  : 0;
+                const finalPausedSeconds = Math.max(0, timedItem.pausedSeconds + extraPause);
+                const hourlyRate =
+                  timedItem.variant.product.hourlyRate !== null &&
+                  timedItem.variant.product.hourlyRate !== undefined
+                    ? Math.max(0, toNumber(timedItem.variant.product.hourlyRate, 0))
+                    : (fallbackPriceMap.get(timedItem.variantId) ?? 0);
+
+                const modExtra = timedItem.itemModifiers.reduce(
+                  (sum, mod) => sum + Math.max(0, toNumber(mod.extraPriceSnapshot, 0)),
+                  0,
+                );
+
+                const charge = calculateTimedServiceCharge({
+                  startedAt: timedItem.startedAt,
+                  endedAt: checkoutNow,
+                  pausedAt: null,
+                  pausedSeconds: finalPausedSeconds,
+                  hourlyRate,
+                  billingUnitMinutes: timedItem.variant.product.billingUnitMinutes,
+                  minChargeMinutes: timedItem.variant.product.minChargeMinutes,
+                  roundingMinutes: timedItem.variant.product.roundingMinutes,
+                  now: checkoutNow,
+                });
+
+                await tx.orderItem.update({
+                  where: { id: timedItem.id },
+                  data: {
+                    isTimedService: true,
+                    endedAt: checkoutNow,
+                    pausedAt: null,
+                    pausedSeconds: finalPausedSeconds,
+                    unitPrice: charge.totalAmount + modExtra,
+                  },
+                });
+
+                autoStoppedTimers.push({ itemId: timedItem.id, charge });
               }
             }
 
@@ -423,6 +524,7 @@ export async function POST(
                 promoCode: body.promoCode,
                 clearPromo: body.clearPromo,
                 customerTier: customerRecord?.group ?? null,
+                now: checkoutNow,
               }),
               loadBranchLoyaltyConfigInTx(tx, existing.branchId),
             ]);
@@ -583,13 +685,37 @@ export async function POST(
               );
             }
 
-            // Phantom Debt Guard
+            // Phantom Debt Guard & Credit Limit Check
             if ((debtAmount > 0 || hasDebtTender) && !effectiveCustomerId) {
               throw new CheckoutError(
                 400,
                 "CUSTOMER_REQUIRED_FOR_DEBT",
                 "Thanh toán công nợ bắt buộc chọn khách hàng",
               );
+            }
+            if (debtAmount > 0 && customerRecord?.creditLimit && customerRecord.creditLimit > 0) {
+              const currentDebtVal = Math.max(0, Math.round(toNumber(customerRecord.debt, 0)));
+              const debtDeltaCheck =
+                existing.customerId === effectiveCustomerId
+                  ? debtAmount - previousOrderDebt
+                  : debtAmount;
+              const projectedDebt = Math.max(0, currentDebtVal + debtDeltaCheck);
+              if (
+                projectedDebt > customerRecord.creditLimit &&
+                !body.confirmOverCreditLimit &&
+                !body.overrideToken
+              ) {
+                throw new CheckoutError(
+                  409,
+                  "CREDIT_LIMIT_EXCEEDED",
+                  `Công nợ sau đơn (${projectedDebt.toLocaleString("vi-VN")}đ) vượt hạn mức tín dụng (${customerRecord.creditLimit.toLocaleString("vi-VN")}đ)`,
+                  {
+                    currentDebt: currentDebtVal,
+                    projectedDebt,
+                    creditLimit: customerRecord.creditLimit,
+                  },
+                );
+              }
             }
 
             // Bind active OPEN Shift for branch (if any)
@@ -855,8 +981,32 @@ export async function POST(
               note: body.note !== undefined ? body.note : existing.note,
             }) as Record<string, unknown>;
 
+            let redeemedVoucherMeta: { voucherCodeId: string; voucherRedeemedCode: string } | null = null;
+            if (
+              totalsResult.voucherCodeId &&
+              promoCode &&
+              prevPricingRecord.voucherRedeemedCode !== promoCode
+            ) {
+              const redeemed = await redeemVoucherCodeInTx(tx, {
+                code: promoCode,
+                branchId: existing.branchId,
+                orderId: existing.id,
+                customerId: effectiveCustomerId ?? null,
+                customerTier: customerRecord?.group ?? null,
+                subtotal: Math.max(0, computed.subtotal - computed.lineDiscountTotal),
+                now: checkoutNow,
+              });
+              if (redeemed) {
+                redeemedVoucherMeta = {
+                  voucherCodeId: redeemed.voucherCodeId,
+                  voucherRedeemedCode: redeemed.code,
+                };
+              }
+            }
+
             const mergedPricingWithMeta: Prisma.InputJsonValue = {
               ...baseMergedPricing,
+              ...(redeemedVoucherMeta ?? {}),
               subtotalBeforePoints: finalGrandTotal,
               pointsRedeemed: totalPointsRedeemed,
               pointsDiscount: totalPointsDiscount,
@@ -1017,6 +1167,8 @@ export async function POST(
               order: updatedOrder,
               branchName: existing.branch.name,
               releasedTables,
+              autoStoppedTimers,
+              checkoutNowIso: checkoutNow.toISOString(),
               changeAmount,
               newCollected,
               totalCollected,
@@ -1030,6 +1182,35 @@ export async function POST(
 
         const serialized = serializeOrder(txResult.order);
         emitOrderRealtime("order:updated", serialized);
+        if (txResult.autoStoppedTimers.length > 0) {
+          const io = getIO();
+          if (io) {
+            for (const stopped of txResult.autoStoppedTimers) {
+              const rawItem = txResult.order.items.find((i) => i.id === stopped.itemId);
+              if (!rawItem) continue;
+              const serializedItem = serializeOrderItem(rawItem);
+              let broadcast = io
+                .to(`branch:${serialized.branchId}:pos`)
+                .to(`branch:${serialized.branchId}`)
+                .to(`order:${serialized.id}`);
+              if (serialized.tableId) {
+                broadcast = broadcast.to(`table:${serialized.tableId}`);
+              }
+              broadcast.emit("item:timer_updated", {
+                orderId: serialized.id,
+                branchId: serialized.branchId,
+                tableId: serialized.tableId,
+                itemId: serializedItem.id,
+                action: "STOP",
+                item: serializedItem,
+                charge: stopped.charge,
+                orderTotalAmount: serialized.totalAmount,
+                orderVersion: serialized.version,
+                serverTime: txResult.checkoutNowIso,
+              });
+            }
+          }
+        }
         for (const table of txResult.releasedTables) {
           emitBranchEvent(table.branchId, "table:updated", table);
           emitTableEvent(table.id, "table:updated", table);
