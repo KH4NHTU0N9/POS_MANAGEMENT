@@ -19,6 +19,8 @@ import { OverridePinModal } from "@/components/pos/OverridePinModal";
 import { QrApprovalDrawer } from "@/components/pos/QrApprovalDrawer";
 import { OfflineQueueDrawer } from "@/components/pos/OfflineQueueDrawer";
 import { PosLoginModal } from "@/components/pos/PosLoginModal";
+import { ServiceRequestPopup } from "@/components/pos/ServiceRequestPopup";
+import { ShortcutHelpModal } from "@/components/pos/ShortcutHelpModal";
 import {
   extractDraftPricingPatchFromOrder,
   usePosWorkspace,
@@ -72,6 +74,7 @@ export default function CashierPage() {
         syncMode={pos.syncMode}
         offlineQueueCount={pos.offlineQueue.length}
         onOpenOfflineDrawer={() => pos.setOfflineDrawerOpen(true)}
+        onOpenShortcutHelp={() => pos.setShortcutHelpOpen(true)}
         onOpenStaffSwitch={() => pos.setStaffSwitchOpen(true)}
         onLogout={() => void pos.handleLogout()}
         loggingOut={pos.loggingOut}
@@ -196,6 +199,9 @@ export default function CashierPage() {
           recalculatingPricing={pos.recalculatingPricing}
           firingItemId={pos.firingItemId}
           voidingItemId={pos.voidingItemId}
+          timerBusyItemId={pos.timerBusyItemId}
+          liveNowMs={pos.liveNowMs}
+          customerSearchInputRef={pos.customerSearchInputRef}
           onSelectLineKey={pos.setSelectedLineKey}
           onSelectOrderOnTable={pos.handleSelectOrderOnTable}
           onUpdateDraft={pos.updateDraft}
@@ -233,6 +239,7 @@ export default function CashierPage() {
             void pos.handleFireItem(item, holdState, fireCourse)
           }
           onVoidItem={(item, reason, note) => pos.handleVoidItem(item, reason, note)}
+          onTimerAction={(item, action) => void pos.handleTimerAction(item, action)}
         />
       </div>
 
@@ -556,6 +563,20 @@ export default function CashierPage() {
             });
           }}
           onClose={() => pos.setPrintMeta(null)}
+        />
+      )}
+      <ShortcutHelpModal
+        open={pos.shortcutHelpOpen}
+        onClose={() => pos.setShortcutHelpOpen(false)}
+      />
+
+      {!pos.authRequired && (
+        <ServiceRequestPopup
+          requests={pos.serviceRequests}
+          onAcknowledge={pos.acknowledgeServiceRequest}
+          onAcknowledgeAll={pos.acknowledgeAllServiceRequests}
+          onOpenTable={(req) => pos.handleOpenTableFromRequest(req, false)}
+          onOpenTableAndCheckout={(req) => pos.handleOpenTableFromRequest(req, true)}
         />
       )}
     </div>
