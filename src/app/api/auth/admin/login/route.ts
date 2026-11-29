@@ -8,6 +8,12 @@ import { getSessionCookie, setSessionCookie } from "@/lib/auth/cookies";
 import { canLoginAdminChannel, isBranchScopeAllowed } from "@/lib/auth/policy";
 import { parseRole } from "@/lib/auth/roles";
 import { checkDualKeyRateLimit, getClientIp } from "@/lib/auth/rate-limit";
+import {
+  consumeBackupCode,
+  decryptTotpSecret,
+  signTwoFactorChallengeToken,
+  verifyTotp,
+} from "@/lib/auth/totp";
 import { logAudit } from "@/lib/enterprise/audit";
 import { parseJsonBody } from "@/lib/http";
 
@@ -23,6 +29,8 @@ const BodySchema = z.object({
   email: z.string().trim().email().max(120),
   password: z.string().min(6).max(128),
   branchId: z.string().uuid().optional(),
+  totpCode: z.string().trim().min(6).max(20).optional(),
+  backupCode: z.string().trim().min(6).max(20).optional(),
 });
 
 async function revokeExistingSessionCookie() {
@@ -156,13 +164,6 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid credentials" }, { status: 401 });
   }
 
-  if (user.failedAttempts > 0 || user.lockedUntil !== null) {
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { failedAttempts: 0, lockedUntil: null },
-    });
-  }
-
   const role = parseRole(user.role.name);
   if (!role) return Response.json({ error: "Invalid role" }, { status: 403 });
   if (!canLoginAdminChannel(role)) return Response.json({ error: "Forbidden" }, { status: 403 });
@@ -190,19 +191,81 @@ export async function POST(request: Request) {
     }
   }
 
+  let twoFactorMethod: "totp" | "backup_code" | undefined;
+  let remainingBackupHashes: string[] | null = null;
+
+  if (user.twoFactorEnabled) {
+    if (!user.twoFactorSecretEnc) {
+      return Response.json(
+        { error: "Cấu hình 2FA không hợp lệ, vui lòng liên hệ quản trị viên.", code: "TWO_FACTOR_MISCONFIGURED" },
+        { status: 500 },
+      );
+    }
+
+    const inlineCode = (parsed.data.totpCode ?? parsed.data.backupCode ?? "").trim();
+    if (!inlineCode) {
+      const challengeToken = await signTwoFactorChallengeToken(
+        {
+          sub: user.id,
+          jti: crypto.randomUUID(),
+          branchId: resolvedBranchId,
+          role,
+        },
+        300,
+      );
+      return Response.json({
+        ok: false,
+        requiresTwoFactor: true,
+        challengeToken,
+        expiresInSeconds: 300,
+      });
+    }
+
+    const secret = decryptTotpSecret(user.twoFactorSecretEnc, user.id);
+    if (verifyTotp(secret, inlineCode)) {
+      twoFactorMethod = "totp";
+    } else {
+      const backup = consumeBackupCode(inlineCode, user.twoFactorBackupCodesHash);
+      if (backup.matched) {
+        twoFactorMethod = "backup_code";
+        remainingBackupHashes = backup.remainingHashes;
+      }
+    }
+
+    if (!twoFactorMethod) {
+      await recordFailedLoginAttempt(user, ip);
+      return Response.json(
+        { error: "Mã xác thực 2FA không chính xác.", code: "INVALID_2FA_CODE" },
+        { status: 401 },
+      );
+    }
+  }
+
   await revokeExistingSessionCookie();
 
   const jti = crypto.randomUUID();
   const expiresInSeconds = 60 * 60 * 12; // 12h
   const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
 
-  await prisma.session.create({
-    data: {
-      userId: user.id,
-      jti,
-      channel: AuthChannel.ADMIN,
-      expiresAt,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: {
+        failedAttempts: 0,
+        lockedUntil: null,
+        ...(remainingBackupHashes !== null
+          ? { twoFactorBackupCodesHash: remainingBackupHashes }
+          : {}),
+      },
+    });
+    await tx.session.create({
+      data: {
+        userId: user.id,
+        jti,
+        channel: AuthChannel.ADMIN,
+        expiresAt,
+      },
+    });
   });
 
   const token = await signSessionToken(
@@ -224,8 +287,19 @@ export async function POST(request: Request) {
     jti,
     { branchId: resolvedBranchId ?? undefined, userId: user.id, ipAddress: ip },
     null,
-    { channel: "ADMIN", role },
+    twoFactorMethod ? { channel: "ADMIN", role, twoFactorMethod } : { channel: "ADMIN", role },
   );
+
+  if (twoFactorMethod === "backup_code") {
+    await logAudit(
+      "AUTH_2FA_BACKUP_USED",
+      "User",
+      user.id,
+      { branchId: resolvedBranchId ?? undefined, userId: user.id, ipAddress: ip },
+      null,
+      { remainingBackupCodes: remainingBackupHashes?.length ?? 0 },
+    );
+  }
 
   return Response.json({ ok: true });
 }
