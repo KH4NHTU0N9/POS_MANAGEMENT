@@ -7,6 +7,7 @@ import {
   applyInventoryDocumentStockInTx,
   deductInventory,
   getFlattenedBOM,
+  postInventoryConsumptionLedgerInTx,
   restoreInventory,
   type InventoryTx,
 } from "@/lib/enterprise/inventory";
@@ -506,5 +507,137 @@ describe("enterprise inventory", () => {
         allowNegative: false,
       }),
     ).rejects.toBeInstanceOf(InsufficientInventoryError);
+  });
+
+  it("handles INTERNAL_USE FEFO outbound with enforceExpiry=true, TransactionType.INTERNAL_USE, and separate 642/641 vs 811 INSERT-only ledger", async () => {
+    const balanceUpsert = vi.fn(async () => ({}));
+    const batchUpdate = vi.fn(async () => ({}));
+    const txnCreate = vi.fn(async () => ({}));
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ materialId: "mat-coffee", quantity: 10 }])
+      .mockResolvedValueOnce([{ id: "sb-fresh", remainingQty: 10, unitCost: 25000 }]);
+
+    const iuTx = {
+      $executeRaw: vi.fn(async () => 1),
+      $queryRaw: queryRaw,
+      inventoryBalance: { upsert: balanceUpsert },
+      stockBatch: { update: batchUpdate },
+      inventoryTransaction: { create: txnCreate },
+    } as unknown as InventoryTx;
+
+    const res = await applyInventoryDocumentStockInTx(iuTx, {
+      document: { id: "doc-iu-1", branchId: "b1", type: DocumentType.INTERNAL_USE },
+      lines: [{ id: "line-iu-1", materialId: "mat-coffee", quantity: 4 }],
+      allowNegative: false,
+      userId: "u-mgr",
+    });
+
+    // Verify expiry filter was applied in FEFO query (enforceExpiry: true)
+    const batchSql = flattenSqlStrings(queryRaw.mock.calls[1]?.[0]);
+    expect(batchSql).toContain('("expiryDate" IS NULL OR "expiryDate" >= NOW())');
+
+    expect(res).toEqual({
+      applied: true,
+      lineVariances: [],
+      totalVariance: 0,
+      consumedLines: [
+        { lineId: "line-iu-1", materialId: "mat-coffee", quantity: 4, unitCost: 25000 },
+      ],
+    });
+    expect(txnCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          type: TransactionType.INTERNAL_USE,
+          quantity: -4,
+          cost: 25000,
+        }),
+      }),
+    );
+
+    // Throws ExpiredInventoryError (409) when expired batches hold the remaining stock
+    const expTx = {
+      $executeRaw: vi.fn(async () => 1),
+      $queryRaw: vi
+        .fn()
+        .mockResolvedValueOnce([{ materialId: "mat-milk", quantity: 10 }])
+        .mockResolvedValueOnce([{ id: "sb-ok", remainingQty: 2, unitCost: 30000 }])
+        .mockResolvedValueOnce([{ expiredQty: 8 }]),
+      inventoryBalance: { upsert: vi.fn() },
+      stockBatch: { update: vi.fn() },
+      inventoryTransaction: { create: vi.fn() },
+    } as unknown as InventoryTx;
+
+    await expect(
+      applyInventoryDocumentStockInTx(expTx, {
+        document: { id: "doc-iu-exp", branchId: "b1", type: DocumentType.INTERNAL_USE },
+        lines: [{ materialId: "mat-milk", quantity: 5 }],
+        allowNegative: false,
+      }),
+    ).rejects.toBeInstanceOf(ExpiredInventoryError);
+
+    // Ledger posting: strictly INSERT-only separation between INTERNAL_USE (642/641 -> 152) and WASTE (811 -> 152)
+    const accCreate = vi.fn(async () => ({ id: "ae-1" }));
+    const accFindFirst = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "ae-existing" });
+    const ledgerTx = {
+      accountingEntry: {
+        findFirst: accFindFirst,
+        create: accCreate,
+      },
+    } as unknown as InventoryTx;
+
+    const r1 = await postInventoryConsumptionLedgerInTx(ledgerTx, {
+      branchId: "b1",
+      documentId: "doc-iu-1",
+      code: "XDNB-260615-0001",
+      type: "INTERNAL_USE",
+      amount: 100000,
+      reason: "Cơm nhân viên",
+      purpose: "STAFF_MEAL",
+    });
+    expect(r1).toEqual({
+      posted: true,
+      debit: "642",
+      credit: "152",
+      amount: 100000,
+      doc: "XDNB-260615-0001",
+    });
+
+    const r2 = await postInventoryConsumptionLedgerInTx(ledgerTx, {
+      branchId: "b1",
+      documentId: "doc-iu-2",
+      code: "XDNB-260615-0002",
+      type: "INTERNAL_USE",
+      amount: 50000,
+      reason: "Mời khách dùng thử",
+      purpose: "TASTING_SAMPLE",
+    });
+    expect(r2.debit).toBe("641");
+
+    const r3 = await postInventoryConsumptionLedgerInTx(ledgerTx, {
+      branchId: "b1",
+      documentId: "doc-w-1",
+      code: "XH-260615-0001",
+      type: "WASTE",
+      amount: 75000,
+      reason: "Hỏng nguyên liệu",
+    });
+    expect(r3.debit).toBe("811");
+
+    // Duplicate doc -> idempotently skipped
+    const r4 = await postInventoryConsumptionLedgerInTx(ledgerTx, {
+      branchId: "b1",
+      documentId: "doc-iu-1",
+      code: "XDNB-260615-0001",
+      type: "INTERNAL_USE",
+      amount: 100000,
+    });
+    expect(r4.posted).toBe(false);
+    expect(accCreate).toHaveBeenCalledTimes(3);
   });
 });
