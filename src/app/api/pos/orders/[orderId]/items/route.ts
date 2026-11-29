@@ -6,6 +6,7 @@ import {
   OverrideAction,
   PayStatus,
   Prisma,
+  ProductType,
 } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -13,7 +14,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canWithMatrix, resolveRolePermissionsMatrix } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import {
   deductInventory,
@@ -214,6 +215,7 @@ export async function POST(
                     unit: true,
                     allowDecimalQty: true,
                     isOpenPrice: true,
+                    productType: true,
                     isActive: true,
                     modifierGroups: {
                       select: {
@@ -268,6 +270,8 @@ export async function POST(
               holdState: CourseHoldState;
               firedAt: Date | null;
               seatLabel: string | null;
+              isTimedService: boolean;
+              startedAt: Date | null;
               normalizedMods: NormalizedModifierSelection[];
               modifierSnapshots: Array<{
                 modifierOptionId: string;
@@ -429,29 +433,36 @@ export async function POST(
               }
 
               const holdState = rawItem.holdState ?? CourseHoldState.NONE;
+              const isTimedService = variant.product.productType === ProductType.TIMED_SERVICE;
+              const startedAt =
+                isTimedService && holdState !== CourseHoldState.HELD ? now : null;
 
               preparedItems.push({
                 variantId: variant.id,
                 qty,
                 baseUnitPrice,
-                effectiveUnitPrice: baseUnitPrice + modifierExtra,
+                effectiveUnitPrice: isTimedService ? modifierExtra : baseUnitPrice + modifierExtra,
                 lineDiscount,
                 note: rawItem.note ?? null,
                 course: rawItem.course ?? 1,
                 holdState,
                 firedAt: holdState === CourseHoldState.FIRED ? now : null,
                 seatLabel: rawItem.seatLabel ?? null,
+                isTimedService,
+                startedAt,
                 normalizedMods,
                 modifierSnapshots,
               });
             }
+
+            const rbacMatrix = await resolveRolePermissionsMatrix();
 
             // Enforce price.override / OverrideApproval(PRICE_OVERRIDE)
             let priceApprovedByUserId: string | null = null;
             let priceOverrideApprovalId: string | null = null;
             if (needsPriceOverride) {
               const token = rawPriceOverrideToken ?? rawOverrideToken;
-              if (rawPriceOverrideToken || (token && !can(auth.role, "price.override"))) {
+              if (rawPriceOverrideToken || (token && !canWithMatrix(auth.role, "price.override", rbacMatrix))) {
                 const consumed = await consumeOverrideApproval(tx, {
                   overrideToken: token!,
                   branchId: order.branchId,
@@ -461,7 +472,7 @@ export async function POST(
                 });
                 priceApprovedByUserId = consumed.approvedByUserId;
                 priceOverrideApprovalId = consumed.id;
-              } else if (can(auth.role, "price.override")) {
+              } else if (canWithMatrix(auth.role, "price.override", rbacMatrix)) {
                 priceApprovedByUserId = auth.userId;
               } else {
                 throw new PosItemError(
@@ -478,7 +489,7 @@ export async function POST(
             let discountOverrideApprovalId: string | null = null;
             if (needsDiscountOverride) {
               const token = rawDiscountOverrideToken ?? rawOverrideToken;
-              if (rawDiscountOverrideToken || (token && !can(auth.role, "discount.override"))) {
+              if (rawDiscountOverrideToken || (token && !canWithMatrix(auth.role, "discount.override", rbacMatrix))) {
                 const consumed = await consumeOverrideApproval(tx, {
                   overrideToken: token!,
                   branchId: order.branchId,
@@ -488,7 +499,7 @@ export async function POST(
                 });
                 discountApprovedByUserId = consumed.approvedByUserId;
                 discountOverrideApprovalId = consumed.id;
-              } else if (can(auth.role, "discount.override")) {
+              } else if (canWithMatrix(auth.role, "discount.override", rbacMatrix)) {
                 discountApprovedByUserId = auth.userId;
               } else {
                 throw new PosItemError(
@@ -515,6 +526,9 @@ export async function POST(
                   holdState: entry.holdState,
                   firedAt: entry.firedAt,
                   seatLabel: entry.seatLabel,
+                  isTimedService: entry.isTimedService,
+                  startedAt: entry.startedAt,
+                  pausedSeconds: 0,
                   modifiers: {
                     selected: entry.normalizedMods,
                     pricing: {
