@@ -17,7 +17,9 @@ import {
   InventoryDocumentError,
   applyInventoryDocumentStockInTx,
   dispatchTransferDocumentInTx,
+  postInventoryConsumptionLedgerInTx,
   receiveTransferDocumentInTx,
+  type InternalUsePurpose,
 } from "@/lib/enterprise/inventory";
 import { getVnDateKey, toNumber } from "@/lib/format";
 import { parseJsonBody } from "@/lib/http";
@@ -100,6 +102,12 @@ function formatDocumentStatus(type: DocumentType, status: DocumentStatus): strin
     return "Đang kiểm";
   }
 
+  if (type === DocumentType.INTERNAL_USE) {
+    if (status === DocumentStatus.COMPLETED) return "Đã xuất dùng";
+    if (status === DocumentStatus.DRAFT) return "Phiếu tạm";
+    return "Chờ duyệt";
+  }
+
   if (status === DocumentStatus.DRAFT) return "Phiếu tạm";
   if (status === DocumentStatus.IN_TRANSIT) return "Đang vận chuyển";
   if (status === DocumentStatus.COMPLETED) return "Hoàn thành";
@@ -175,6 +183,13 @@ const DocumentLineInputSchema = z
 
 type DocumentLineInput = z.infer<typeof DocumentLineInputSchema>;
 
+const InternalUsePurposeSchema = z.enum([
+  "STAFF_MEAL",
+  "TASTING_SAMPLE",
+  "OPERATIONAL",
+  "OTHER",
+]);
+
 const CreateDocumentSchema = z.object({
   type: z.nativeEnum(DocumentType).optional(),
   code: z.string().trim().min(1, "Mã chứng từ không được trống").max(40),
@@ -186,6 +201,9 @@ const CreateDocumentSchema = z.object({
   warehouse: z.string().trim().max(80).nullable().optional(),
   reason: z.string().trim().max(160).nullable().optional(),
   auditor: z.string().trim().max(120).nullable().optional(),
+  purpose: InternalUsePurposeSchema.nullable().optional(),
+  recipient: z.string().trim().max(120).nullable().optional(),
+  department: z.string().trim().max(120).nullable().optional(),
   items: z.number().int("Số mặt hàng phải là số nguyên").min(0).optional(),
   itemCount: z.number().int("Số mặt hàng phải là số nguyên").min(0).optional(),
   total: z.number().finite().min(0, "Tổng giá trị không được âm").optional(),
@@ -214,6 +232,9 @@ const UpdateDocumentSchema = z.object({
   warehouse: z.string().trim().max(80).nullable().optional(),
   reason: z.string().trim().max(160).nullable().optional(),
   auditor: z.string().trim().max(120).nullable().optional(),
+  purpose: InternalUsePurposeSchema.nullable().optional(),
+  recipient: z.string().trim().max(120).nullable().optional(),
+  department: z.string().trim().max(120).nullable().optional(),
   items: z.number().int().min(0).optional(),
   itemCount: z.number().int().min(0).optional(),
   total: z.number().finite().min(0).optional(),
@@ -458,11 +479,16 @@ function serializeDocument(
   const fromBranchName = doc.fromBranchId ? (branchNameMap.get(doc.fromBranchId) ?? null) : null;
   const toBranchName = doc.toBranchId ? (branchNameMap.get(doc.toBranchId) ?? null) : null;
 
+  const metaRec = extractMetadataRecord(doc.metadata);
+
   return {
     id: doc.id,
     branchId: doc.branchId,
     type: doc.type,
     code: doc.code,
+    purpose: typeof metaRec.purpose === "string" ? metaRec.purpose : null,
+    recipient: typeof metaRec.recipient === "string" ? metaRec.recipient : null,
+    department: typeof metaRec.department === "string" ? metaRec.department : null,
     fromBranchId: doc.fromBranchId ?? null,
     toBranchId: doc.toBranchId ?? null,
     fromBranch: doc.fromBranchId
@@ -721,7 +747,7 @@ export async function POST(request: Request) {
     return Response.json(
       {
         error:
-          "Thiếu loại chứng từ (type: PO, GRN, TRANSFER, ADJUSTMENT, PURCHASE_RETURN, STOCKTAKE hoặc WASTE)",
+          "Thiếu loại chứng từ (type: PO, GRN, TRANSFER, ADJUSTMENT, PURCHASE_RETURN, STOCKTAKE, WASTE hoặc INTERNAL_USE)",
       },
       { status: 400 },
     );
@@ -798,6 +824,10 @@ export async function POST(request: Request) {
 
         const supplierText =
           normalizeNullableText(parsed.data.supplier) ?? supplierRecord?.name ?? null;
+        const createMeta: Record<string, unknown> = {};
+        if (parsed.data.purpose) createMeta.purpose = parsed.data.purpose;
+        if (parsed.data.recipient) createMeta.recipient = parsed.data.recipient;
+        if (parsed.data.department) createMeta.department = parsed.data.department;
 
         let created = await tx.inventoryDocument.create({
           data: {
@@ -817,6 +847,9 @@ export async function POST(request: Request) {
             paidAmount,
             variance: initialVariance,
             createdDate: parsed.data.createdDate ?? getVnDateKey(),
+            ...(Object.keys(createMeta).length > 0
+              ? { metadata: createMeta as Prisma.InputJsonValue }
+              : {}),
             ...(prepared && prepared.preparedLines.length > 0
               ? {
                   lines: {
@@ -904,6 +937,42 @@ export async function POST(request: Request) {
                 where: { id: created.id },
                 data: { variance: stockResult.totalVariance },
                 include: DOCUMENT_INCLUDE,
+              });
+            }
+
+            const createdConsumptionType = created.type;
+            if (
+              stockResult.applied &&
+              (createdConsumptionType === DocumentType.WASTE ||
+                createdConsumptionType === DocumentType.INTERNAL_USE)
+            ) {
+              const consumedTotal = roundMoney(
+                (stockResult.consumedLines ?? []).reduce(
+                  (sum, l) => sum + l.quantity * l.unitCost,
+                  0,
+                ),
+              );
+              const effectiveTotal =
+                consumedTotal > 0 ? consumedTotal : roundMoney(toNumber(created.totalAmount, 0));
+              if (
+                consumedTotal > 0 &&
+                Math.abs(consumedTotal - toNumber(created.totalAmount, 0)) >= 0.01
+              ) {
+                created = await tx.inventoryDocument.update({
+                  where: { id: created.id },
+                  data: { totalAmount: consumedTotal },
+                  include: DOCUMENT_INCLUDE,
+                });
+              }
+              const metaRec = extractMetadataRecord(created.metadata);
+              await postInventoryConsumptionLedgerInTx(tx, {
+                branchId: created.branchId,
+                documentId: created.id,
+                code: created.code,
+                type: createdConsumptionType,
+                amount: effectiveTotal,
+                reason: created.reason,
+                purpose: (metaRec.purpose as InternalUsePurpose | undefined) ?? null,
               });
             }
           }
@@ -1283,6 +1352,23 @@ export async function PATCH(request: Request) {
         const nextWarehouse = normalizeNullableText(data.warehouse);
         const nextReason = normalizeNullableText(data.reason);
         const nextAuditor = normalizeNullableText(data.auditor);
+        const mergedMeta = extractMetadataRecord(existing.metadata);
+        let metaChanged = false;
+        if (data.purpose !== undefined) {
+          if (data.purpose === null) delete mergedMeta.purpose;
+          else mergedMeta.purpose = data.purpose;
+          metaChanged = true;
+        }
+        if (data.recipient !== undefined) {
+          if (data.recipient === null) delete mergedMeta.recipient;
+          else mergedMeta.recipient = data.recipient;
+          metaChanged = true;
+        }
+        if (data.department !== undefined) {
+          if (data.department === null) delete mergedMeta.department;
+          else mergedMeta.department = data.department;
+          metaChanged = true;
+        }
 
         let updated = await tx.inventoryDocument.update({
           where: { id: existing.id },
@@ -1296,6 +1382,7 @@ export async function PATCH(request: Request) {
             ...(nextWarehouse !== undefined ? { warehouse: nextWarehouse } : {}),
             ...(nextReason !== undefined ? { reason: nextReason } : {}),
             ...(nextAuditor !== undefined ? { auditor: nextAuditor } : {}),
+            ...(metaChanged ? { metadata: mergedMeta as Prisma.InputJsonValue } : {}),
             ...(nextItemCount !== undefined ? { itemCount: nextItemCount } : {}),
             ...(nextTotalAmount !== undefined ? { totalAmount: nextTotalAmount } : {}),
             ...(nextPaidAmount !== undefined ? { paidAmount: nextPaidAmount } : {}),
@@ -1384,6 +1471,42 @@ export async function PATCH(request: Request) {
                   where: { id: updated.id },
                   data: { variance: stockResult.totalVariance },
                   include: DOCUMENT_INCLUDE,
+                });
+              }
+
+              const updatedConsumptionType = updated.type;
+              if (
+                stockResult.applied &&
+                (updatedConsumptionType === DocumentType.WASTE ||
+                  updatedConsumptionType === DocumentType.INTERNAL_USE)
+              ) {
+                const consumedTotal = roundMoney(
+                  (stockResult.consumedLines ?? []).reduce(
+                    (sum, l) => sum + l.quantity * l.unitCost,
+                    0,
+                  ),
+                );
+                const effectiveTotal =
+                  consumedTotal > 0 ? consumedTotal : roundMoney(toNumber(updated.totalAmount, 0));
+                if (
+                  consumedTotal > 0 &&
+                  Math.abs(consumedTotal - toNumber(updated.totalAmount, 0)) >= 0.01
+                ) {
+                  updated = await tx.inventoryDocument.update({
+                    where: { id: updated.id },
+                    data: { totalAmount: consumedTotal },
+                    include: DOCUMENT_INCLUDE,
+                  });
+                }
+                const metaRec = extractMetadataRecord(updated.metadata);
+                await postInventoryConsumptionLedgerInTx(tx, {
+                  branchId: updated.branchId,
+                  documentId: updated.id,
+                  code: updated.code,
+                  type: updatedConsumptionType,
+                  amount: effectiveTotal,
+                  reason: updated.reason,
+                  purpose: (metaRec.purpose as InternalUsePurpose | undefined) ?? null,
                 });
               }
             }
