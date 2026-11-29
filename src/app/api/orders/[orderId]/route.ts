@@ -12,7 +12,7 @@ import { requirePermission } from "@/lib/auth/guard";
 import { consumeOverrideApproval, OverrideError } from "@/lib/auth/override";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { withSerializableRetry } from "@/lib/db-retry";
 import {
   ensureAndLockInventoryBalances,
@@ -544,7 +544,7 @@ export async function PATCH(
               });
               approvedByUserId = consumed.approvedByUserId;
               overrideApprovalId = consumed.id;
-            } else if (can(auth.role, "override.approve")) {
+            } else if (await canAsync(auth.role, "override.approve")) {
               approvedByUserId = auth.userId;
             } else {
               throw new PatchOrderError(
