@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { getSessionCookie } from "@/lib/auth/cookies";
 import { requireAuth } from "@/lib/auth/session";
-import { listPermissions } from "@/lib/auth/rbac";
+import { listPermissionsAsync } from "@/lib/auth/rbac";
 
 export const runtime = "nodejs";
 
@@ -13,9 +13,11 @@ export async function GET() {
     const auth = await requireAuth(token);
     const user = await prisma.user.findUnique({
       where: { id: auth.userId },
-      select: { id: true, name: true, email: true, phone: true },
+      select: { id: true, name: true, email: true, phone: true, twoFactorEnabled: true },
     });
     if (!user) return Response.json({ user: null }, { status: 200 });
+
+    const permissions = await listPermissionsAsync(auth.role);
 
     return Response.json({
       user: {
@@ -26,7 +28,8 @@ export async function GET() {
         branchId: auth.branchId,
         channel: auth.channel,
         role: auth.role,
-        permissions: listPermissions(auth.role),
+        twoFactorEnabled: user.twoFactorEnabled,
+        permissions,
       },
     });
   } catch {
