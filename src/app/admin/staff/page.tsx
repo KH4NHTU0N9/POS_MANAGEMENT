@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   Download,
@@ -585,7 +586,16 @@ export default function AdminStaffPage() {
       title="Nhân viên & Phân quyền"
       subtitle="Quản lý tài khoản, phân quyền theo chi nhánh, mật khẩu quản trị, mã PIN POS và mở khóa tài khoản."
       right={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <Link
+              href="/admin/staff/roles"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 text-xs font-bold text-[#0066cc] hover:bg-blue-100"
+            >
+              <ShieldCheck size={15} />
+              Ma trận phân quyền
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => void handleRefresh()}
