@@ -20,6 +20,8 @@ import {
   type DiscountInput,
   type OrderPricingResult,
 } from "@/lib/pos/pricing";
+import { calculateTimedServiceCharge } from "@/lib/pos/timed-service";
+import { resolveVoucherInTx } from "@/lib/enterprise/vouchers";
 
 export { PROMO_INVALID_OR_INELIGIBLE, PromotionCodeError };
 
@@ -483,12 +485,56 @@ export async function calculateOrderTotalsInTx(
             0,
           );
 
-    const effectiveUnitPrice =
-      meta.baseUnitPrice !== undefined
-        ? meta.baseUnitPrice + modExtra
-        : columnUnitPrice > 0
-          ? columnUnitPrice
-          : (priceMap.get(item.variantId) ?? 0) + modExtra;
+    const isTimed = Boolean(
+      (item as { isTimedService?: boolean }).isTimedService ||
+        (item.variant?.product as { productType?: string } | undefined)?.productType ===
+          "TIMED_SERVICE",
+    );
+
+    let effectiveUnitPrice: number;
+    if (isTimed) {
+      const productRec = item.variant?.product as
+        | {
+            hourlyRate?: unknown;
+            billingUnitMinutes?: number | null;
+            minChargeMinutes?: number | null;
+            roundingMinutes?: number | null;
+          }
+        | undefined;
+      // Resolve hourly rate from Product.hourlyRate (with PriceBook/meta fallback, NEVER OrderItem.unitPrice)
+      const hourlyRate =
+        productRec?.hourlyRate !== null && productRec?.hourlyRate !== undefined
+          ? Math.max(0, toNumber(productRec.hourlyRate, 0))
+          : meta.baseUnitPrice !== undefined
+            ? meta.baseUnitPrice
+            : (priceMap.get(item.variantId) ?? 0);
+
+      const timedItem = item as {
+        startedAt?: Date | string | null;
+        endedAt?: Date | string | null;
+        pausedAt?: Date | string | null;
+        pausedSeconds?: number | null;
+      };
+      const charge = calculateTimedServiceCharge({
+        startedAt: timedItem.startedAt ?? null,
+        endedAt: timedItem.endedAt ?? null,
+        pausedAt: timedItem.pausedAt ?? null,
+        pausedSeconds: timedItem.pausedSeconds ?? 0,
+        hourlyRate,
+        billingUnitMinutes: productRec?.billingUnitMinutes ?? null,
+        minChargeMinutes: productRec?.minChargeMinutes ?? null,
+        roundingMinutes: productRec?.roundingMinutes ?? null,
+        now,
+      });
+      effectiveUnitPrice = charge.totalAmount + modExtra;
+    } else {
+      effectiveUnitPrice =
+        meta.baseUnitPrice !== undefined
+          ? meta.baseUnitPrice + modExtra
+          : columnUnitPrice > 0
+            ? columnUnitPrice
+            : (priceMap.get(item.variantId) ?? 0) + modExtra;
+    }
 
     const taxRate = branchConfig.taxRateMap.get(item.variant.product.taxCategoryId) ?? 0;
 
@@ -544,10 +590,45 @@ export async function calculateOrderTotalsInTx(
 
   const promoResolution = evaluateOrderPromotions(promoCart, activeBranchPromotions, {
     promoCode: requestedPromoCode,
-    strictPromoCode: explicitPromoRequested,
+    strictPromoCode: false,
     autoApplyPromotions: overrides?.autoApplyPromotions,
     now,
   });
+
+  let finalPromoDiscount = promoResolution.promotionDiscount;
+  let finalAppliedPromotions = [...promoResolution.appliedPromotions];
+  let finalPromoCode = promoResolution.promoCode;
+  let voucherCodeId: string | null = null;
+
+  if (requestedPromoCode && promoResolution.promoCode !== requestedPromoCode) {
+    const voucher = await resolveVoucherInTx(tx, {
+      code: requestedPromoCode,
+      branchId: order.branchId,
+      customerTier,
+      subtotal: postLineDiscountTotal,
+      now,
+      strict: explicitPromoRequested,
+    });
+    if (voucher) {
+      voucherCodeId = voucher.voucherCodeId;
+      finalPromoCode = voucher.code;
+      if (voucher.discountAmount >= finalPromoDiscount) {
+        finalPromoDiscount = voucher.discountAmount;
+        finalAppliedPromotions = [
+          {
+            id: voucher.voucherCodeId,
+            code: voucher.code,
+            name: voucher.batchName,
+            stackingRule: "EXCLUSIVE",
+            priority: 100,
+            discount: voucher.discountAmount,
+          },
+        ];
+      }
+    } else if (explicitPromoRequested) {
+      throw new PromotionCodeError(PROMO_INVALID_OR_INELIGIBLE, requestedPromoCode);
+    }
+  }
 
   const orderDiscount = overrides?.orderDiscount ?? parseDiscountSafe(prevPricing.orderDiscount);
   const surcharge =
@@ -557,7 +638,7 @@ export async function calculateOrderTotalsInTx(
 
   const computed = computeOrderPricing({
     lines: pricingLines,
-    promotionDiscount: promoResolution.promotionDiscount,
+    promotionDiscount: finalPromoDiscount,
     orderDiscount,
     serviceChargeRate: branchConfig.serviceChargeRate,
     serviceChargeTaxRate: branchConfig.serviceChargeTaxRate,
@@ -573,8 +654,9 @@ export async function calculateOrderTotalsInTx(
     serviceChargeRate: computed.serviceChargeRate,
     serviceChargeAmount: computed.serviceChargeAmount,
     promotionDiscount: computed.promotionDiscount,
-    appliedPromotions: promoResolution.appliedPromotions,
-    promoCode: promoResolution.promoCode,
+    appliedPromotions: finalAppliedPromotions,
+    promoCode: finalPromoCode,
+    voucherCodeId,
     taxInclusive: computed.taxInclusive,
     discountOverrideThresholdPct: branchConfig.discountOverrideThresholdPct,
     finalGrandTotal: computed.grandTotal,
