@@ -176,8 +176,69 @@ type Summary = {
   endOfDay: EndOfDaySummary;
 };
 
+type DeepMenuItem = {
+  productId: string;
+  name: string;
+  categoryName: string;
+  qtySold: number;
+  revenue: number;
+  cogs: number;
+  grossProfit: number;
+  unitMargin: number;
+  marginPct: number;
+  popularityPct: number;
+  quadrant: "STAR" | "PLOWHORSE" | "PUZZLE" | "DOG";
+};
+
+type DeepTableEfficiencyItem = {
+  tableId: string;
+  tableName: string;
+  group: string;
+  capacity: number;
+  orders: number;
+  revenue: number;
+  totalMins: number;
+  avgDurationMinutes: number;
+  revenuePerOrder: number;
+};
+
+type DeepRfmCustomer = {
+  customerId: string;
+  name: string;
+  phone: string;
+  group: string;
+  orderCount: number;
+  totalSpent: number;
+  lastOrderAt: string | null;
+  recencyDays: number | null;
+  rScore: number;
+  fScore: number;
+  mScore: number;
+  segment: "CHAMPION" | "LOYAL" | "PROMISING" | "AT_RISK" | "NEW";
+};
+
+type DeepAnalyticsReport = {
+  range: string;
+  menuEngineering: {
+    items: DeepMenuItem[];
+    avgPopularityPct: number;
+    avgUnitMargin: number;
+  };
+  tableEfficiency: DeepTableEfficiencyItem[];
+  rfm: {
+    summary: {
+      CHAMPION: number;
+      LOYAL: number;
+      PROMISING: number;
+      AT_RISK: number;
+      NEW: number;
+    };
+    customers: DeepRfmCustomer[];
+  };
+};
+
 type ChannelFilter = "Tất cả" | "Tại quán" | "Mang đi" | "Giao hàng";
-type ReportTab = "overview" | "end_of_day" | "dish_profit" | "pnl";
+type ReportTab = "overview" | "end_of_day" | "dish_profit" | "pnl" | "deep_analytics";
 type EodSubTab = "sales" | "cashflow" | "products" | "channels_tables";
 type DishSortKey = "gross_profit_desc" | "revenue_desc" | "margin_desc" | "margin_asc";
 
@@ -217,6 +278,7 @@ const REPORT_TABS: ReadonlyArray<{ key: ReportTab; label: string }> = [
   { key: "end_of_day", label: "Báo cáo cuối ngày (4 tab)" },
   { key: "dish_profit", label: "Lợi nhuận từng món" },
   { key: "pnl", label: "Tài chính P&L (Lãi ròng)" },
+  { key: "deep_analytics", label: "Phân tích chuyên sâu" },
 ];
 
 const EOD_SUBTABS: ReadonlyArray<{ key: EodSubTab; label: string }> = [
@@ -342,6 +404,9 @@ export default function AdminReportsPage() {
   const [showExpenseBreakdown, setShowExpenseBreakdown] = useState(true);
   const [viewMode, setViewMode] = useState<"table" | "chart">("table");
   const [notice, setNotice] = useState("Đang tải dữ liệu báo cáo...");
+  const [deepReport, setDeepReport] = useState<DeepAnalyticsReport | null>(null);
+  const [deepLoading, setDeepLoading] = useState(false);
+  const [deepError, setDeepError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
   const fetchSummary = useCallback(
@@ -562,13 +627,59 @@ export default function AdminReportsPage() {
     };
   }, [activeBranchId, effectiveBranchId, isHqAggregate, channel, fetchSummary, range]);
 
+  const fetchDeepReport = useCallback(
+    async (targetRange: DateRangeKey, signal?: AbortSignal) => {
+      setDeepLoading(true);
+      try {
+        const url = withBranchParam(
+          `/api/admin/reports/deep?range=${encodeURIComponent(targetRange)}`,
+          { allowAggregate: false },
+        );
+        const res = await fetch(url, { signal, cache: "no-store" });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error ?? `Lỗi tải phân tích chuyên sâu (HTTP ${res.status})`);
+        }
+        const data = (await res.json()) as DeepAnalyticsReport;
+        setDeepReport(data);
+        setDeepError(null);
+      } catch (err) {
+        if (signal?.aborted) return;
+        setDeepError(
+          err instanceof Error ? err.message : "Không thể tải dữ liệu phân tích chuyên sâu.",
+        );
+      } finally {
+        if (!signal?.aborted) setDeepLoading(false);
+      }
+    },
+    [withBranchParam],
+  );
+
+  useEffect(() => {
+    if (activeTab !== "deep_analytics") return;
+    const controller = new AbortController();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void fetchDeepReport(range, controller.signal);
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [activeTab, effectiveBranchId, fetchDeepReport, range]);
+
   async function handleRefresh() {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     setRefreshing(true);
     try {
-      const loaded = await fetchSummary(range, channel, controller.signal);
+      const [loaded] = await Promise.all([
+        fetchSummary(range, channel, controller.signal),
+        activeTab === "deep_analytics"
+          ? fetchDeepReport(range, controller.signal)
+          : Promise.resolve(),
+      ]);
       setSummary(loaded);
       setError(null);
       setNotice("Đã làm mới dữ liệu báo cáo từ máy chủ");
@@ -801,6 +912,7 @@ export default function AdminReportsPage() {
                 {tab.key === "end_of_day" && <Receipt size={15} />}
                 {tab.key === "dish_profit" && <UtensilsCrossed size={15} />}
                 {tab.key === "pnl" && <Wallet size={15} />}
+                {tab.key === "deep_analytics" && <BarChart3 size={15} />}
                 <span>{tab.label}</span>
               </button>
             );
@@ -1913,7 +2025,7 @@ export default function AdminReportsPage() {
               )}
             </div>
           </div>
-        ) : (
+        ) : activeTab === "pnl" ? (
           /* ===================== TAB 4: TÀI CHÍNH P&L (LÃI RÒNG) ===================== */
           <div className="space-y-4">
             {/* Visual Comparison Bars */}
@@ -2239,6 +2351,294 @@ export default function AdminReportsPage() {
                 </table>
               </div>
             </div>
+          </div>
+        ) : (
+          /* ===================== TAB 5: PHÂN TÍCH CHUYÊN SÂU (F22) ===================== */
+          <div className="space-y-5">
+            {isHqAggregate && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">
+                Đang ở chế độ Toàn hệ thống — hệ thống tự hiển thị phân tích chuyên sâu theo chi nhánh mặc định. Chọn 1 chi nhánh cụ thể ở thanh trên để xem từng cơ sở.
+              </div>
+            )}
+
+            {deepError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800">
+                {deepError}
+              </div>
+            )}
+
+            {deepLoading && !deepReport ? (
+              <div className="flex h-64 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-600 shadow-sm">
+                <Loader2 size={18} className="animate-spin text-[#0066cc]" />
+                Đang chạy ma trận thực đơn, hiệu suất bàn và phân khúc RFM...
+              </div>
+            ) : deepReport ? (
+              <>
+                {/* 1. Menu Engineering Matrix */}
+                <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-black text-slate-900">
+                        Ma trận Menu Engineering (Hiệu quả thực đơn)
+                      </h3>
+                      <p className="text-xs font-semibold text-slate-500">
+                        Phân loại theo mức độ phổ biến trung bình ({deepReport.menuEngineering.avgPopularityPct.toFixed(1)}%) và biên lãi/món trung bình ({formatVnd(deepReport.menuEngineering.avgUnitMargin)})
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+                    {(
+                      [
+                        {
+                          key: "STAR",
+                          title: "Ngôi sao (STAR)",
+                          desc: "Bán chạy · Lãi cao",
+                          cls: "border-emerald-200 bg-emerald-50 text-emerald-900",
+                        },
+                        {
+                          key: "PLOWHORSE",
+                          title: "Món kéo khách (PLOWHORSE)",
+                          desc: "Bán chạy · Lãi thấp",
+                          cls: "border-blue-200 bg-blue-50 text-blue-900",
+                        },
+                        {
+                          key: "PUZZLE",
+                          title: "Tiềm năng (PUZZLE)",
+                          desc: "Bán ít · Lãi cao",
+                          cls: "border-amber-200 bg-amber-50 text-amber-900",
+                        },
+                        {
+                          key: "DOG",
+                          title: "Cần xem lại (DOG)",
+                          desc: "Bán chậm · Lãi thấp",
+                          cls: "border-rose-200 bg-rose-50 text-rose-900",
+                        },
+                      ] as const
+                    ).map((q) => {
+                      const count = deepReport.menuEngineering.items.filter(
+                        (it) => it.quadrant === q.key,
+                      ).length;
+                      return (
+                        <div key={q.key} className={`rounded-lg border p-3.5 ${q.cls}`}>
+                          <div className="text-xs font-black">{q.title}</div>
+                          <div className="mt-1 text-2xl font-black tabular-nums">{count}</div>
+                          <div className="mt-0.5 text-[11px] font-semibold opacity-80">{q.desc}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-slate-200 text-xs">
+                      <thead className="bg-slate-50 text-left font-black text-slate-600">
+                        <tr>
+                          <th className="px-3 py-2.5">Món / Danh mục</th>
+                          <th className="px-3 py-2.5">Nhóm ma trận</th>
+                          <th className="px-3 py-2.5 text-right">SL bán</th>
+                          <th className="px-3 py-2.5 text-right">Phổ biến</th>
+                          <th className="px-3 py-2.5 text-right">Lãi/món</th>
+                          <th className="px-3 py-2.5 text-right">Doanh thu</th>
+                          <th className="px-3 py-2.5 text-right">Lãi gộp</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {deepReport.menuEngineering.items.slice(0, 30).map((item) => {
+                          const badgeCls =
+                            item.quadrant === "STAR"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : item.quadrant === "PLOWHORSE"
+                                ? "bg-blue-100 text-blue-800"
+                                : item.quadrant === "PUZZLE"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-rose-100 text-rose-800";
+                          return (
+                            <tr key={item.productId} className="hover:bg-slate-50">
+                              <td className="px-3 py-2.5">
+                                <div className="font-bold text-slate-900">{item.name}</div>
+                                <div className="text-[11px] text-slate-500">{item.categoryName}</div>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span className={`inline-flex rounded px-2 py-0.5 font-black ${badgeCls}`}>
+                                  {item.quadrant}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                                {formatQty(item.qtySold)}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                                {item.popularityPct.toFixed(1)}%
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                                {formatVnd(item.unitMargin)} ({item.marginPct.toFixed(1)}%)
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                                {formatVnd(item.revenue)}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-black tabular-nums text-emerald-700">
+                                {formatVnd(item.grossProfit)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {deepReport.menuEngineering.items.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="px-3 py-8 text-center font-semibold text-slate-500">
+                              Chưa có dữ liệu bán hàng trong kỳ để lập ma trận Menu Engineering.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 2. Table & Room Efficiency */}
+                <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="mb-3">
+                    <h3 className="text-base font-black text-slate-900">
+                      Hiệu suất sử dụng phòng / bàn (Table Turnover & Efficiency)
+                    </h3>
+                    <p className="text-xs font-semibold text-slate-500">
+                      Đo lường doanh thu, số lượt phục vụ và thời gian ngồi trung bình từng bàn/phòng
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-slate-200 text-xs">
+                      <thead className="bg-slate-50 text-left font-black text-slate-600">
+                        <tr>
+                          <th className="px-3 py-2.5">Phòng / Bàn</th>
+                          <th className="px-3 py-2.5">Khu vực</th>
+                          <th className="px-3 py-2.5 text-right">Sức chứa</th>
+                          <th className="px-3 py-2.5 text-right">Số lượt</th>
+                          <th className="px-3 py-2.5 text-right">TB phút/lượt</th>
+                          <th className="px-3 py-2.5 text-right">TB đơn</th>
+                          <th className="px-3 py-2.5 text-right">Tổng doanh thu</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {deepReport.tableEfficiency.map((tb) => (
+                          <tr key={tb.tableId} className="hover:bg-slate-50">
+                            <td className="px-3 py-2.5 font-bold text-slate-900">{tb.tableName}</td>
+                            <td className="px-3 py-2.5 font-semibold text-slate-600">{tb.group}</td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">{tb.capacity}</td>
+                            <td className="px-3 py-2.5 text-right font-bold tabular-nums">{tb.orders}</td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">
+                              {tb.avgDurationMinutes} phút
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">
+                              {formatVnd(tb.revenuePerOrder)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-black tabular-nums text-[#0066cc]">
+                              {formatVnd(tb.revenue)}
+                            </td>
+                          </tr>
+                        ))}
+                        {deepReport.tableEfficiency.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="px-3 py-8 text-center font-semibold text-slate-500">
+                              Chưa có dữ liệu phòng/bàn.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 3. Customer RFM / CLV Segmentation */}
+                <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="mb-4">
+                    <h3 className="text-base font-black text-slate-900">
+                      Phân tích tần suất & Giá trị vòng đời khách hàng (RFM / CLV)
+                    </h3>
+                    <p className="text-xs font-semibold text-slate-500">
+                      Phân hạng tự động theo Recency (gần đây), Frequency (tần suất), Monetary (chi tiêu)
+                    </p>
+                  </div>
+                  <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+                    {(
+                      [
+                        { key: "CHAMPION", label: "VIP Champion", cls: "border-emerald-200 bg-emerald-50 text-emerald-900" },
+                        { key: "LOYAL", label: "Trung thành (Loyal)", cls: "border-blue-200 bg-blue-50 text-blue-900" },
+                        { key: "PROMISING", label: "Tiềm năng", cls: "border-cyan-200 bg-cyan-50 text-cyan-900" },
+                        { key: "AT_RISK", label: "Sắp rời bỏ (At Risk)", cls: "border-rose-200 bg-rose-50 text-rose-900" },
+                        { key: "NEW", label: "Khách mới", cls: "border-slate-200 bg-slate-50 text-slate-800" },
+                      ] as const
+                    ).map((seg) => (
+                      <div key={seg.key} className={`rounded-lg border p-3 ${seg.cls}`}>
+                        <div className="text-[11px] font-black">{seg.label}</div>
+                        <div className="mt-1 text-xl font-black tabular-nums">
+                          {deepReport.rfm.summary[seg.key]}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-slate-200 text-xs">
+                      <thead className="bg-slate-50 text-left font-black text-slate-600">
+                        <tr>
+                          <th className="px-3 py-2.5">Khách hàng</th>
+                          <th className="px-3 py-2.5">Phân khúc</th>
+                          <th className="px-3 py-2.5 text-center">R · F · M</th>
+                          <th className="px-3 py-2.5 text-right">Số lượt đến</th>
+                          <th className="px-3 py-2.5 text-right">Lần cuối</th>
+                          <th className="px-3 py-2.5 text-right">Tổng chi tiêu (CLV)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {deepReport.rfm.customers.slice(0, 40).map((c) => (
+                          <tr key={c.customerId} className="hover:bg-slate-50">
+                            <td className="px-3 py-2.5">
+                              <div className="font-bold text-slate-900">{c.name}</div>
+                              <div className="text-[11px] text-slate-500">
+                                {c.phone} · {c.group}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span
+                                className={`inline-flex rounded px-2 py-0.5 font-black ${
+                                  c.segment === "CHAMPION"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : c.segment === "LOYAL"
+                                      ? "bg-blue-100 text-blue-800"
+                                      : c.segment === "AT_RISK"
+                                        ? "bg-rose-100 text-rose-800"
+                                        : c.segment === "PROMISING"
+                                          ? "bg-cyan-100 text-cyan-800"
+                                          : "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {c.segment}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-700">
+                              {c.rScore} · {c.fScore} · {c.mScore}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                              {c.orderCount}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
+                              {c.recencyDays !== null ? `${c.recencyDays} ngày trước` : "Chưa có đơn"}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-black tabular-nums text-slate-900">
+                              {formatVnd(c.totalSpent)}
+                            </td>
+                          </tr>
+                        ))}
+                        {deepReport.rfm.customers.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="px-3 py-8 text-center font-semibold text-slate-500">
+                              Chưa có khách hàng thành viên để phân tích RFM.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            ) : null}
           </div>
         )}
       </div>
