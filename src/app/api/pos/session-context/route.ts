@@ -1,6 +1,6 @@
 import { ShiftStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { listPermissions } from "@/lib/auth/rbac";
+import { listPermissionsAsync } from "@/lib/auth/rbac";
 import { isPromotionAutoApply } from "@/lib/enterprise/promotions";
 import { toNumber } from "@/lib/format";
 import { mapPrismaError } from "@/lib/http";
@@ -183,6 +183,8 @@ export async function GET() {
         }
       : null;
 
+    const userPermissions = await listPermissionsAsync(auth.role);
+
     return posSuccess({
       branch: {
         id: branch.id,
@@ -195,7 +197,7 @@ export async function GET() {
       user: {
         id: auth.userId,
         role: auth.role,
-        permissions: listPermissions(auth.role),
+        permissions: userPermissions,
       },
       settings: {
         taxInclusive: pricingSettings.taxInclusive,
