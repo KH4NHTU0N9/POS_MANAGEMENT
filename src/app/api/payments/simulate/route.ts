@@ -13,7 +13,7 @@ import { getSessionCookie } from "@/lib/auth/cookies";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { verifyQrSession, type QrSessionPayload } from "@/lib/auth/qr-token";
 import { getClientIp } from "@/lib/auth/rate-limit";
-import { can } from "@/lib/auth/rbac";
+import { canAsync } from "@/lib/auth/rbac";
 import { AuthError, requireAuth, type AuthContext } from "@/lib/auth/session";
 import { toNumber } from "@/lib/format";
 import { mapPrismaError, parseJsonBody } from "@/lib/http";
@@ -164,7 +164,8 @@ export async function POST(request: Request) {
 
         const staffAuthorized =
           staffAuth !== null &&
-          (can(staffAuth.role, "order.write") || can(staffAuth.role, "order.checkout")) &&
+          ((await canAsync(staffAuth.role, "order.write")) ||
+            (await canAsync(staffAuth.role, "order.checkout"))) &&
           isBranchScopeAllowed({
             role: staffAuth.role,
             userBranchId: staffAuth.branchId,
