@@ -19,11 +19,15 @@ import {
   extractApiError,
   getOrderLocationLabel,
   isActiveUnpaidOrder,
+  isTypingTargetElement,
   isUnapprovedQrOrder,
   makeLineKey,
+  normalizeIncomingServiceRequest,
   orderHasTable,
   playPaymentChime,
   readOfflineQueue,
+  resolvePosShortcutAction,
+  upsertServiceRequestAlerts,
   WALKIN_CUSTOMER,
   writeOfflineQueue,
   type CourseHoldState,
@@ -99,6 +103,7 @@ type PosSnapshot = {
 
 export function usePosWorkspace() {
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const customerSearchInputRef = useRef<HTMLInputElement>(null);
   const draftCounterRef = useRef(1);
   const lastDisplaySigRef = useRef<string>("");
   const displayPaidCooldownUntilRef = useRef<number>(0);
@@ -146,6 +151,7 @@ export function usePosWorkspace() {
   const [offlineDrawerOpen, setOfflineDrawerOpen] = useState(false);
   const [overrideRequest, setOverrideRequest] = useState<OverridePromptRequest | null>(null);
   const [printMeta, setPrintMeta] = useState<PrintBillMeta | null>(null);
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
 
   // Live Alerts, Offline & Mutation Flags
   const [serviceRequests, setServiceRequests] = useState<QrServiceRequestAlert[]>([]);
@@ -156,7 +162,9 @@ export function usePosWorkspace() {
   const [recalculatingPricing, setRecalculatingPricing] = useState(false);
   const [firingItemId, setFiringItemId] = useState<string | null>(null);
   const [voidingItemId, setVoidingItemId] = useState<string | null>(null);
+  const [timerBusyItemId, setTimerBusyItemId] = useState<string | null>(null);
   const [toggling86Id, setToggling86Id] = useState<string | null>(null);
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
 
   // Toast
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -265,6 +273,39 @@ export function usePosWorkspace() {
     lastDisplaySigRef.current = "PAID_SERVER";
   }, []);
 
+  const hasRunningTimedItem = useMemo(
+    () =>
+      orders.some(
+        (ord) =>
+          isActiveUnpaidOrder(ord) &&
+          (ord.items ?? []).some(
+            (item) =>
+              item.status !== "CANCELLED" &&
+              Boolean(item.isTimedService || item.variant?.product?.productType === "TIMED_SERVICE") &&
+              Boolean(item.startedAt) &&
+              !item.endedAt &&
+              !item.pausedAt,
+          ),
+      ),
+    [orders],
+  );
+
+  useEffect(() => {
+    if (!hasRunningTimedItem) return;
+    const id = window.setInterval(() => {
+      setLiveNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [hasRunningTimedItem]);
+
+  useEffect(() => {
+    if (authRequired || serviceRequests.length === 0) return;
+    const id = window.setInterval(() => {
+      playPaymentChime();
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [authRequired, serviceRequests.length]);
+
   // Unified browser-safe pricing preview (exact VND parity with server calculateOrderTotalsInTx!)
   const pricingPreview = useMemo(
     () =>
@@ -279,6 +320,7 @@ export function usePosWorkspace() {
         activePromotions,
         customerGroup: activeCustomer.group,
         variantLookup: variantMap,
+        nowMs: liveNowMs,
       }),
     [
       activeCustomer.group,
@@ -288,6 +330,7 @@ export function usePosWorkspace() {
       draftLines,
       effectiveBranchId,
       fallbackTaxRate,
+      liveNowMs,
       settings,
       taxRules,
       variantMap,
@@ -307,6 +350,7 @@ export function usePosWorkspace() {
         activePromotions,
         customerGroup: activeCustomer.group,
         variantLookup: variantMap,
+        nowMs: liveNowMs,
       }),
     [
       activeCustomer.group,
@@ -315,6 +359,7 @@ export function usePosWorkspace() {
       checkoutOrder,
       effectiveBranchId,
       fallbackTaxRate,
+      liveNowMs,
       settings,
       taxRules,
       variantMap,
@@ -696,31 +741,41 @@ export function usePosWorkspace() {
     showToast("info", "Có đơn đặt món QR mới chờ nhân viên duyệt!");
   });
 
-  const onQrServiceRequestEvent = useEffectEvent(
-    (payload: {
-      tableId?: string;
-      tableName?: string;
-      group?: string;
-      type?: QrServiceRequestAlert["type"];
-      note?: string | null;
-      createdAt?: string;
-    } | null) => {
-      if (!payload?.tableId || !payload.type) return;
-      const alert: QrServiceRequestAlert = {
-        id: `${payload.tableId}-${payload.createdAt ?? Date.now()}`,
-        tableId: payload.tableId,
-        tableName: payload.tableName ?? "Bàn",
-        group: payload.group,
-        type: payload.type,
-        note: payload.note ?? null,
-        createdAt: payload.createdAt ?? new Date().toISOString(),
-      };
-      setServiceRequests((prev) => [alert, ...prev.slice(0, 29)]);
+  const onServiceRequestEvent = useEffectEvent(
+    (
+      payload: Parameters<typeof normalizeIncomingServiceRequest>[0],
+      defaultSource: "QR" | "WAITER",
+    ) => {
+      const alert = normalizeIncomingServiceRequest(payload, defaultSource);
+      if (!alert) return;
+      setServiceRequests((prev) => upsertServiceRequestAlerts(prev, alert));
       playPaymentChime();
       showToast(
         "info",
-        `${alert.tableName}: ${alert.type === "CALL_WAITER" ? "Khách gọi nhân viên" : "Khách yêu cầu tính tiền"}!`,
+        `${alert.tableName}: ${alert.type === "CALL_WAITER" ? "Yêu cầu phục vụ" : "Yêu cầu tính tiền"}!`,
       );
+    },
+  );
+
+  const onItemTimerUpdatedEvent = useEffectEvent(
+    (payload: { orderId?: string; item?: PosOrderItem | null; orderTotalAmount?: number; orderVersion?: number } | null) => {
+      if (!payload?.orderId || !payload.item) return;
+      setOrders((prev) =>
+        prev.map((ord) => {
+          if (ord.id !== payload.orderId) return ord;
+          return {
+            ...ord,
+            ...(typeof payload.orderTotalAmount === "number"
+              ? { totalAmount: payload.orderTotalAmount }
+              : {}),
+            ...(typeof payload.orderVersion === "number" ? { version: payload.orderVersion } : {}),
+            items: (ord.items ?? []).map((it) =>
+              it.id === payload.item!.id ? payload.item! : it,
+            ),
+          };
+        }),
+      );
+      setLiveNowMs(Date.now());
     },
   );
 
@@ -761,14 +816,16 @@ export function usePosWorkspace() {
       isAvailable?: boolean;
     }) => onMenuAvailabilityEvent(p);
     const handleQrPending = (p: Partial<PosOrder>) => onQrPendingEvent(p);
-    const handleQrService = (p: {
-      tableId?: string;
-      tableName?: string;
-      group?: string;
-      type?: QrServiceRequestAlert["type"];
-      note?: string | null;
-      createdAt?: string;
-    }) => onQrServiceRequestEvent(p);
+    const handleQrService = (p: Parameters<typeof normalizeIncomingServiceRequest>[0]) =>
+      onServiceRequestEvent(p, "QR");
+    const handlePosService = (p: Parameters<typeof normalizeIncomingServiceRequest>[0]) =>
+      onServiceRequestEvent(p, "WAITER");
+    const handleItemTimerUpdated = (p: {
+      orderId?: string;
+      item?: PosOrderItem | null;
+      orderTotalAmount?: number;
+      orderVersion?: number;
+    }) => onItemTimerUpdatedEvent(p);
     const handlePayment = (p: { orderId?: string; status?: string }) => onPaymentUpdatedEvent(p);
     const handleReservation = (p: PosReservation) => onReservationUpdatedEvent(p);
 
@@ -785,6 +842,8 @@ export function usePosWorkspace() {
         socket.on("menu:availability", handleAvail);
         socket.on("qr:order_pending", handleQrPending);
         socket.on("qr:service_request", handleQrService);
+        socket.on("pos:service_request", handlePosService);
+        socket.on("item:timer_updated", handleItemTimerUpdated);
         socket.on("payment:updated", handlePayment);
         socket.on("reservation:updated", handleReservation);
       } catch {
@@ -802,6 +861,8 @@ export function usePosWorkspace() {
         activeSocket.off("menu:availability", handleAvail);
         activeSocket.off("qr:order_pending", handleQrPending);
         activeSocket.off("qr:service_request", handleQrService);
+        activeSocket.off("pos:service_request", handlePosService);
+        activeSocket.off("item:timer_updated", handleItemTimerUpdated);
         activeSocket.off("payment:updated", handlePayment);
         activeSocket.off("reservation:updated", handleReservation);
       }
@@ -1523,6 +1584,80 @@ export function usePosWorkspace() {
     }
   }
 
+  async function handleTimerAction(
+    item: PosOrderItem,
+    action: "START" | "PAUSE" | "RESUME" | "STOP",
+  ) {
+    setTimerBusyItemId(item.id);
+    try {
+      const res = await fetch(`/api/pos/order-items/${encodeURIComponent(item.id)}/timer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          action,
+          ...(activeOrder?.version !== undefined
+            ? { expectedVersion: activeOrder.version }
+            : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        data?: { order?: PosOrder };
+        error?: unknown;
+      };
+      if (!res.ok) {
+        showToast("error", extractApiError(body, "Không thể cập nhật bộ đếm giờ dịch vụ."));
+        return;
+      }
+      const updated = body.data?.order;
+      if (updated) {
+        setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      }
+      setLiveNowMs(Date.now());
+      const label =
+        action === "START"
+          ? "Đã bắt đầu tính giờ"
+          : action === "PAUSE"
+            ? "Đã tạm dừng tính giờ"
+            : action === "RESUME"
+              ? "Đã tiếp tục tính giờ"
+              : "Đã chốt giờ dịch vụ";
+      showToast("success", `${label}: ${item.variant?.product?.name ?? "Dịch vụ"}.`);
+    } catch {
+      showToast("error", "Lỗi kết nối khi cập nhật bộ đếm giờ.");
+    } finally {
+      setTimerBusyItemId(null);
+    }
+  }
+
+  function acknowledgeServiceRequest(id: string) {
+    setServiceRequests((prev) => prev.filter((r) => r.id !== id));
+  }
+
+  function acknowledgeAllServiceRequests() {
+    setServiceRequests([]);
+  }
+
+  function handleOpenTableFromRequest(req: QrServiceRequestAlert, openCheckoutAfter = false) {
+    handleSelectTable(req.tableId);
+    acknowledgeServiceRequest(req.id);
+    if (openCheckoutAfter) {
+      const targetOrder =
+        (req.orderId ? orders.find((o) => o.id === req.orderId && isActiveUnpaidOrder(o)) : null) ??
+        orders.find((o) => orderHasTable(o, req.tableId) && !o.splitParentOrderId && isActiveUnpaidOrder(o)) ??
+        orders.find((o) => orderHasTable(o, req.tableId) && isActiveUnpaidOrder(o)) ??
+        null;
+      if (targetOrder) {
+        if (!activeShift) {
+          showToast("error", "Chưa mở ca làm việc. Vui lòng mở ca (F7) trước khi thanh toán.");
+          setShiftDrawerOpen(true);
+        } else {
+          setCheckoutOrderId(targetOrder.id);
+        }
+      }
+    }
+  }
+
   async function handleFireItem(
     item: PosOrderItem,
     holdState: "HELD" | "FIRED",
@@ -1816,37 +1951,85 @@ export function usePosWorkspace() {
     void loadData(nextBranchId);
   }
 
-  // React 19 useEffectEvent Keyboard Hotkeys (F3, F4, F7, F9, Escape)
+  // React 19 useEffectEvent Keyboard Hotkeys (F1, F2, F3, F4, F7, F9, F10, ?, Escape)
   const handleGlobalKeyDown = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key === "F3") {
+    const hasBlockingModal = Boolean(
+      overrideRequest ||
+        checkoutOrderId ||
+        staffSwitchOpen ||
+        printMeta ||
+        customizingProduct ||
+        smtModalOpen ||
+        endOfDayModalOpen ||
+        shortcutHelpOpen,
+    );
+    const action = resolvePosShortcutAction({
+      key: e.key,
+      shiftKey: e.shiftKey,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      isTypingTarget: isTypingTargetElement(e.target),
+      authRequired,
+      hasBlockingModal,
+    });
+    if (!action) return;
+
+    if (action !== "CLOSE_MODAL") {
       e.preventDefault();
-      searchInputRef.current?.focus();
-      searchInputRef.current?.select();
-    } else if (e.key === "F4") {
-      e.preventDefault();
-      if (!authRequired && !overrideRequest && !checkoutOrderId) {
-        void sendToKitchen();
+    }
+
+    switch (action) {
+      case "OPEN_RESERVATIONS":
+        setReservationDrawerOpen((prev) => !prev);
+        break;
+      case "CYCLE_MODE": {
+        const order: SaleMode[] = ["DINE_IN", "TAKE_AWAY", "DELIVERY"];
+        const curIdx = order.indexOf(activeDraft?.mode ?? "DINE_IN");
+        const nextMode = order[(curIdx + 1) % order.length] ?? "DINE_IN";
+        handleSelectMode(nextMode);
+        break;
       }
-    } else if (e.key === "F7") {
-      e.preventDefault();
-      if (!authRequired) setShiftDrawerOpen((prev) => !prev);
-    } else if (e.key === "F9") {
-      e.preventDefault();
-      if (!authRequired && !overrideRequest && !checkoutOrderId) {
+      case "FOCUS_MENU_SEARCH":
+        if (mobilePanel !== "MENU") setMobilePanel("MENU");
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 0);
+        break;
+      case "FOCUS_CUSTOMER_SEARCH":
+        if (mobilePanel !== "CART") setMobilePanel("CART");
+        window.setTimeout(() => {
+          customerSearchInputRef.current?.focus();
+          customerSearchInputRef.current?.select();
+        }, 0);
+        break;
+      case "TOGGLE_SHIFT":
+        setShiftDrawerOpen((prev) => !prev);
+        break;
+      case "OPEN_CHECKOUT":
         void openCheckout();
-      }
-    } else if (e.key === "Escape") {
-      if (overrideRequest) setOverrideRequest(null);
-      else if (printMeta) setPrintMeta(null);
-      else if (customizingProduct) setCustomizingProduct(null);
-      else if (smtModalOpen) setSmtModalOpen(false);
-      else if (reservationDrawerOpen) setReservationDrawerOpen(false);
-      else if (endOfDayModalOpen) setEndOfDayModalOpen(false);
-      else if (shiftDrawerOpen) setShiftDrawerOpen(false);
-      else if (qrDrawerOpen) setQrDrawerOpen(false);
-      else if (offlineDrawerOpen) setOfflineDrawerOpen(false);
-      else if (checkoutOrderId) setCheckoutOrderId(null);
-      else if (staffSwitchOpen) setStaffSwitchOpen(false);
+        break;
+      case "SEND_TO_KITCHEN":
+        void sendToKitchen();
+        break;
+      case "TOGGLE_SHORTCUT_HELP":
+        setShortcutHelpOpen((prev) => !prev);
+        break;
+      case "CLOSE_MODAL":
+        if (overrideRequest) setOverrideRequest(null);
+        else if (shortcutHelpOpen) setShortcutHelpOpen(false);
+        else if (printMeta) setPrintMeta(null);
+        else if (customizingProduct) setCustomizingProduct(null);
+        else if (smtModalOpen) setSmtModalOpen(false);
+        else if (reservationDrawerOpen) setReservationDrawerOpen(false);
+        else if (endOfDayModalOpen) setEndOfDayModalOpen(false);
+        else if (shiftDrawerOpen) setShiftDrawerOpen(false);
+        else if (qrDrawerOpen) setQrDrawerOpen(false);
+        else if (offlineDrawerOpen) setOfflineDrawerOpen(false);
+        else if (checkoutOrderId) setCheckoutOrderId(null);
+        else if (staffSwitchOpen) setStaffSwitchOpen(false);
+        break;
     }
   });
 
@@ -1858,6 +2041,7 @@ export function usePosWorkspace() {
 
   return {
     searchInputRef,
+    customerSearchInputRef,
     authUser,
     authRequired,
     staffSwitchOpen,
@@ -1896,6 +2080,8 @@ export function usePosWorkspace() {
     printOrder,
     printMeta,
     setPrintMeta,
+    shortcutHelpOpen,
+    setShortcutHelpOpen,
     canManage86,
     canViewEndOfDay,
     pricingPreview,
@@ -1934,7 +2120,9 @@ export function usePosWorkspace() {
     recalculatingPricing,
     firingItemId,
     voidingItemId,
+    timerBusyItemId,
     toggling86Id,
+    liveNowMs,
     toast,
     setToast,
     showToast,
@@ -1958,6 +2146,10 @@ export function usePosWorkspace() {
     openCheckout,
     handleFireItem,
     handleVoidItem,
+    handleTimerAction,
+    acknowledgeServiceRequest,
+    acknowledgeAllServiceRequests,
+    handleOpenTableFromRequest,
     handleCancelOrder,
     handleToggleVariant86,
     syncOfflineEntries,
