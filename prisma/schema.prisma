@@ -9,10 +9,11 @@ datasource db {
 // --- HIERARCHY & ORGANIZATION ---
 
 model HQ {
-  id        String   @id @default(uuid())
-  name      String   @unique
-  regions   Region[]
-  createdAt DateTime @default(now())
+  id             String         @id @default(uuid())
+  name           String         @unique
+  regions        Region[]
+  voucherBatches VoucherBatch[]
+  createdAt      DateTime       @default(now())
 }
 
 model Region {
@@ -32,6 +33,7 @@ model Branch {
   id                 String                 @id @default(uuid())
   regionId           String
   name               String                 @unique
+  slug               String?                @unique
   address            String?
   timezone           String                 @default("Asia/Ho_Chi_Minh")
   currency           String                 @default("VND")
@@ -65,6 +67,16 @@ model Branch {
   suppliers          Supplier[]
   reservations       Reservation[]
   quickNotes         QuickNote[]
+  deliveryPartners   DeliveryPartner[]
+  voucherBatches     VoucherBatch[]
+  workShiftTemplates WorkShiftTemplate[]
+  workSchedules      WorkSchedule[]
+  attendanceLogs     AttendanceLog[]
+  commissionRules    CommissionRule[]
+  paysheets          Paysheet[]
+  eInvoiceRecords    EInvoiceRecord[]
+  marketingCampaigns MarketingCampaign[]
+  printerConfigs     PrinterConfig[]
 
   createdAt          DateTime               @default(now())
   updatedAt          DateTime               @updatedAt
@@ -88,13 +100,23 @@ model User {
   failedAttempts           Int                @default(0)
   lockedUntil              DateTime?
   pinChangedAt             DateTime?
+  twoFactorEnabled         Boolean            @default(false)
+  twoFactorSecretEnc       String?
+  twoFactorBackupCodesHash Json?
+  baseSalary               Int                @default(0)
+  salaryType               SalaryType         @default(MONTHLY)
+  attendanceCode           String?            @unique
+  department               String?
+  jobTitle                 String?
   role                     UserRole           @relation(fields: [roleId], references: [id])
   branch                   Branch?            @relation(fields: [branchId], references: [id])
   sessions                 Session[]
   auditLogs                AuditLog[]
   orders                   Order[]            @relation("OrderCreator")
+  soldOrders               Order[]            @relation("OrderSeller")
   qrApprovedOrders         Order[]            @relation("OrderQrApprover")
   voidedOrderItems         OrderItem[]        @relation("OrderItemVoidedBy")
+  servedOrderItems         OrderItem[]        @relation("OrderItemServedBy")
   recordedPayments         Payment[]          @relation("PaymentRecordedBy")
   openedShifts             Shift[]            @relation("ShiftOpenedBy")
   closedShifts             Shift[]            @relation("ShiftClosedBy")
@@ -105,6 +127,9 @@ model User {
   requestedOverrides       OverrideApproval[] @relation("OverrideApprovalRequester")
   approvedOverrides        OverrideApproval[] @relation("OverrideApprovalApprover")
   createdReservations      Reservation[]      @relation("ReservationCreatedBy")
+  workSchedules            WorkSchedule[]
+  attendanceLogs           AttendanceLog[]
+  payslips                 Payslip[]
 
   @@index([branchId])
   @@index([roleId])
@@ -149,36 +174,44 @@ model Session {
 // --- PRODUCT & MENU (MASTER DATA) ---
 
 model Category {
-  id         String      @id @default(uuid())
-  name       String      @unique
-  products   Product[]
-  quickNotes QuickNote[]
+  id              String           @id @default(uuid())
+  name            String           @unique
+  products        Product[]
+  quickNotes      QuickNote[]
+  commissionRules CommissionRule[]
 }
 
 model Product {
-  id              String           @id @default(uuid())
-  categoryId      String
-  name            String           @unique
-  description     String?
-  imageUrl        String?
-  unit            String           @default("Phần")
-  allowDecimalQty Boolean          @default(false)
-  isOpenPrice     Boolean          @default(false)
-  taxCategoryId   String
-  kitchenStation  KitchenStation   @default(HOT)
-  isActive        Boolean          @default(true)
+  id                 String           @id @default(uuid())
+  categoryId         String
+  name               String           @unique
+  description        String?
+  imageUrl           String?
+  unit               String           @default("Phần")
+  allowDecimalQty    Boolean          @default(false)
+  isOpenPrice        Boolean          @default(false)
+  productType        ProductType      @default(STANDARD)
+  billingUnitMinutes Int?
+  hourlyRate         Int?
+  minChargeMinutes   Int?
+  roundingMinutes    Int?
+  taxCategoryId      String
+  kitchenStation     KitchenStation   @default(HOT)
+  isActive           Boolean          @default(true)
 
-  category       Category         @relation(fields: [categoryId], references: [id])
-  taxCategory    TaxCategory      @relation(fields: [taxCategoryId], references: [id])
+  category           Category         @relation(fields: [categoryId], references: [id])
+  taxCategory        TaxCategory      @relation(fields: [taxCategoryId], references: [id])
 
-  variants       ProductVariant[]
-  modifierGroups ModifierGroup[]
+  variants           ProductVariant[]
+  modifierGroups     ModifierGroup[]
+  commissionRules    CommissionRule[]
 
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
   @@index([categoryId])
   @@index([taxCategoryId])
+  @@index([productType])
 }
 
 model ProductVariant {
@@ -356,6 +389,7 @@ enum TransactionType {
   TRANSFER_OUT
   ADJUSTMENT
   WASTE
+  INTERNAL_USE
 }
 
 model Supplier {
@@ -438,6 +472,7 @@ enum DocumentType {
   PURCHASE_RETURN
   STOCKTAKE
   WASTE
+  INTERNAL_USE
 }
 
 enum DocumentStatus {
@@ -451,24 +486,35 @@ enum DocumentStatus {
 // --- SALES, CUSTOMERS & ORDERS ---
 
 model Customer {
-  id        String   @id @default(uuid())
-  branchId  String
-  code      String
-  name      String
-  phone     String   @default("")
-  group     String   @default("Thường")
-  points    Int      @default(0)
-  debt      Decimal  @default(0) @db.Decimal(14, 2)
-  status    String   @default("Đang phục vụ")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String       @id @default(uuid())
+  branchId     String
+  code         String
+  name         String
+  phone        String       @default("")
+  email        String?
+  birthday     DateTime?
+  address      String?
+  taxCode      String?
+  customerType CustomerType @default(INDIVIDUAL)
+  group        String       @default("Thường")
+  points       Int          @default(0)
+  debt         Decimal      @default(0) @db.Decimal(14, 2)
+  creditLimit  Int?
+  debtDueDate  DateTime?
+  status       String       @default("Đang phục vụ")
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
-  branch       Branch        @relation(fields: [branchId], references: [id])
-  orders       Order[]
-  reservations Reservation[]
+  branch                Branch                 @relation(fields: [branchId], references: [id])
+  orders                Order[]
+  reservations          Reservation[]
+  voucherCodes          VoucherCode[]
+  marketingDeliveryLogs MarketingDeliveryLog[]
 
   @@unique([branchId, code])
   @@index([branchId, status])
+  @@index([branchId, debtDueDate])
+  @@index([branchId, birthday])
 }
 
 model Table {
@@ -496,6 +542,14 @@ model Order {
   userId             String?
   customerId         String?
   shiftId            String?
+  deliveryPartnerId  String?
+  externalOrderCode  String?
+  deliveryFee        Int               @default(0)
+  commissionAmount   Int               @default(0)
+  sellerUserId       String?
+  customerPhone      String?
+  customerAddress    String?
+  orderSource        String?
   channel            SaleChannel       @default(DINE_IN)
   status             OrderStatus
   guestCount         Int               @default(1)
@@ -518,8 +572,10 @@ model Order {
   branch             Branch            @relation(fields: [branchId], references: [id])
   table              Table?            @relation(fields: [tableId], references: [id])
   user               User?             @relation("OrderCreator", fields: [userId], references: [id])
+  seller             User?             @relation("OrderSeller", fields: [sellerUserId], references: [id], onDelete: SetNull)
   customer           Customer?         @relation(fields: [customerId], references: [id])
   shift              Shift?            @relation(fields: [shiftId], references: [id])
+  deliveryPartner    DeliveryPartner?  @relation(fields: [deliveryPartnerId], references: [id], onDelete: SetNull)
   qrApprovedBy       User?             @relation("OrderQrApprover", fields: [qrApprovedById], references: [id])
   mergedIntoOrder    Order?            @relation("OrderMerge", fields: [mergedIntoOrderId], references: [id])
   mergedFromOrders   Order[]           @relation("OrderMerge")
@@ -532,6 +588,8 @@ model Order {
   cashEntries        CashEntry[]
   accountingEntries  AccountingEntry[]
   billPrintLogs      BillPrintLog[]
+  voucherCodes       VoucherCode[]
+  eInvoiceRecords    EInvoiceRecord[]
 
   @@index([branchId, status, createdAt])
   @@index([branchId, paymentStatus, createdAt])
@@ -541,6 +599,9 @@ model Order {
   @@index([shiftId])
   @@index([splitParentOrderId])
   @@index([mergedIntoOrderId])
+  @@index([deliveryPartnerId])
+  @@index([sellerUserId])
+  @@index([branchId, externalOrderCode])
 }
 
 model OrderTable {
@@ -618,12 +679,19 @@ model OrderItem {
   holdState      CourseHoldState     @default(NONE)
   firedAt        DateTime?
   seatLabel      String?
+  startedAt      DateTime?
+  endedAt        DateTime?
+  pausedAt       DateTime?
+  pausedSeconds  Int                 @default(0)
+  isTimedService Boolean             @default(false)
+  servedByUserId String?
   voidReasonId   String?
   voidedByUserId String?
   voidedAt       DateTime?
 
   order          Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
   variant        ProductVariant      @relation(fields: [variantId], references: [id])
+  servedBy       User?               @relation("OrderItemServedBy", fields: [servedByUserId], references: [id], onDelete: SetNull)
   voidReason     VoidReason?         @relation(fields: [voidReasonId], references: [id])
   voidedBy       User?               @relation("OrderItemVoidedBy", fields: [voidedByUserId], references: [id])
   itemModifiers  OrderItemModifier[]
@@ -633,6 +701,7 @@ model OrderItem {
   @@index([orderId, status])
   @@index([voidReasonId])
   @@index([createdAt])
+  @@index([servedByUserId])
 }
 
 model OrderItemModifier {
@@ -1081,4 +1150,454 @@ model PaymentEvent {
 
   @@unique([provider, providerEventRef])
   @@index([paymentId])
+}
+
+// --- ENTERPRISE UPGRADE MODELS (PHASES 1-5) ---
+
+model DeliveryPartner {
+  id             String   @id @default(uuid())
+  branchId       String?
+  code           String
+  name           String
+  commissionRate Decimal  @default(0) @db.Decimal(7, 4)
+  debt           Decimal  @default(0) @db.Decimal(14, 2)
+  webhookSecret  String?
+  isActive       Boolean  @default(true)
+  configJson     Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  orders Order[]
+
+  @@unique([branchId, code])
+  @@index([branchId, isActive])
+}
+
+model VoucherBatch {
+  id                String    @id @default(uuid())
+  hqId              String?
+  branchId          String?
+  name              String
+  prefix            String
+  discountType      String    @default("PERCENT") // PERCENT | FIXED
+  discountValue     Int
+  maxDiscount       Int?
+  minOrderAmount    Int       @default(0)
+  usageLimitPerCode Int       @default(1)
+  targetGroup       String?
+  totalCodes        Int       @default(0)
+  startAt           DateTime
+  endAt             DateTime?
+  isActive          Boolean   @default(true)
+  createdByUserId   String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  hq                 HQ?                 @relation(fields: [hqId], references: [id], onDelete: SetNull)
+  branch             Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  codes              VoucherCode[]
+  marketingCampaigns MarketingCampaign[]
+
+  @@index([branchId, isActive])
+  @@index([hqId])
+  @@index([startAt, endAt])
+}
+
+model VoucherCode {
+  id         String            @id @default(uuid())
+  batchId    String
+  code       String            @unique
+  status     VoucherCodeStatus @default(AVAILABLE)
+  usedCount  Int               @default(0)
+  redeemedAt DateTime?
+  orderId    String?
+  customerId String?
+  createdAt  DateTime          @default(now())
+
+  batch    VoucherBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  order    Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([batchId, status])
+  @@index([orderId])
+  @@index([customerId])
+}
+
+model WorkShiftTemplate {
+  id                 String   @id @default(uuid())
+  branchId           String?
+  name               String
+  startTime          String   // "HH:mm"
+  endTime            String   // "HH:mm"
+  breakMinutes       Int      @default(0)
+  standardWorkUnits  Decimal  @default(1) @db.Decimal(4, 2)
+  graceLateMinutes   Int      @default(5)
+  latePenaltyPerUnit Int      @default(0)
+  color              String?
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  branch    Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  schedules WorkSchedule[]
+
+  @@index([branchId, isActive])
+}
+
+model WorkSchedule {
+  id              String             @id @default(uuid())
+  branchId        String
+  userId          String
+  shiftTemplateId String?
+  workDate        DateTime           @db.Date
+  shiftName       String
+  startTime       String             // "HH:mm"
+  endTime         String             // "HH:mm"
+  status          WorkScheduleStatus @default(SCHEDULED)
+  note            String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  branch         Branch             @relation(fields: [branchId], references: [id])
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shiftTemplate  WorkShiftTemplate? @relation(fields: [shiftTemplateId], references: [id], onDelete: SetNull)
+  attendanceLogs AttendanceLog[]
+
+  @@index([branchId, workDate])
+  @@index([userId, workDate])
+  @@index([shiftTemplateId])
+}
+
+model AttendanceLog {
+  id                String           @id @default(uuid())
+  branchId          String
+  userId            String
+  scheduleId        String?
+  workDate          DateTime         @db.Date
+  checkInAt         DateTime?
+  checkOutAt        DateTime?
+  method            AttendanceMethod @default(QR)
+  status            AttendanceStatus @default(PRESENT)
+  lateMinutes       Int              @default(0)
+  earlyLeaveMinutes Int              @default(0)
+  overtimeMinutes   Int              @default(0)
+  workUnits         Decimal          @default(1) @db.Decimal(4, 2)
+  penaltyAmount     Int              @default(0)
+  overtimePay       Int              @default(0)
+  deviceRef         String?
+  note              String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  branch   Branch        @relation(fields: [branchId], references: [id])
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schedule WorkSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+
+  @@index([branchId, workDate])
+  @@index([userId, workDate])
+  @@index([scheduleId])
+}
+
+model CommissionRule {
+  id             String          @id @default(uuid())
+  branchId       String?
+  name           String
+  scope          CommissionScope @default(ORDER_REVENUE)
+  roleName       String?
+  productId      String?
+  categoryId     String?
+  ratePercent    Decimal         @default(0) @db.Decimal(6, 4)
+  fixedAmount    Int             @default(0)
+  minOrderAmount Int             @default(0)
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  branch   Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  product  Product?  @relation(fields: [productId], references: [id], onDelete: SetNull)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([branchId, isActive])
+  @@index([productId])
+  @@index([categoryId])
+}
+
+model Paysheet {
+  id              String         @id @default(uuid())
+  branchId        String
+  code            String
+  name            String
+  periodMonth     Int
+  periodYear      Int
+  periodStart     DateTime
+  periodEnd       DateTime
+  status          PaysheetStatus @default(DRAFT)
+  totalAmount     Decimal        @default(0) @db.Decimal(14, 2)
+  paidAmount      Decimal        @default(0) @db.Decimal(14, 2)
+  finalizedAt     DateTime?
+  paidAt          DateTime?
+  createdByUserId String?
+  cashEntryId     String?
+  note            String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  branch Branch    @relation(fields: [branchId], references: [id])
+  slips  Payslip[]
+
+  @@unique([branchId, code])
+  @@index([branchId, periodYear, periodMonth])
+}
+
+model Payslip {
+  id                String   @id @default(uuid())
+  paysheetId        String
+  userId            String
+  baseSalary        Int      @default(0)
+  workUnits         Decimal  @default(0) @db.Decimal(6, 2)
+  workedHours       Decimal  @default(0) @db.Decimal(8, 2)
+  basePay           Int      @default(0)
+  overtimeMinutes   Int      @default(0)
+  overtimePay       Int      @default(0)
+  commissionPay     Int      @default(0)
+  bonus             Int      @default(0)
+  latePenalty       Int      @default(0)
+  earlyLeavePenalty Int      @default(0)
+  advanceDeduction  Int      @default(0)
+  otherDeductions   Int      @default(0)
+  netPay            Int      @default(0)
+  breakdown         Json?
+  note              String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  paysheet Paysheet @relation(fields: [paysheetId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@unique([paysheetId, userId])
+  @@index([userId])
+}
+
+model EInvoiceRecord {
+  id               String           @id @default(uuid())
+  branchId         String
+  orderId          String
+  provider         EInvoiceProvider @default(SANDBOX)
+  status           EInvoiceStatus   @default(DRAFT)
+  invoiceNo        String?
+  serial           String?
+  templateCode     String?
+  lookupCode       String?
+  lookupUrl        String?
+  buyerName        String?
+  buyerTaxCode     String?
+  buyerAddress     String?
+  buyerEmail       String?
+  subtotalAmount   Decimal          @default(0) @db.Decimal(14, 2)
+  taxAmount        Decimal          @default(0) @db.Decimal(14, 2)
+  totalAmount      Decimal          @default(0) @db.Decimal(14, 2)
+  payloadXml       String?
+  providerResponse Json?
+  errorMessage     String?
+  issuedAt         DateTime?
+  cancelledAt      DateTime?
+  createdByUserId  String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  branch Branch @relation(fields: [branchId], references: [id])
+  order  Order  @relation(fields: [orderId], references: [id])
+
+  @@index([branchId, status, createdAt])
+  @@index([orderId])
+  @@index([lookupCode])
+}
+
+model MarketingCampaign {
+  id              String           @id @default(uuid())
+  branchId        String?
+  name            String
+  channel         MarketingChannel @default(ZALO_ZNS)
+  segment         MarketingSegment @default(ALL_CUSTOMERS)
+  status          CampaignStatus   @default(DRAFT)
+  subject         String?
+  templateContent String
+  voucherBatchId  String?
+  targetCount     Int              @default(0)
+  sentCount       Int              @default(0)
+  failedCount     Int              @default(0)
+  scheduledAt     DateTime?
+  sentAt          DateTime?
+  createdByUserId String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  branch       Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  voucherBatch VoucherBatch?          @relation(fields: [voucherBatchId], references: [id], onDelete: SetNull)
+  logs         MarketingDeliveryLog[]
+
+  @@index([branchId, status, createdAt])
+  @@index([voucherBatchId])
+}
+
+model MarketingDeliveryLog {
+  id           String            @id @default(uuid())
+  campaignId   String
+  customerId   String?
+  channel      MarketingChannel
+  recipient    String
+  renderedBody String
+  status       DeliveryLogStatus @default(QUEUED)
+  providerRef  String?
+  errorMessage String?
+  sentAt       DateTime?
+  createdAt    DateTime          @default(now())
+
+  campaign MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  customer Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, status])
+  @@index([customerId])
+}
+
+model PrinterConfig {
+  id         String         @id @default(uuid())
+  branchId   String
+  name       String
+  station    PrinterStation
+  mode       PrinterMode    @default(BROWSER)
+  bridgeUrl  String?
+  ipAddress  String?
+  port       Int            @default(9100)
+  paperWidth Int            @default(80)
+  copies     Int            @default(1)
+  isActive   Boolean        @default(true)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  @@index([branchId, station, isActive])
+}
+
+// --- ENTERPRISE UPGRADE ENUMS ---
+
+enum ProductType {
+  STANDARD
+  COMBO
+  TIMED_SERVICE
+}
+
+enum CustomerType {
+  INDIVIDUAL
+  COMPANY
+}
+
+enum SalaryType {
+  HOURLY
+  SHIFT
+  DAILY
+  MONTHLY
+}
+
+enum VoucherCodeStatus {
+  AVAILABLE
+  REDEEMED
+  EXPIRED
+  DISABLED
+}
+
+enum WorkScheduleStatus {
+  SCHEDULED
+  CONFIRMED
+  ABSENT
+  COMPLETED
+  CANCELLED
+}
+
+enum AttendanceMethod {
+  QR
+  PIN
+  MANUAL
+  DEVICE
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  EARLY_LEAVE
+  LATE_AND_EARLY
+  HALF_DAY
+  ABSENT
+  ON_LEAVE
+}
+
+enum CommissionScope {
+  ORDER_REVENUE
+  PRODUCT_ITEM
+  SERVICE_PERFORMED
+}
+
+enum PaysheetStatus {
+  DRAFT
+  FINALIZED
+  PAID
+  CANCELLED
+}
+
+enum EInvoiceProvider {
+  SANDBOX
+  MISA_MEINVOICE
+  VNPT_INVOICE
+  VIETTEL_SINVOICE
+}
+
+enum EInvoiceStatus {
+  DRAFT
+  ISSUED
+  CANCELLED
+  ERROR
+}
+
+enum MarketingChannel {
+  ZALO_ZNS
+  SMS
+  EMAIL
+}
+
+enum MarketingSegment {
+  BIRTHDAY
+  VIP
+  INACTIVE_30D
+  EXPIRING_POINTS
+  ALL_CUSTOMERS
+  CUSTOM
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENT
+  FAILED
+}
+
+enum DeliveryLogStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  SANDBOX_PREVIEW
+}
+
+enum PrinterStation {
+  HOT
+  COLD
+  BAR
+  CASHIER
+}
+
+enum PrinterMode {
+  BROWSER
+  ESCPOS_BRIDGE
 }
