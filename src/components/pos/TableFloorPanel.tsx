@@ -10,7 +10,8 @@ import {
   Table2,
   Users,
 } from "lucide-react";
-import { formatVnd } from "@/lib/format";
+import { formatVnd, toNumber } from "@/lib/format";
+import { calculateTimedServiceCharge, formatDurationHms } from "@/lib/pos/timed-service";
 import {
   formatElapsedTimer,
   formatQty,
@@ -209,7 +210,68 @@ export function TableFloorPanel({
               const tableOrders = activeOrdersByTable.get(table.id) ?? [];
               const primaryOrder =
                 tableOrders.find((o) => !o.splitParentOrderId) ?? tableOrders[0] ?? null;
-              const totalSpend = tableOrders.reduce((s, o) => s + o.totalAmount, 0);
+              const liveTimedDelta = tableOrders.reduce((sum, ord) => {
+                for (const it of ord.items ?? []) {
+                  if (it.status === "CANCELLED") continue;
+                  const isTimed = Boolean(
+                    it.isTimedService || it.variant?.product?.productType === "TIMED_SERVICE",
+                  );
+                  if (!isTimed || !it.startedAt || it.endedAt) continue;
+                  const hourlyRate =
+                    it.variant?.product?.hourlyRate !== null &&
+                    it.variant?.product?.hourlyRate !== undefined
+                      ? Math.max(0, toNumber(it.variant.product.hourlyRate, 0))
+                      : 0;
+                  const ch = calculateTimedServiceCharge({
+                    startedAt: it.startedAt,
+                    endedAt: it.endedAt,
+                    pausedAt: it.pausedAt,
+                    pausedSeconds: it.pausedSeconds ?? 0,
+                    hourlyRate,
+                    billingUnitMinutes: it.variant?.product?.billingUnitMinutes,
+                    minChargeMinutes: it.variant?.product?.minChargeMinutes,
+                    roundingMinutes: it.variant?.product?.roundingMinutes,
+                    now: nowMs,
+                  });
+                  const frozenUnit = Math.max(0, toNumber(it.unitPrice, 0));
+                  const modExtra = Array.isArray(it.itemModifiers)
+                    ? it.itemModifiers.reduce(
+                        (mSum, m) => mSum + Math.max(0, toNumber(m.extraPriceSnapshot, 0)),
+                        0,
+                      )
+                    : 0;
+                  const expectedUnit = ch.totalAmount + modExtra;
+                  const delta = Math.max(0, expectedUnit - frozenUnit) * toNumber(it.quantity, 1);
+                  sum += Math.round(delta);
+                }
+                return sum;
+              }, 0);
+              const activeTimedDisplay = (() => {
+                for (const ord of tableOrders) {
+                  for (const it of ord.items ?? []) {
+                    if (it.status === "CANCELLED") continue;
+                    const isTimed = Boolean(
+                      it.isTimedService || it.variant?.product?.productType === "TIMED_SERVICE",
+                    );
+                    if (!isTimed || !it.startedAt || it.endedAt) continue;
+                    const ch = calculateTimedServiceCharge({
+                      startedAt: it.startedAt,
+                      endedAt: it.endedAt,
+                      pausedAt: it.pausedAt,
+                      pausedSeconds: it.pausedSeconds ?? 0,
+                      hourlyRate: it.variant?.product?.hourlyRate ?? 0,
+                      billingUnitMinutes: it.variant?.product?.billingUnitMinutes,
+                      minChargeMinutes: it.variant?.product?.minChargeMinutes,
+                      roundingMinutes: it.variant?.product?.roundingMinutes,
+                      now: nowMs,
+                    });
+                    return ch;
+                  }
+                }
+                return null;
+              })();
+              const totalSpend =
+                tableOrders.reduce((s, o) => s + o.totalAmount, 0) + liveTimedDelta;
               const unsentCount = unsentDraftQtyByTable.get(table.id) ?? 0;
               const hasPendingQr = tableOrders.some(isUnapprovedQrOrder);
               const occupied = table.status === "OCCUPIED" || tableOrders.length > 0;
@@ -289,6 +351,24 @@ export function TableFloorPanel({
                   {/* Elapsed timer + spend */}
                   {primaryOrder ? (
                     <div className="mt-auto pt-1.5 space-y-0.5">
+                      {activeTimedDisplay && (
+                        <div
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                            activeTimedDisplay.state === "PAUSED"
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-teal-100 text-teal-900"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              activeTimedDisplay.state === "PAUSED"
+                                ? "bg-amber-500"
+                                : "bg-emerald-500 animate-pulse"
+                            }`}
+                          />
+                          <span>{formatDurationHms(activeTimedDisplay.elapsedSeconds)}</span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-amber-800">
                         <span className="inline-flex items-center gap-0.5">
                           <Clock3 size={10} />
