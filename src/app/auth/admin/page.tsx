@@ -59,6 +59,9 @@ function AdminLoginInner() {
   const [branchId, setBranchId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [challenge, setChallenge] = useState<{ token: string; email: string } | null>(null);
+  const [otpCode, setOtpCode] = useState("");
+  const [useBackupCode, setUseBackupCode] = useState(false);
 
   const fetchBranches = useCallback(async (): Promise<{ list: Branch[]; err: string | null }> => {
     try {
@@ -129,10 +132,71 @@ function AdminLoginInner() {
         return;
       }
 
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        requiresTwoFactor?: boolean;
+        challengeToken?: string;
+      };
+
+      if (data.requiresTwoFactor && data.challengeToken) {
+        setChallenge({ token: data.challengeToken, email: trimmedEmail });
+        setOtpCode("");
+        setUseBackupCode(false);
+        return;
+      }
+
       router.push(nextPath);
       router.refresh();
     } catch {
       setError("Không thể kết nối máy chủ đăng nhập. Vui lòng kiểm tra mạng và thử lại.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function onSubmitTwoFactor(e: React.FormEvent) {
+    e.preventDefault();
+    if (!challenge || loading) return;
+    setError(null);
+
+    const trimmedCode = otpCode.trim();
+    if (trimmedCode.length < 6) {
+      setError(useBackupCode ? "Vui lòng nhập mã dự phòng hợp lệ." : "Vui lòng nhập đủ 6 chữ số OTP.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/2fa/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          challengeToken: challenge.token,
+          code: trimmedCode,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+        if (data.code === "CHALLENGE_EXPIRED") {
+          setChallenge(null);
+          setOtpCode("");
+          setError(data.error || "Phiên xác thực 2FA đã hết hạn, vui lòng đăng nhập lại.");
+          return;
+        }
+        if (res.status === 423 || res.status === 429) {
+          setError(data.error || mapLoginErrorMessage(res.status, data.error, res.headers.get("Retry-After")));
+          return;
+        }
+        setError(data.error || "Mã xác thực 2FA không chính xác.");
+        return;
+      }
+
+      router.push(nextPath);
+      router.refresh();
+    } catch {
+      setError("Không thể kết nối máy chủ xác thực 2FA. Vui lòng thử lại.");
     } finally {
       setLoading(false);
     }
@@ -154,13 +218,79 @@ function AdminLoginInner() {
 
           <h1 className="mt-6 text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
             <ShieldCheck size={22} className="text-[#0066cc]" />
-            Đăng nhập Quản trị
+            {challenge ? "Xác thực 2 lớp (2FA)" : "Đăng nhập Quản trị"}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Vui lòng đăng nhập bằng tài khoản Admin hoặc Quản lý chi nhánh.
+            {challenge
+              ? `Nhập mã OTP 6 chữ số từ ứng dụng xác thực cho tài khoản ${challenge.email}.`
+              : "Vui lòng đăng nhập bằng tài khoản Admin hoặc Quản lý chi nhánh."}
           </p>
 
-          <form className="mt-6 space-y-4" onSubmit={onSubmit}>
+          {challenge ? (
+            <form className="mt-6 space-y-4" onSubmit={onSubmitTwoFactor}>
+              <div>
+                <label htmlFor="admin-2fa-code" className="block text-sm font-semibold text-slate-700">
+                  {useBackupCode ? "Mã dự phòng (Backup Code)" : "Mã xác thực TOTP (6 chữ số)"}
+                </label>
+                <input
+                  id="admin-2fa-code"
+                  type="text"
+                  required
+                  autoFocus
+                  inputMode={useBackupCode ? "text" : "numeric"}
+                  maxLength={useBackupCode ? 16 : 8}
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base font-bold tracking-widest text-slate-900 focus:border-[#0066cc]"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  placeholder={useBackupCode ? "XXXX-XXXX" : "123456"}
+                  autoComplete="one-time-code"
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseBackupCode((prev) => !prev);
+                    setOtpCode("");
+                    setError(null);
+                  }}
+                  className="font-bold text-[#0066cc] hover:underline"
+                >
+                  {useBackupCode ? "Dùng mã OTP từ ứng dụng" : "Dùng mã dự phòng (Backup Code)"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChallenge(null);
+                    setOtpCode("");
+                    setError(null);
+                  }}
+                  className="font-semibold text-slate-600 hover:text-slate-900 hover:underline"
+                >
+                  Quay lại đăng nhập
+                </button>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-700"
+                >
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full rounded-xl bg-[#0066cc] px-4 py-3 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50 transition shadow-sm"
+              >
+                {loading ? "Đang xác thực 2FA…" : "Xác nhận mã 2FA"}
+              </button>
+            </form>
+          ) : (
+            <form className="mt-6 space-y-4" onSubmit={onSubmit}>
             <div>
               <label htmlFor="admin-branch" className="block text-sm font-semibold text-slate-700">
                 Chi nhánh làm việc
@@ -246,7 +376,8 @@ function AdminLoginInner() {
             >
               {loading ? "Đang xác thực…" : "Đăng nhập"}
             </button>
-          </form>
+            </form>
+          )}
 
           <div className="mt-6 pt-5 border-t border-slate-200 flex items-center justify-between text-sm">
             <Link
