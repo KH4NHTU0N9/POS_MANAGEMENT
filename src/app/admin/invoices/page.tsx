@@ -621,75 +621,31 @@ export default function InvoicesPage() {
 
   return (
     <AppShell
-      title="Giao dịch, Thuế và Kế toán"
-      subtitle="Kiểm soát vòng đời hóa đơn: phát sinh - thu nợ một phần - hoàn tiền - in lại hóa đơn - hạch toán."
-      right={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            aria-label="Làm mới danh sách hóa đơn"
-            title="Làm mới"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          >
-            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
-          </button>
-          <button
-            type="button"
-            onClick={exportInvoicesCsv}
-            disabled={invoices.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-xs font-black text-white hover:bg-[#0052a3] disabled:opacity-50"
-          >
-            <Download size={15} />
-            Xuất CSV
-          </button>
-        </div>
-      }
+      title="Hóa đơn & Thuế kế toán"
+      subtitle="Kiểm soát vòng đời hóa đơn: phát sinh - thu nợ một phần - hoàn tiền - in lại - hạch toán."
     >
-      <div className="space-y-4">
-        {error && (
+      <div className="space-y-3">
+        {error && tab !== "transactions" && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800"
           >
             <div className="flex items-center gap-2">
-              <AlertCircle size={18} className="shrink-0" />
+              <AlertCircle size={16} className="shrink-0" />
               <span>{error}</span>
             </div>
             <button
               type="button"
               onClick={() => void handleRefresh()}
-              className="rounded-md bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800"
+              className="rounded-md bg-rose-700 px-3 py-1 text-xs font-bold text-white hover:bg-rose-800"
             >
               Thử lại
             </button>
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng giao dịch</div>
-            <div className="mt-2 text-2xl font-black text-slate-900">{total.toLocaleString("vi-VN")}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Thuế đầu ra</div>
-            <div className="mt-2 text-2xl font-black text-[#0066cc]">{formatVnd(taxSummary)}</div>
-            <div className="mt-0.5 text-xs font-medium text-slate-600">Loại trừ hóa đơn đã hủy (trang này)</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Công nợ phải thu</div>
-            <div className="mt-2 text-2xl font-black text-amber-700">{formatVnd(receivable)}</div>
-            <div className="mt-0.5 text-xs font-medium text-slate-600">Gồm đơn chưa thu &amp; trả một phần</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Trạng thái xử lý</div>
-            <div className="mt-2 text-sm font-bold text-[#0066cc]">{notice}</div>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Phân mục hóa đơn">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Phân mục hóa đơn">
             <button
               type="button"
               role="tab"
