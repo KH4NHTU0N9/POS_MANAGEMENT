@@ -197,25 +197,69 @@ Giữ nguyên **100% đường dẫn URL `/admin/*` hiện có, API backend và 
 
 ---
 
-## 4. Kế hoạch Triển khai Theo Phase (Dependencies First)
+### Giai đoạn 3: Tinh gọn Tốc độ Cao cho Quầy Thu ngân (`/pos`), Lễ tân (`/reception`), Phục vụ (`/waiter`), Bếp (`/kds`) & Màn hình phụ (`/display`)
+Mục tiêu: Giảm thao tác chạm sai, giữ mắt thu ngân tập trung vào đơn đang tính tiền, đồng thời bổ sung hoàn chỉnh màn hình Lễ tân độc lập và các chức năng quầy/bếp còn thiếu so với KiotViet FnB.
 
-### Phase 1: Schema, Bảo mật 2FA, Phân quyền UI & Excel Engine
-1. **Database Migration (`prisma/schema.prisma` + `prisma/migrations/0005_enterprise_upgrade`)**:
-   - `Product`: thêm `productType` (`STANDARD | COMBO | TIMED_SERVICE`), `billingUnitMinutes`, `hourlyRate`, `minChargeMinutes`, `roundingMinutes`.
-   - `OrderItem`: thêm `startedAt`, `endedAt`, `pausedAt`, `pausedSeconds`, `isTimedService`.
-   - `InventoryDocument` / `DocumentType`: bổ sung `INTERNAL_USE`.
-   - `Customer`: thêm `email`, `birthday`, `address`, `taxCode`, `customerType` (`INDIVIDUAL | COMPANY`), `creditLimit`, `debtDueDate`.
-   - `DeliveryPartner` & `Order`: quản lý đối tác giao hàng (`code`, `name`, `commissionRate`, `debt`, `webhookSecret`), thêm `deliveryPartnerId`, `externalOrderCode`, `deliveryFee`, `commissionAmount` trên `Order`.
-   - `VoucherBatch` & `VoucherCode`: phát hành mã coupon/voucher dùng 1 lần/nhiều lần, trạng thái sử dụng, liên kết `Order`.
-   - `User`: thêm `twoFactorEnabled`, `twoFactorSecretEnc`, `twoFactorBackupCodesHash`, `baseSalary`, `salaryType` (`HOURLY | SHIFT | DAILY | MONTHLY`), `attendanceCode`, `department`, `jobTitle`.
-   - HR Models: `WorkShiftTemplate`, `WorkSchedule`, `AttendanceLog` (check-in/out, method `QR | PIN | MANUAL | DEVICE`, `lateMinutes`, `earlyLeaveMinutes`, `overtimeMinutes`, `workUnits` `0.5 | 1.0`), `CommissionRule`, `Paysheet`, `Payslip`.
-   - E-Invoice & Marketing & Forecasts: `EInvoiceRecord` (`DRAFT | ISSUED | CANCELLED | ERROR`, `provider`, `invoiceNo`, `serial`, `lookupCode`), `MarketingCampaign`, `MarketingDeliveryLog`.
-2. **Bảo mật 2FA TOTP & Ma trận Phân quyền**:
-   - `src/lib/auth/totp.ts`: sinh secret Base32, URI QR cho Google Authenticator/Authy, verify TOTP (`±1` window), mã hóa secret bằng key từ `AUTH_SECRET`, backup codes băm bcrypt/sha256.
-   - `src/app/api/auth/2fa/*` & cập nhật `src/app/api/auth/admin/login/route.ts` yêu cầu bước xác thực 2FA khi tài khoản đã bật 2FA.
-   - `src/app/admin/staff/roles/page.tsx` + `src/app/api/admin/roles/route.ts`: UI ma trận `UserRole × Permission` cho phép HQ Admin tinh chỉnh quyền trực tiếp.
-3. **Import / Export Excel (`.xlsx`)**:
-   - Bổ sung thư viện `xlsx` (hoặc `exceljs`) và helper dùng chung `src/lib/excel.ts` + component `ImportExcelModal.tsx` (tải file mẫu, preview/validate dòng lỗi trước khi commit) cho: Thực đơn/Món, Khách hàng, Nhà cung cấp, Bàn, Lịch làm việc.
+1. **Màn hình Lễ tân Độc lập (`/reception` ↔ `/pos/#/reception`) — `[Chưa có route vận hành riêng]`**:
+   - **Hiện trạng & Điểm sửa điều hướng**: `PosTopBar.tsx:300-309` và `AppShell.tsx:126` hiện đang trỏ link `"Lễ tân"` về `/admin/reservations` (bị khóa `ADMIN`/`MANAGER` tại `src/app/admin/layout.tsx:19-23` và `src/proxy.ts:90-98`), khiến nhân viên lễ tân/thu ngân/phục vụ không mở được màn hình Lễ tân độc lập ngoài `ReservationDrawer` (`F1`) trong `/pos`. Cần tạo route vận hành riêng **`src/app/reception/page.tsx`** (`RBAC`: `reception.read`/`reservation.write`, không khóa `ADMIN`/`MANAGER`) và trỏ nút `"Lễ tân"` trên `PosTopBar` + `POS_LAUNCHERS` về `/reception`.
+   - **Header & Chuyển Tab**: Tiêu đề `Đặt bàn`, chuyển tab **`Theo lịch`** | **`Theo danh sách`**, chọn chi nhánh, menu tài khoản chuyển nhanh (`Thu ngân /pos`, `Phục vụ /waiter`, `Nhà bếp /kds`, `Quản lý /admin`, `Đăng xuất`).
+   - **Tab 1 — `Theo lịch` (FullCalendar Timeline)**:
+     - Sidebar trái: Mini-calendar chọn ngày (`Tháng/Năm`, `Previous`/`Next`, `Hôm nay`), bộ lọc `Phòng/Bàn`, danh sách chờ **`Chờ xếp bàn`** (kéo-thả hoặc click gán nhanh vào bàn trống).
+     - Thanh công cụ chính: ô `Tìm theo khách đặt`, 4 checkbox lọc trạng thái (**`Đã xếp bàn`**, **`Đã nhận bàn`**, **`Quá giờ / Không đến`**, **`Đã hủy`**), nút chuyển chế độ lịch **`Ngày | Tuần | Tháng`**, nút **`Xuất file`**, nút chính **`Đặt bàn (F1)`**.
+     - Lưới lịch chính: cột `PHÒNG/BÀN` theo trục giờ đầy đủ **`00:00` → `23:00`** (nâng cấp từ khung `09:00–22:00` hiện tại của `/admin/reservations`).
+   - **Tab 2 — `Theo danh sách`**:
+     - Sidebar trái: `Tìm kiếm`, `Thời gian đặt` (`Toàn thời gian`, `Lựa chọn khác`), `Phòng/Bàn`, `Lựa chọn hiển thị` (**`Lượt khách quá giờ`**, **`Lượt khách sắp đến`**), `Số bản ghi` (15/30/50).
+     - Thanh công cụ & Bảng: 4 checkbox trạng thái (`Chờ xếp bàn`, `Đã xếp bàn`, `Đã nhận bàn`, `Đã hủy`), nút `Xuất file`, `Đặt bàn (F1)`, bảng 8 cột (`Mã đặt bàn`, `Giờ đến`, `Khách hàng`, `Điện thoại`, `Số khách`, `Phòng/bàn`, `Trạng thái`, `Ghi chú`) kèm thao tác nhanh (`Xếp bàn`, `Nhận bàn`, `Gửi nhắc`, `Hủy/Hoàn cọc`).
+   - **Modal `Thêm mới đặt bàn` (`Đặt bàn F1`)**:
+     - Trường đầy đủ: `Tên khách hàng *` (`Tìm khách hàng F4` + nút **`Tạo khách hàng mới`** inline), `Số điện thoại *`, `Giờ đến`, **`Số lượng khách` (`Người lớn`, `Trẻ em`)**, **`Thời lượng (Giờ)`**, `Phòng/Bàn` (`Chờ xếp bàn` + nút **`Xem bàn trống`**), **`Tiền đặt cọc`** + phương thức (`Tiền mặt`/`Chuyển khoản`/`Thẻ`), **`Món đặt trước`** + nút `Thêm món`, `Mã đặt bàn` (tự động), `Ghi chú`.
+     - Nút hành động modal: `Đóng`, **`Lưu & In`**, **`Lưu`**, `Bỏ qua`.
+2. **`src/components/pos/PosTopBar.tsx` (`[Đã có — thiếu nút F6, chuông, Thiết lập máy in, 6 modal Menu Drawer & sửa link Lễ tân]`)**:
+   - Rút gọn thanh trên còn **5 cụm thiết yếu luôn hiện chữ rõ ràng**:
+     1. Brand + Bộ chọn Chi nhánh
+     2. Chế độ bán (`Tại bàn` | `Mang đi` | `Giao hàng`)
+     3. Pill **Trạng thái Ca (`Ca đang mở` / `Mở ca`)**
+     4. Nút **Cảnh báo QR / Gọi bàn** (chỉ nhấp nháy khi > 0) + Trạng thái `Online/Offline`
+     5. Cụm **Tài khoản** + **1 nút dropdown `Mở rộng ▾`** gom các liên kết/công cụ ít bấm liên tục (`Lịch đặt bàn`, `Báo cáo cuối ngày`, `Màn hình khách`, `Đi tới Phục vụ / Bếp / Lễ tân` — sửa link Lễ tân từ `/admin/reservations` sang **`/reception`**, `Phím tắt ?`).
+   - Thanh Tab Đơn (`HĐ 1`, `HĐ 2`, `+ Thêm đơn`) làm rõ active tab với nền trắng sắc nét và nút đóng tab dễ bấm.
+   - **Bổ sung nút TopBar & 6 Modal còn thiếu trong Menu Drawer POS (`a.list-bar`)**:
+     - Trên TopBar: nút chuyển chế độ nhập số lượng nhanh/thường (**`F6`**), nút **bật/tắt chuông** cảnh báo âm thanh, và nút mở nhanh **`Thiết lập máy in`**.
+     - Modal **`Lập phiếu thu`** (trong Menu Drawer): tìm `Thu từ khách (F4)`, phương thức, số tiền, thời gian, `Nợ sau`, bảng hóa đơn công nợ (`Mã HĐ`, `Thời gian`, `Giá trị`, `Đã thu trước`, `Còn cần thu`, `Tiền thu`), checkbox **`Cộng vào tài khoản khách hàng`**, nút `Tạo phiếu thu`, **`Tạo phiếu thu & In`**, `Bỏ qua`.
+     - Modal **`Chọn hóa đơn trả hàng`**: lọc mã hóa đơn, `Từ ngày`/`Đến ngày`, `Phòng/bàn`, bảng 6 cột + nút **`Trả nhanh`** tại quầy.
+     - Modal **`Thiết lập giá`**: chọn bảng giá, tìm mã/tên hàng, lọc nhóm hàng, bảng sửa trực tiếp `Giá bán mới` + nút `Cập nhật`.
+     - Modal **`Món có sẵn trong đơn`**: cấu hình danh sách món mặc định tự thêm khi mở đơn mới (VD: khăn lạnh, trà đá), nhập số lượng + `Lưu lại`.
+     - Modal **`Cài đặt chung` (`Tùy chọn hiển thị` tại quầy)**: 3 nhóm checkbox theo KiotViet (`PHÒNG BÀN`: hiển thị bàn Mang về, quay về phòng bàn sau thanh toán, hiện tên khách trên bàn, loại ghi chú bàn/đơn, nhận thông báo QR; `THỰC ĐƠN`: sắp xếp A-Z, hiện nhóm con, gộp hàng liên quan, hiện thành phần combo, tự bật popup topping khi thêm món; `THANH TOÁN`: tự điền tiền khách trả, tự động thanh toán khi CK thành công, đọc số tiền qua loa, thông báo nhận tiền ngoài đơn, PTTT mặc định, giảm giá VND/%, báo bếp khi thanh toán).
+     - Modal **`Đổi mật khẩu`** tại quầy POS.
+3. **`src/components/pos/TableFloorPanel.tsx` (`[Đã có — thiếu checkbox Mở thực đơn khi chọn bàn]`)**:
+   - Thẻ bàn gọn tối đa 3 thông tin: **Tên bàn**, **Trạng thái / Thời gian ngồi (hoặc đồng hồ tính giờ)**, **Tổng tiền tạm tính**.
+   - Quy ước màu nền đồng nhất: Trống (nền trắng viền xám mảnh), Đang ngồi (nền xanh dương nhạt + viền xanh `#0066cc`), Chờ duyệt QR / Gọi thanh toán (nền hổ phách + chấm thông báo góc trên).
+   - Bổ sung checkbox **`Mở thực đơn khi chọn bàn`** (lưu preference tại quầy).
+4. **`src/components/pos/MenuCatalogPanel.tsx` (`[Đã có — thiếu nút sắp xếp thứ tự hàng hóa & Ẩn tìm kiếm]`)**:
+   - Nút chuyển nhanh giữa dạng **Lưới thẻ gọn (3–4 cột)** và **Danh sách 1 dòng** (dành cho quán nhiều món/máy màn nhỏ).
+   - Loại bỏ nhãn dư trên thẻ món, chỉ giữ: **Tên món + Giá bán** nổi bật, chấm tròn xanh/đỏ trạng thái món 86, và badge số lượng đang có trong giỏ hàng ở góc trên phải.
+   - Bổ sung nút **`Thay đổi thứ tự sắp xếp hàng hóa`** (A-Z / bán chạy / tùy chỉnh) và nút **`Ẩn tìm kiếm`** giúp nới rộng lưới món trên màn nhỏ.
+5. **`src/components/pos/OrderCartPanel.tsx`, `src/app/pos/page.tsx` & `src/components/pos/ShortcutHelpModal.tsx` (`[Đã có — thiếu Tạo khách hàng mới inline 2 tab, Lịch sử báo bếp & 5 phím tắt]`)**:
+   - Thu gọn từng dòng món về **tối đa 2 dòng** (Dòng 1: Tên món · Nút `- / SL / +` · Thành tiền; Dòng 2: Topping/Ghi chú ngắn gọn + Badge trạng thái bếp 1 chữ màu + nút Timer inline nếu là món tính giờ; nút Tạm giữ/Hủy món/Lặp món chuyển vào popover nhỏ khi bấm vào tên món hoặc icon `⋯`).
+   - **Ghim cứng chân giỏ hàng (Sticky Footer)**:
+     - 1 dòng chọn Khách hàng + Mã giảm giá/Voucher dạng pill bấm mở nhanh.
+     - Khối tóm tắt 1 dòng (`Tạm tính · Giảm · VAT`) + con số **Khách cần trả** cỡ lớn.
+     - 2 nút hành động chính cạnh nhau (`Báo bếp F10` màu trung tính đậm + `Thanh toán F9` màu xanh `#0066cc` nổi bật nhất, cao `48px`), cùng nút `⋯` chứa `In tạm tính`, `Tách/Gộp/Chuyển bàn`, `Hủy đơn`.
+   - **Bổ sung theo KiotViet**:
+     - Nút **`Tạo khách hàng mới`** ngay cạnh `Tìm khách hàng (F4)` mở modal **2 tab (`Thông tin`, `Thông tin xuất hóa đơn`)** đầy đủ địa chỉ 3 cấp và MST.
+     - Drawer **`Lịch sử báo bếp`** (theo dõi chi tiết từng lần gửi bếp/bar của đơn hiện tại).
+     - Bổ sung **5 phím tắt còn thiếu** vào `usePosWorkspace` & `ShortcutHelpModal.tsx`: **`F6`** (đổi chế độ nhập SL), **`F8`** (focus ô khách thanh toán), **`Home`** (quét mã vạch cân điện tử), **`Ctrl + Alt`** (bật/tắt chế độ in tự động), **`Alt + 1`** (in tạm tính nhanh).
+6. **`src/components/waiter/*` (`/waiter`) (`[Đã có — giữ ưu thế riêng của POS_MANAGEMENT vì web bundle KiotViet không có /pos/#/waiter]`)**:
+   - Đảm bảo mọi nút chọn bàn, `+1` món, `Gửi bếp`, `Đã ra món` có kích thước tối thiểu **`44×44px`**.
+   - Thanh tìm kiếm nhanh dính ngay dưới header; nút chuyển sang tab `Bưng món (READY)` hiển thị badge số món đỏ nổi bật ở thanh tab dưới cùng.
+7. **`src/app/kds/page.tsx` (`[Đã có — thiếu tab Ưu tiên, tìm hàng hóa, lọc nhóm hàng, modal Cài đặt bếp & bảng Báo hết/Báo còn món]`)**:
+   - Tăng tương phản phiếu bếp trên nền sạch (`slate-50`), tiêu đề số bàn + thời gian chờ to (`text-lg font-black`), món ăn dễ đọc (`text-base font-bold`), phân tầng 3 màu thời gian SLA rõ ràng, gom bộ lọc trạm `Tất cả | Bếp nóng | Bếp lạnh | Bar` gọn 1 hàng không tràn.
+   - **Bổ sung theo KiotViet (`#/kitchen`)**:
+     - Tab sắp xếp **`Ưu tiên`** (xếp phiếu theo SLA/ưu tiên phục vụ bên cạnh `Theo món` & `Theo phòng/bàn`).
+     - Ô tìm kiếm **`Tìm hàng hóa`** trên header bếp và drawer **`Lọc theo nhóm hàng`** (tìm nhóm hàng + chọn nhiều nhóm + `Xong`/`Bỏ qua`).
+     - Modal **`Cài đặt` nhà bếp**: `Hiển thị thành phần của hàng combo`, `Danh sách hàng hóa không hiển thị trên bếp`, `Sắp xếp danh sách chờ cung ứng theo` (`Phòng bàn` / `Thời gian`).
+     - Nâng cấp drawer `Báo hết món` thành modal **`Báo hết / Báo còn món`** dạng bảng (`Loại thông báo`, `Tên hàng`, `Phạm vi thông báo`, `Ngày gửi`) + nút `Thêm thông báo`.
+8. **`src/app/display/page.tsx` (`[Lỗi wiring/stub tại src/app/display/page.tsx:45-56 — hardcode PROMO_HIGHLIGHTS & thiếu cấu hình ảnh idle/payment]`)**:
+   - Gỡ bỏ hằng số hardcode `PROMO_HIGHLIGHTS` (`WELCOME10`, `GIAM50K` tại `src/app/display/page.tsx:45-56`), nối dữ liệu thật từ `/api/admin/promotions` (lọc chương trình đang kích hoạt của chi nhánh).
+   - Nối cấu hình ảnh từ `#/PosParameter#secondary-display`: slideshow **`Màn hình chờ`** (tối đa 9 ảnh `1280×730`) ở trạng thái `IDLE`, và slideshow **`Màn hình đơn hàng & thanh toán`** (tối đa 9 ảnh `600×680` cạnh bảng `TÊN MÓN / SỐ LƯỢNG / THÀNH TIỀN`) ở trạng thái `CART`/`PAYMENT`.
 
 ---
 
