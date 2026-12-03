@@ -197,3 +197,117 @@ export default function AdminStaffSettingsPage() {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error || `Không thể tạo ca mẫu (${res.status})`);
       }
+      setNewShiftName("");
+      setNotice("Đã thêm mẫu ca làm việc mới.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi tạo ca làm việc.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteTemplate(id: string, name: string) {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        withBranchParam(`/api/admin/hr/schedules?id=${encodeURIComponent(id)}&kind=template`),
+        { method: "DELETE" },
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Không thể xóa ca "${name}" (${res.status})`);
+      }
+      setNotice(`Đã ngừng áp dụng ca mẫu "${name}".`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi xóa ca mẫu.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveHrSetting(key: string, name: string, payload: unknown) {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/settings"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          upsert: true,
+          group: "Nhân viên",
+          key,
+          name,
+          value: JSON.stringify(payload),
+          enabled: true,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Lưu thất bại (${res.status})`);
+      }
+      setNotice(`Đã lưu "${name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể lưu thiết lập.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const TABS: Array<{ id: StaffSettingsTab; label: string; icon: typeof CalendarClock }> = [
+    { id: "shifts", label: "Ca làm việc", icon: CalendarClock },
+    { id: "attendance", label: "Chấm công", icon: Clock3 },
+    { id: "payroll", label: "Tính lương", icon: DollarSign },
+    { id: "commission", label: "Hoa hồng", icon: Coins },
+    { id: "notifications", label: "Thông báo", icon: Bell },
+  ];
+
+  return (
+    <AppShell
+      title="Thiết lập nhân viên"
+      subtitle="Quản lý mẫu ca làm việc, quy tắc chấm công QR/Kiosk, hệ số lương OT, hoa hồng và thông báo ca."
+      right={
+        <div className="flex items-center gap-2">
+          <Link
+            href="/admin/staff/schedule"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <span>Xếp lịch làm việc</span>
+            <ExternalLink size={13} />
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            disabled={loading}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#0066cc]"
+            aria-label="Tải lại"
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* 5 Tabs */}
+        <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition ${
+                  active
+                    ? "bg-[#0066cc] text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <Icon size={14} />
+                <span>{t.label}</span>
+              </button>
+            );
