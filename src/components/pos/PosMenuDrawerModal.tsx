@@ -505,3 +505,50 @@ export function PosMenuDrawerModal({
             </div>
           )}
 
+          {modal === "change_password" && (
+            <form onSubmit={(e) => void handleChangePassword(e)} className="space-y-3">
+              <div>
+                <label className="block font-bold text-slate-700">Mật khẩu hiện tại</label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700">Mật khẩu mới (≥ 6 ký tự)</label>
+                <input
+                  type="password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700">Nhập lại mật khẩu mới</label>
+                <input
+                  type="password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={changingPwd}
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0066cc] font-bold text-white hover:bg-[#0052a3]"
+              >
+                {changingPwd && <Loader2 size={14} className="animate-spin" />}
+                <span>Cập nhật mật khẩu</span>
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
