@@ -155,12 +155,36 @@ export async function GET(request: Request) {
         ? storeNameSetting.value.trim()
         : branch.name;
 
+    let slides: Array<{ title: string; subtitle?: string; imageUrl?: string; badge?: string }> = [];
+    if (slidesSetting?.enabled && slidesSetting.value.trim()) {
+      try {
+        const parsed = JSON.parse(slidesSetting.value) as unknown;
+        if (Array.isArray(parsed)) {
+          slides = parsed.filter(
+            (s): s is { title: string; subtitle?: string; imageUrl?: string; badge?: string } =>
+              Boolean(s && typeof s === "object" && "title" in s && typeof s.title === "string"),
+          );
+        }
+      } catch {
+        slides = [];
+      }
+    }
+
     return Response.json({
       branchId: branch.id,
       branchName: branch.name,
       storeName,
       state: getBranchDisplaySnapshot(branch.id),
       featuredProducts,
+      promotions: promotions.map((p) => ({
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        scope: p.scope,
+        discountType: p.discountType,
+        discountValue: toNumber(p.discountValue, 0),
+      })),
+      slides,
     });
   } catch (error) {
     return mapPrismaError(error, "GET /api/pos/display/state");
