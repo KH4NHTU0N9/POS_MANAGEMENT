@@ -1272,6 +1272,125 @@ export default function AdminTablesPage() {
             </button>
           </div>
         )}
+        pagination={
+          total > PAGE_SIZE
+            ? {
+                page,
+                totalPages,
+                total,
+                onPageChange: (next) => {
+                  setRefreshing(true);
+                  setPage(next);
+                },
+              }
+            : undefined
+        }
+        detailItem={selectedTable}
+        onCloseDetail={() => setSelectedTable(null)}
+        detailTitle={selectedTable ? `${selectedTable.name} · ${selectedTable.group}` : ""}
+        detailSubtitle={
+          selectedTable
+            ? `${formatTableStatusLabel(selectedTable.status)} · Sức chứa ${selectedTable.capacity} khách`
+            : ""
+        }
+        renderDetail={(table) => (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div>
+                <div className="text-slate-500">Khu vực</div>
+                <div className="font-bold text-slate-900">{table.group}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">Sức chứa / Trạng thái</div>
+                <div className="font-bold text-slate-900">
+                  {table.capacity} ghế · {formatTableStatusLabel(table.status)}
+                </div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-slate-500">QR Token (v{table.qrVersion})</div>
+                <div className="mt-0.5 flex items-center gap-2 font-mono font-bold text-[#0066cc]">
+                  <span>{table.qrToken}</span>
+                  <Link
+                    href={`/order/${encodeURIComponent(table.qrToken)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 underline"
+                  >
+                    Mở Menu QR <ExternalLink size={11} />
+                  </Link>
+                </div>
+              </div>
+              {table.note && (
+                <div className="col-span-2">
+                  <div className="text-slate-500">Ghi chú</div>
+                  <div className="font-medium text-slate-800">{table.note}</div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        detailActions={(table) => (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setCopiedUrl(false);
+                setStandeeTable(table);
+              }}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+            >
+              <Printer size={13} /> In Standee QR
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRotateQr(table)}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+            >
+              <KeyRound size={13} /> Đổi mã QR
+            </button>
+          </div>
+        )}
+      >
+        {viewMode === "grid"
+          ? () => (
+              <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                {filtered.map((table) => (
+                  <div
+                    key={table.id}
+                    onClick={() => setSelectedTable(table)}
+                    className={`cursor-pointer flex flex-col justify-between rounded-xl border p-3.5 transition-colors ${
+                      table.status === "OCCUPIED"
+                        ? "border-amber-300 bg-amber-50/70"
+                        : "border-slate-200 bg-white hover:border-blue-300"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-sm font-black text-slate-900">{table.name}</div>
+                      <button
+                        type="button"
+                        disabled={togglingId === table.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleStatus(table);
+                        }}
+                        className={`rounded px-2 py-0.5 text-xs font-black ${
+                          table.status === "OCCUPIED"
+                            ? "bg-amber-200 text-amber-900"
+                            : "bg-emerald-100 text-emerald-800"
+                        }`}
+                      >
+                        {formatTableStatusLabel(table.status)}
+                      </button>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1 text-xs font-semibold text-slate-600">
+                      <Users size={12} /> {table.capacity} khách · {table.group}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          : undefined}
+      </KiotWorkspaceLayout>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
