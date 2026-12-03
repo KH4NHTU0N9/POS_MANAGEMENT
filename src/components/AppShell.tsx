@@ -1381,38 +1381,46 @@ export function AppShell({
         </div>
       )}
 
-      {/* 2FA Account Modal */}
+      {/* 2FA Account Modal & Profile Modal */}
       <TwoFactorAccountModal
         open={twoFaModalOpen}
         onClose={() => setTwoFaModalOpen(false)}
         onStatusChanged={(enabled) => setTwoFaOverride(enabled)}
       />
+      <AccountProfileModal
+        open={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        initialName={profileOverride?.name ?? user?.name ?? ""}
+        initialEmail={profileOverride?.email ?? user?.email ?? ""}
+        initialPhone={user?.phone ?? ""}
+        onOpenTwoFa={() => setTwoFaModalOpen(true)}
+        onProfileUpdated={(next) => setProfileOverride(next)}
+      />
 
-      {/* Hero Header Section */}
-      <header className="bg-white border-b border-slate-200/80 shadow-xs">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+      {/* Compact Hero Header Section */}
+      <header className="bg-white border-b border-slate-200/80">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3 sm:py-3.5 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 md:gap-4">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight truncate">
               {title}
             </h1>
             {subtitle && (
-              <div className="mt-2 flex items-center gap-2.5">
-                <div className="w-1 h-4 bg-[#0066cc] rounded-full shrink-0" />
-                <p className="text-slate-600 font-medium text-sm">{subtitle}</p>
-              </div>
+              <p className="mt-0.5 text-slate-500 font-medium text-xs sm:text-sm truncate">
+                {subtitle}
+              </p>
             )}
           </div>
-          {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
+          {right && <div className="flex flex-wrap items-center gap-2 shrink-0">{right}</div>}
         </div>
       </header>
 
       {/* Main Content Area */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
         {children}
       </main>
 
       {/* Footer */}
-      <footer className="no-print mt-16 border-t border-slate-200 bg-white py-8 px-4 flex flex-col items-center gap-2 text-center">
+      <footer className="no-print mt-8 border-t border-slate-200 bg-white py-5 px-4 flex flex-col items-center gap-1.5 text-center">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-lg bg-[#0066cc] flex items-center justify-center font-black text-white text-xs">
             P
