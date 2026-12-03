@@ -39,12 +39,14 @@ type DayPoint = {
   day: string;
   revenue: number;
   orders: number;
+  guests: number;
 };
 
 type HourPoint = {
   hour: string;
   revenue: number;
   orders: number;
+  guests: number;
 };
 
 type WeekdayPoint = {
@@ -52,6 +54,7 @@ type WeekdayPoint = {
   isoDow: number;
   revenue: number;
   orders: number;
+  guests: number;
 };
 
 type ChannelMixItem = {
@@ -70,6 +73,7 @@ type TopProductItem = {
   productId: string;
   name: string;
   categoryName: string;
+  productType?: string;
   unit: string;
   qty: number;
   amount: number;
@@ -212,7 +216,7 @@ function DashboardTooltip({
   active?: boolean;
   payload?: ReadonlyArray<{ value?: number }>;
   label?: string;
-  chartMode: "revenue" | "orders";
+  chartMode: "revenue" | "orders" | "guests";
 }) {
   if (!active || !payload || payload.length === 0) return null;
   const val = toNumber(payload[0]?.value, 0);
@@ -220,22 +224,35 @@ function DashboardTooltip({
     <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg">
       <div className="font-bold text-slate-700">{label}</div>
       <div className="mt-1 font-black text-[#0066cc]">
-        {chartMode === "revenue" ? `Doanh thu: ${formatVnd(val)}` : `Lượt đơn: ${val.toLocaleString("vi-VN")} đơn`}
+        {chartMode === "revenue"
+          ? `Doanh thu: ${formatVnd(val)}`
+          : chartMode === "guests"
+            ? `Lượng khách: ${val.toLocaleString("vi-VN")} lượt`
+            : `Lượt đơn: ${val.toLocaleString("vi-VN")} đơn`}
       </div>
     </div>
   );
 }
 
 export default function EnterpriseDashboard() {
-  const { activeBranchId, effectiveBranchId, isHqAggregate, withBranchParam } = useAdminBranch();
+  const {
+    user,
+    branches,
+    activeBranchId,
+    effectiveBranchId,
+    isHqAggregate,
+    setActiveBranchId,
+    withBranchParam,
+  } = useAdminBranch();
 
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<DateRangeKey>("today");
-  const [chartMode, setChartMode] = useState<"revenue" | "orders">("revenue");
+  const [chartMode, setChartMode] = useState<"revenue" | "orders" | "guests">("revenue");
   const [chartGranularity, setChartGranularity] = useState<"hour" | "day" | "weekday">("hour");
+  const [menuViewMode, setMenuViewMode] = useState<"items" | "groups" | "types">("items");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [statusText, setStatusText] = useState("Đang đồng bộ...");
   const activeControllerRef = useRef<AbortController | null>(null);
@@ -296,6 +313,7 @@ export default function EnterpriseDashboard() {
               day: String(pt.day ?? ""),
               revenue: toNumber(pt.revenue, 0),
               orders: toNumber(pt.orders, 0),
+              guests: toNumber(pt.guests, 0),
             }))
           : [],
         revenueByHour: Array.isArray(raw.revenueByHour)
@@ -303,6 +321,7 @@ export default function EnterpriseDashboard() {
               hour: String(pt.hour ?? ""),
               revenue: toNumber(pt.revenue, 0),
               orders: toNumber(pt.orders, 0),
+              guests: toNumber(pt.guests, 0),
             }))
           : [],
         revenueByWeekday: Array.isArray(raw.revenueByWeekday)
@@ -311,6 +330,7 @@ export default function EnterpriseDashboard() {
               isoDow: toNumber(pt.isoDow, 1),
               revenue: toNumber(pt.revenue, 0),
               orders: toNumber(pt.orders, 0),
+              guests: toNumber(pt.guests, 0),
             }))
           : [],
         channelMix: Array.isArray(raw.channelMix)
@@ -332,6 +352,7 @@ export default function EnterpriseDashboard() {
               productId: String(p.productId ?? ""),
               name: String(p.name ?? ""),
               categoryName: String(p.categoryName ?? ""),
+              productType: String(p.productType ?? "STANDARD"),
               unit: String(p.unit ?? "Phần"),
               qty: toNumber(p.qty, 0),
               amount: toNumber(p.amount, 0),
@@ -456,6 +477,9 @@ export default function EnterpriseDashboard() {
   }
 
   const trendData = useMemo(() => {
+    const pickValue = (item: { revenue: number; orders: number; guests: number }) =>
+      chartMode === "revenue" ? item.revenue : chartMode === "guests" ? item.guests : item.orders;
+
     if (chartGranularity === "hour" && range === "today") {
       return (stats?.revenueByHour ?? []).map((item) => ({
         label: item.hour,
