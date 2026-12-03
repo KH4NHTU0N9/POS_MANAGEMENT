@@ -164,6 +164,16 @@ export function MenuCatalogPanel({
           </button>
         </div>
 
+        <button
+          type="button"
+          onClick={() => (onToggleHideSearch ? onToggleHideSearch() : setLocalHideSearch((v) => !v))}
+          title={hideSearch ? "Hiện thanh tìm kiếm" : "Ẩn thanh tìm kiếm"}
+          aria-label={hideSearch ? "Hiện tìm kiếm" : "Ẩn tìm kiếm"}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:text-[#0066cc]"
+        >
+          {hideSearch ? <Eye size={14} /> : <EyeOff size={14} />}
+        </button>
+
         {canManage86 && (
           <button
             type="button"
@@ -224,7 +234,13 @@ export function MenuCatalogPanel({
             Không tìm thấy món phù hợp{searchQuery ? ` với "${searchQuery}"` : ""}.
           </div>
         ) : (
-          <div className="grid grid-cols-2 content-start gap-2.5 sm:grid-cols-3 lg:grid-cols-3 2xl:grid-cols-4">
+          <div
+            className={
+              viewMode === "list"
+                ? "grid grid-cols-1 sm:grid-cols-2 gap-1.5 content-start"
+                : "grid grid-cols-2 content-start gap-2.5 sm:grid-cols-3 lg:grid-cols-3 2xl:grid-cols-4"
+            }
+          >
             {filteredProducts.map((product) => {
               const variants = product.variants ?? [];
               const firstAvailable = variants.find((v) => v.isAvailable !== false) ?? variants[0];
@@ -236,6 +252,16 @@ export function MenuCatalogPanel({
               const hasChoices =
                 variants.length > 1 || (product.modifierGroups?.length ?? 0) > 0;
               const station = product.kitchenStation ?? product.station;
+              const titleSizeCls =
+                menuFontSize === "lg"
+                  ? "text-sm sm:text-base"
+                  : menuFontSize === "sm"
+                    ? "text-[11px]"
+                    : "text-xs sm:text-sm";
+              const unitPriceDisplay =
+                product.productType === "TIMED_SERVICE"
+                  ? `${formatVnd(product.hourlyRate ?? firstAvailable?.price ?? product.price ?? 0)}/giờ`
+                  : formatVnd(firstAvailable?.price ?? product.price ?? 0);
 
               // In 86 mode: render clean variant 86 toggles directly on the card
               if (eightySixMode) {
@@ -248,7 +274,7 @@ export function MenuCatalogPanel({
                         : "border-slate-200 bg-white"
                     }`}
                   >
-                    <div className="text-xs font-black text-slate-900 line-clamp-2">
+                    <div className={`font-black text-slate-900 line-clamp-2 ${titleSizeCls}`}>
                       {product.name}
                     </div>
                     <div className="mt-2 space-y-1.5">
