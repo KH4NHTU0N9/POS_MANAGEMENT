@@ -1221,3 +1221,98 @@ export default function ReceptionPage() {
                     />
                   </div>
 
+                  {showQuickCust && (
+                    <div className="space-y-2 rounded border border-blue-200 bg-blue-50/70 p-2.5">
+                      <div className="flex items-center gap-2">
+                        {(["INDIVIDUAL", "BUSINESS"] as const).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setQuickCustType(t)}
+                            className={`rounded px-2 py-1 text-[11px] font-bold ${
+                              quickCustType === t ? "bg-[#0066cc] text-white" : "bg-white text-slate-700"
+                            }`}
+                          >
+                            {t === "INDIVIDUAL" ? "Cá nhân" : "Công ty"}
+                          </button>
+                        ))}
+                        {quickCustType === "BUSINESS" && (
+                          <input
+                            value={quickCustTaxCode}
+                            onChange={(e) => setQuickCustTaxCode(e.target.value)}
+                            placeholder="Mã số thuế..."
+                            className="h-7 flex-1 rounded border border-slate-300 bg-white px-2 font-mono text-[11px]"
+                          />
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={creatingCustomer}
+                        onClick={() => void handleQuickCreateCustomer()}
+                        className="h-7 w-full rounded bg-[#0066cc] text-[11px] font-bold text-white"
+                      >
+                        {creatingCustomer ? "Đang lưu KH..." : "Lưu vào danh bạ Khách hàng"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Time & Party Size */}
+                <div className="rounded-lg border border-slate-200 p-3 space-y-2.5">
+                  <div className="font-black text-slate-800">2. Thời gian &amp; Số lượng khách</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500">Ngày nhận</label>
+                      <input
+                        type="date"
+                        value={bookingDate}
+                        onChange={(e) => setBookingDate(e.target.value)}
+                        className="mt-1 h-8 w-full rounded border border-slate-300 px-2 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500">Giờ đến</label>
+                      <input
+                        type="time"
+                        value={bookingTime}
+                        onChange={(e) => setBookingTime(e.target.value)}
+                        className="mt-1 h-8 w-full rounded border border-slate-300 px-2 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500">Thời lượng</label>
+                      <select
+                        value={durationMinutes}
+                        onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                        className="mt-1 h-8 w-full rounded border border-slate-300 bg-white px-2 font-bold"
+                      >
+                        <option value={60}>60 phút</option>
+                        <option value={90}>90 phút</option>
+                        <option value={120}>120 phút (2h)</option>
+                        <option value={180}>180 phút (3h)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500">Người lớn</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={adultsCount}
+                        onChange={(e) => setAdultsCount(Math.max(1, Number(e.target.value)))}
+                        className="mt-1 h-8 w-full rounded border border-slate-300 px-2.5 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500">Trẻ em</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={childrenCount}
+                        onChange={(e) => setChildrenCount(Math.max(0, Number(e.target.value)))}
+                        className="mt-1 h-8 w-full rounded border border-slate-300 px-2.5 font-bold"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
