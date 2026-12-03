@@ -344,3 +344,77 @@ export default function AdminTaxDeclarationPage() {
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-semibold"
               />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Mã số thuế
+                </label>
+                <input
+                  value={profile.taxCode}
+                  onChange={(e) => setProfile((p) => ({ ...p, taxCode: e.target.value }))}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Kỳ kê khai
+                </label>
+                <select
+                  value={profile.filingFrequency}
+                  onChange={(e) =>
+                    setProfile((p) => ({
+                      ...p,
+                      filingFrequency: e.target.value as TaxProfile["filingFrequency"],
+                    }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold"
+                >
+                  <option value="QUARTERLY">Theo Quý</option>
+                  <option value="MONTHLY">Theo Tháng</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-600">
+                Phương pháp tính thuế
+              </label>
+              <select
+                value={profile.declarationMethod}
+                onChange={(e) =>
+                  setProfile((p) => ({
+                    ...p,
+                    declarationMethod: e.target.value as TaxProfile["declarationMethod"],
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold"
+              >
+                <option value="HKD_TT40">Khoán / Kê khai trực tiếp % doanh thu (TT40)</option>
+                <option value="KHAU_TRU_VAT">Khấu trừ VAT đầu ra – đầu vào</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Tỷ lệ GTGT (%)
+                </label>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={profile.vatRatePct}
+                  onChange={(e) =>
+                    setProfile((p) => ({ ...p, vatRatePct: Number(e.target.value) }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Tỷ lệ TNCN (%)
+                </label>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={profile.pitRatePct}
+                  onChange={(e) =>
+                    setProfile((p) => ({ ...p, pitRatePct: Number(e.target.value) }))
+                  }
