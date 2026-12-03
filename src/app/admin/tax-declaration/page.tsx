@@ -492,3 +492,4 @@ export default function AdminTaxDeclarationPage() {
       </div>
     </AppShell>
   );
+}
