@@ -904,3 +904,104 @@ export default function ReceptionPage() {
                               </span>
                             </button>
                           );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* Theo danh sách — 8 Columns */
+            <div className="min-h-0 flex-1 overflow-auto p-3">
+              <table className="min-w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-black uppercase text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2.5">Mã ĐB</th>
+                    <th className="px-3 py-2.5">Khách hàng &amp; SĐT</th>
+                    <th className="px-3 py-2.5">Giờ hẹn – Trả bàn</th>
+                    <th className="px-3 py-2.5">Số khách (NL/TE)</th>
+                    <th className="px-3 py-2.5">Phòng/Bàn</th>
+                    <th className="px-3 py-2.5">Đặt món &amp; Đặt cọc</th>
+                    <th className="px-3 py-2.5">Trạng thái</th>
+                    <th className="px-3 py-2.5 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredReservations.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-12 text-center font-semibold text-slate-500">
+                        Chưa có lịch đặt bàn nào trong ngày {selectedDate}.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredReservations.map((r) => {
+                      const meta = getStatusMeta(r.status);
+                      return (
+                        <tr key={r.id} className="hover:bg-blue-50/40">
+                          <td className="px-3 py-2.5 font-mono font-bold text-[#0066cc]">
+                            <button type="button" onClick={() => setDetailRes(r)} className="hover:underline">
+                              {r.code}
+                            </button>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-bold text-slate-900">{r.customerName}</div>
+                            <div className="text-[11px] text-slate-500">{r.customerPhone}</div>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono font-semibold text-slate-700">
+                            {formatHm(r.reservedAt)} – {formatHm(r.endsAt)}
+                          </td>
+                          <td className="px-3 py-2.5 font-bold text-slate-800">
+                            {r.guestCount} khách{" "}
+                            <span className="text-[11px] font-medium text-slate-500">
+                              ({r.adultsCount ?? r.guestCount}L · {r.childrenCount ?? 0}E)
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 font-bold text-slate-800">
+                            {r.table ? `${r.table.name} (${r.table.group})` : "Chờ xếp bàn"}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div>Cọc: {formatVnd(r.depositAmount)}</div>
+                            {r.preOrderItems.length > 0 && (
+                              <div className="text-[11px] text-[#0066cc]">
+                                {r.preOrderItems.length} món đặt trước
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${meta.pillClass}`}>
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="flex justify-end gap-1.5">
+                              {(r.status === "PENDING" || r.status === "CONFIRMED") && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === r.id}
+                                  onClick={() => void handleSeatReservation(r)}
+                                  className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                >
+                                  <Check size={12} /> Nhận bàn
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDetailRes(r)}
+                                className="inline-flex h-7 items-center rounded border border-slate-200 px-2 text-[11px] font-bold text-slate-700 hover:border-blue-300"
+                              >
+                                Chi tiết
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </main>
+      </div>
+
