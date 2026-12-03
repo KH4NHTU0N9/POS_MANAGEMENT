@@ -153,10 +153,14 @@ export default function AdminEInvoicesPage() {
         body: JSON.stringify({
           orderIds: selectedOrderIds,
           provider,
-          buyerName: buyerName.trim() || "Khách lẻ",
-          buyerTaxCode: buyerTaxCode.trim() || null,
-          buyerAddress: buyerAddress.trim() || null,
-          buyerEmail: buyerEmail.trim() || null,
+          ...(selectedOrderIds.length === 1
+            ? {
+                buyerName: buyerName.trim() || "Khách lẻ",
+                buyerTaxCode: buyerTaxCode.trim() || null,
+                buyerAddress: buyerAddress.trim() || null,
+                buyerEmail: buyerEmail.trim() || null,
+              }
+            : {}),
         }),
       });
       if (!res.ok) {
@@ -164,7 +168,10 @@ export default function AdminEInvoicesPage() {
         throw new Error(body.error || "Phát hành HĐĐT thất bại");
       }
       setIssueOpen(false);
-      setNotice("Đã phát hành hóa đơn điện tử thành công theo chuẩn NĐ 123 / TT 78.");
+      setSelectedOrderIds([]);
+      setNotice(
+        `Đã phát hành ${selectedOrderIds.length} hóa đơn điện tử thành công theo chuẩn NĐ 123 / TT 78.`,
+      );
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Lỗi phát hành HĐĐT");
@@ -175,7 +182,7 @@ export default function AdminEInvoicesPage() {
 
   async function handleCancel(row: EInvoiceRow) {
     try {
-      const res = await fetch("/api/admin/e-invoices", {
+      const res = await fetch(withBranchParam("/api/admin/e-invoices"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: row.id, reason: "Hủy / điều chỉnh theo yêu cầu khách hàng" }),
@@ -270,6 +277,42 @@ export default function AdminEInvoicesPage() {
       title="Hóa đơn điện tử (NĐ 123 / TT 78)"
       subtitle="Phát hành, tra cứu và quản lý hóa đơn điện tử kết nối MISA meInvoice, VNPT, Viettel sInvoice hoặc Sandbox."
     >
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[
+          { step: "Bước 1", title: "Kết nối NCC & MST", hint: provider, active: true },
+          {
+            step: "Bước 2",
+            title: "Chọn đơn phát hành",
+            hint: `${eligibleOrders.length} đơn sẵn sàng`,
+            active: eligibleOrders.length > 0,
+          },
+          {
+            step: "Bước 3",
+            title: "Phát hành ký số",
+            hint: `${records.filter((r) => r.status === "ISSUED").length} đã cấp mã`,
+            active: records.some((r) => r.status === "ISSUED"),
+          },
+          {
+            step: "Bước 4",
+            title: "Tra cứu XML / Hủy",
+            hint: "Chuẩn NĐ 123 / TT 78",
+            active: Boolean(selectedRow),
+          },
+        ].map((item) => (
+          <div
+            key={item.step}
+            className={`rounded-xl border px-3 py-2 text-xs ${
+              item.active ? "border-blue-200 bg-blue-50/70" : "border-slate-200 bg-white"
+            }`}
+          >
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#0066cc]">
+              {item.step}
+            </div>
+            <div className="font-bold text-slate-900">{item.title}</div>
+            <div className="text-[11px] text-slate-500">{item.hint}</div>
+          </div>
+        ))}
+      </div>
       <KiotWorkspaceLayout<EInvoiceRow>
         storageKey="admin_einvoices"
         kpiStrip={
