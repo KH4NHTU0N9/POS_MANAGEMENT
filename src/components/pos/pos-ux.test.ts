@@ -144,9 +144,15 @@ describe("POS UX helpers (F08 preview + F09 shortcuts & service request popup)",
     expect(resolvePosShortcutAction({ ...base, key: "F2" })).toBe("CYCLE_MODE");
     expect(resolvePosShortcutAction({ ...base, key: "F3" })).toBe("FOCUS_MENU_SEARCH");
     expect(resolvePosShortcutAction({ ...base, key: "F4" })).toBe("FOCUS_CUSTOMER_SEARCH");
+    expect(resolvePosShortcutAction({ ...base, key: "F6" })).toBe("FOCUS_DISCOUNT");
     expect(resolvePosShortcutAction({ ...base, key: "F7" })).toBe("TOGGLE_SHIFT");
+    expect(resolvePosShortcutAction({ ...base, key: "F8" })).toBe("FAST_CHECKOUT");
     expect(resolvePosShortcutAction({ ...base, key: "F9" })).toBe("OPEN_CHECKOUT");
     expect(resolvePosShortcutAction({ ...base, key: "F10" })).toBe("SEND_TO_KITCHEN");
+    expect(resolvePosShortcutAction({ ...base, key: "Home" })).toBe("NEW_DRAFT_OR_HOME");
+    expect(resolvePosShortcutAction({ ...base, key: "1", altKey: true })).toBe(
+      "SWITCH_PANEL_TABLES_MENU",
+    );
     expect(resolvePosShortcutAction({ ...base, key: "?" })).toBe("TOGGLE_SHORTCUT_HELP");
     expect(resolvePosShortcutAction({ ...base, key: "/", shiftKey: true })).toBe(
       "TOGGLE_SHORTCUT_HELP",
