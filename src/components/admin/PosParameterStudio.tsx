@@ -1103,3 +1103,18 @@ export function PosParameterStudio({
                         new Date().toISOString(),
                         true,
                       );
+                      setModal(null);
+                    }}
+                    className="h-9 w-full rounded-lg bg-rose-600 font-bold text-white disabled:opacity-40"
+                  >
+                    Ghi nhận mốc reset dùng thử
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
