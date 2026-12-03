@@ -483,3 +483,29 @@ export default function AdminEMenuPage() {
                   {config.allowCallBill && (
                     <span className="flex-1 rounded-lg border border-emerald-200 bg-emerald-50 py-1.5 text-center text-[11px] font-bold text-emerald-700">
                       Tính tiền
+                    </span>
+                  )}
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-900">
+                    <span>Cà phê sữa đá Sài Gòn</span>
+                    <span className="text-[#0066cc]">35.000 đ</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-500">
+                    Kiểu hiển thị: {config.layoutMode === "AUTO_COMPACT" ? "Thẻ gọn thông minh" : config.layoutMode}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-600">
+                  Trạng thái duyệt:{" "}
+                  <span className="font-bold text-slate-900">
+                    {requireStaffApproval ? "Thu ngân duyệt đơn QR" : "Tự động báo bếp KDS"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
