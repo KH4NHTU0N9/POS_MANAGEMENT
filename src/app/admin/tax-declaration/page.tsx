@@ -197,3 +197,85 @@ export default function AdminTaxDeclarationPage() {
       "VAT thu trên bill",
       "Tổng thanh toán",
       "Trạng thái",
+    ];
+    const rows = invoices.map((inv, idx) => [
+      String(idx + 1),
+      inv.code,
+      inv.createdAt.slice(0, 10),
+      inv.customerName || "Khách lẻ",
+      inv.channel,
+      String(Math.round(toNumber(inv.subtotal, 0))),
+      String(Math.round(toNumber(inv.discountAmount, 0))),
+      String(Math.round(toNumber(inv.taxAmount, 0))),
+      String(Math.round(toNumber(inv.totalAmount, 0))),
+      inv.paymentStatus,
+    ]);
+    const csv = buildCsv(headers, rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `bang-ke-01-cnkd-${profile.taxCode}-${getVnDateKey()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Đã xuất bảng kê ${invoices.length} hóa đơn theo mẫu 01/CNKD.`);
+  }
+
+  return (
+    <AppShell
+      title="Kê khai thuế & Kế toán HKD"
+      subtitle="Tổng hợp doanh thu tính thuế GTGT/TNCN (Thông tư 40/2021/TT-BTC), đối chiếu HĐĐT NĐ 70/2025 và xuất bảng kê 01/CNKD."
+      right={
+        <div className="flex items-center gap-2">
+          <select
+            value={range}
+            onChange={(e) => setRange(e.target.value as "30d" | "7d" | "today")}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700"
+          >
+            <option value="today">Hôm nay</option>
+            <option value="7d">7 ngày qua</option>
+            <option value="30d">30 ngày / Tháng này</option>
+          </select>
+          <button
+            type="button"
+            onClick={exportBangKe01}
+            disabled={invoices.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+          >
+            <Download size={14} />
+            <span>Xuất Bảng kê 01/CNKD</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loading}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#0066cc]"
+            aria-label="Tải lại"
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {!isAdmin && (
+          <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+            <ShieldAlert size={15} />
+            <span>
+              Chỉnh sửa hồ sơ mã số thuế & tỷ lệ thuế (<code>tax.declaration_profile</code>) yêu cầu quyền Quản trị viên HQ (ADMIN).
+            </span>
+          </div>
+        )}
+        {error && (
+          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+            <AlertCircle size={15} />
+            <span>{error}</span>
+          </div>
+        )}
+        {notice && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 size={15} />
+            <span>{notice}</span>
+          </div>
+        )}
+
