@@ -2706,6 +2706,75 @@ export default function KdsPage() {
           </div>
         </div>
       )}
+
+      {/* KDS Settings Modal */}
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h3 className="text-sm font-black text-slate-900">Cài đặt hiển thị & SLA Bếp (KDS)</h3>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700">Cảnh báo Vàng (phút)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={warnMinutes}
+                    onChange={(e) => setWarnMinutes(Math.max(1, Number(e.target.value) || 10))}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700">Quá hạn Đỏ SLA (phút)</label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={120}
+                    value={overdueMinutes}
+                    onChange={(e) => setOverdueMinutes(Math.max(warnMinutes + 1, Number(e.target.value) || 20))}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-bold"
+                  />
+                </div>
+              </div>
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 p-3 font-bold text-slate-800">
+                <span>Phóng to tên món trên thẻ Ưu tiên</span>
+                <input
+                  type="checkbox"
+                  checked={largeCards}
+                  onChange={(e) => setLargeCards(e.target.checked)}
+                  className="h-4 w-4 accent-[#0066cc]"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="h-9 rounded-xl bg-[#0066cc] px-4 text-xs font-bold text-white"
+              >
+                Xong
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
