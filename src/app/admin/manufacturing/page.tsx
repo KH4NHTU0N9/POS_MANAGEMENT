@@ -601,3 +601,111 @@ export default function AdminManufacturingPage() {
                 <button
                   type="button"
                   disabled={busyId === d.id}
+                  onClick={() => void handleCompleteDoc(d)}
+                  className="rounded bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                >
+                  Hoàn thành
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === d.id}
+                  onClick={() => void handleDeleteDoc(d)}
+                  className="rounded p-1.5 text-rose-500 hover:bg-rose-50"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        detailItem={selectedDoc}
+        onCloseDetail={() => setSelectedDoc(null)}
+        detailTitle={selectedDoc ? `Phiếu sản xuất ${selectedDoc.code}` : ""}
+        detailSubtitle={selectedDoc ? `${selectedDoc.warehouse} · ${selectedDoc.createdDate}` : ""}
+        renderDetail={(doc) => (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div>
+                <div className="text-slate-500">Thành phẩm / Mục tiêu</div>
+                <div className="font-bold text-slate-900">
+                  {doc.metadata?.targetProductName || doc.reason}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Tổng giá vốn NVL</div>
+                <div className="font-black text-[#0066cc]">{formatVnd(doc.totalAmount)}</div>
+              </div>
+            </div>
+            <div>
+              <h4 className="mb-2 font-bold text-slate-800">
+                Nguyên liệu tiêu hao ({doc.lines.length})
+              </h4>
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {doc.lines.map((l) => (
+                  <div key={l.id} className="flex items-center justify-between px-3 py-2">
+                    <div>
+                      <div className="font-semibold text-slate-900">{l.material.name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        SL: {l.quantity} {l.material.unit}
+                      </div>
+                    </div>
+                    <div className="font-bold text-slate-800">
+                      {formatVnd(l.quantity * l.unitCost)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      />
+
+      {createOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+              <h3 className="flex items-center gap-2 text-sm font-black text-slate-900">
+                <Factory size={16} className="text-[#0066cc]" /> Lập phiếu sản xuất / Sơ chế mẻ lớn
+              </h3>
+              <button type="button" onClick={() => setCreateOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {formError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-700">
+                  {formError}
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Mã phiếu SX</label>
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Kho / Bếp</label>
+                  <input
+                    value={warehouse}
+                    onChange={(e) => setWarehouse(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Ngày lập</label>
+                  <input
+                    type="date"
+                    value={createdDate}
+                    onChange={(e) => setCreatedDate(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5 text-xs"
+                  />
+                </div>
+              </div>
+
