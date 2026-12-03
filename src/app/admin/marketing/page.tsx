@@ -435,10 +435,20 @@ export default function AdminMarketingPage() {
                 ))}
               </div>
             </div>
-          ))}
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            {/* Segment Audience Cards */}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+              {Object.entries(SEGMENT_LABELS).map(([key, label]) => (
+                <div key={key} className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-semibold text-slate-500">{label}</div>
+                  <div className="mt-1 text-xl font-black text-[#0066cc]">
+                    {segmentCounts[key] ?? 0}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="space-y-2.5 lg:col-span-5">
             {loading ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-400">
@@ -553,6 +563,244 @@ export default function AdminMarketingPage() {
             )}
           </div>
         </div>
+          </>
+        )}
+
+        {activeTab === "zma" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs text-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Zalo Mini App (ZMA) — Đặt món & Tích điểm tại bàn</h3>
+                <p className="text-slate-500">Kết nối Mini App ID và Zalo OA để đồng bộ khách hàng, thẻ thành viên và đơn hàng.</p>
+              </div>
+              <label className="inline-flex items-center gap-2 font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={channelConfig.zma.enabled}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({ ...prev, zma: { ...prev.zma, enabled: e.target.checked } }))
+                  }
+                />
+                Kích hoạt kênh ZMA
+              </label>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Zalo Mini App ID</label>
+                <input
+                  value={channelConfig.zma.appId}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({ ...prev, zma: { ...prev.zma, appId: e.target.value } }))
+                  }
+                  placeholder="VD: 1234567890123456789"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Zalo OA ID liên kết</label>
+                <input
+                  value={channelConfig.zma.oaId}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({ ...prev, zma: { ...prev.zma, oaId: e.target.value } }))
+                  }
+                  placeholder="VD: oa_fnb_pos"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Mã ưu đãi chào mừng ZMA</label>
+                <input
+                  value={channelConfig.zma.welcomeVoucher}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({
+                      ...prev,
+                      zma: { ...prev.zma, welcomeVoucher: e.target.value },
+                    }))
+                  }
+                  placeholder="VD: ZMA20K"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-2">
+              <Link href="/admin/e-menu" className="font-bold text-[#0066cc] hover:underline">
+                Mở trang Cấu hình E-Menu QR &rarr;
+              </Link>
+              <button
+                type="button"
+                disabled={savingConfig}
+                onClick={() => void saveChannelSetting("zma")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0066cc] px-4 font-bold text-white"
+              >
+                <Save size={14} /> {savingConfig ? "Đang lưu..." : "Lưu cấu hình ZMA"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "website" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs text-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Website Đặt hàng Online (Storefront)</h3>
+                <p className="text-slate-500">Bật trang web menu riêng cho chi nhánh để khách tự đặt mang về / giao tận nơi không mất chiết khấu sàn.</p>
+              </div>
+              <label className="inline-flex items-center gap-2 font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={channelConfig.website.enabled}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({
+                      ...prev,
+                      website: { ...prev.website, enabled: e.target.checked },
+                    }))
+                  }
+                />
+                Mở Website đặt hàng
+              </label>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Đường dẫn Store Slug (/store/[slug])</label>
+                <input
+                  value={channelConfig.website.storeSlug}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({
+                      ...prev,
+                      website: { ...prev.website, storeSlug: e.target.value },
+                    }))
+                  }
+                  placeholder="VD: chi-nhanh-trung-tam"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Tên miền riêng (tùy chọn)</label>
+                <input
+                  value={channelConfig.website.customDomain}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({
+                      ...prev,
+                      website: { ...prev.website, customDomain: e.target.value },
+                    }))
+                  }
+                  placeholder="VD: order.nhahang.vn"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+            </div>
+            <label className="flex items-center gap-2 font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={channelConfig.website.autoConfirmOrder}
+                onChange={(e) =>
+                  setChannelConfig((prev) => ({
+                    ...prev,
+                    website: { ...prev.website, autoConfirmOrder: e.target.checked },
+                  }))
+                }
+              />
+              Tự động xác nhận đơn Website vào màn hình Thu ngân POS & Bếp KDS
+            </label>
+            <div className="flex items-center justify-between pt-2">
+              <Link
+                href={channelConfig.website.storeSlug ? `/store/${channelConfig.website.storeSlug}` : "/admin/e-menu"}
+                className="font-bold text-[#0066cc] hover:underline"
+              >
+                Xem thử Storefront / QR E-Menu &rarr;
+              </Link>
+              <button
+                type="button"
+                disabled={savingConfig}
+                onClick={() => void saveChannelSetting("website")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0066cc] px-4 font-bold text-white"
+              >
+                <Save size={14} /> {savingConfig ? "Đang lưu..." : "Lưu cấu hình Website"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "facebook" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs text-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Facebook POS — Đồng bộ Fanpage & Inbox chốt đơn</h3>
+                <p className="text-slate-500">Kết nối Fanpage Facebook để đồng bộ hội thoại và tạo đơn giao hàng trực tiếp trên POS.</p>
+              </div>
+              <label className="inline-flex items-center gap-2 font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={channelConfig.facebook.enabled}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({
+                      ...prev,
+                      facebook: { ...prev.facebook, enabled: e.target.checked },
+                    }))
+                  }
+                />
+                Bật kết nối Fanpage
+              </label>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Facebook Page ID</label>
+                <input
+                  value={channelConfig.facebook.pageId}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({
+                      ...prev,
+                      facebook: { ...prev.facebook, pageId: e.target.value },
+                    }))
+                  }
+                  placeholder="VD: 1098237489123"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Tên Fanpage hiển thị</label>
+                <input
+                  value={channelConfig.facebook.pageName}
+                  onChange={(e) =>
+                    setChannelConfig((prev) => ({
+                      ...prev,
+                      facebook: { ...prev.facebook, pageName: e.target.value },
+                    }))
+                  }
+                  placeholder="VD: Quán Ngon Sài Gòn Official"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-slate-700">Tin nhắn phản hồi tự động Messenger</label>
+              <textarea
+                rows={2}
+                value={channelConfig.facebook.autoReply}
+                onChange={(e) =>
+                  setChannelConfig((prev) => ({
+                    ...prev,
+                    facebook: { ...prev.facebook, autoReply: e.target.value },
+                  }))
+                }
+                className="w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-between pt-2">
+              <Link href="/admin/orders" className="font-bold text-[#0066cc] hover:underline">
+                Mở danh sách Đơn đặt hàng &rarr;
+              </Link>
+              <button
+                type="button"
+                disabled={savingConfig}
+                onClick={() => void saveChannelSetting("facebook")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0066cc] px-4 font-bold text-white"
+              >
+                <Save size={14} /> {savingConfig ? "Đang lưu..." : "Lưu cấu hình Facebook"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {createOpen && (
