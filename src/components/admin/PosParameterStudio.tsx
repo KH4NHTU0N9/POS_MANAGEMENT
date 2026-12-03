@@ -1005,3 +1005,101 @@ export function PosParameterStudio({
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600">Tiền tố mã vạch</label>
                       <input
+                        value={scaleCfg.barcodePrefix}
+                        onChange={(e) => setScaleCfg((p) => ({ ...p, barcodePrefix: e.target.value }))}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600">Số chữ số cân</label>
+                      <input
+                        type="number"
+                        value={scaleCfg.weightDigits}
+                        onChange={(e) => setScaleCfg((p) => ({ ...p, weightDigits: Number(e.target.value) || 5 }))}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600">Cổng COM</label>
+                      <input
+                        value={scaleCfg.comPort}
+                        onChange={(e) => setScaleCfg((p) => ({ ...p, comPort: e.target.value }))}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      await upsertSetting(
+                        "hardware.scale_config",
+                        "Cửa hàng",
+                        "Cấu hình kết nối cân điện tử",
+                        JSON.stringify(scaleCfg),
+                        scaleCfg.enabled,
+                      );
+                      setModal(null);
+                    }}
+                    className="h-9 w-full rounded-lg bg-[#0066cc] font-bold text-white"
+                  >
+                    Lưu cấu hình cân
+                  </button>
+                </>
+              )}
+
+              {modal === "period_lock" && (
+                <>
+                  <p className="text-slate-600">
+                    Ngăn chỉnh sửa hóa đơn, phiếu thu/chi hoặc chứng từ kho có ngày tạo trước ngày khóa sổ:
+                  </p>
+                  <input
+                    type="date"
+                    value={lockDate}
+                    onChange={(e) => setLockDate(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 font-bold"
+                  />
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      await upsertSetting(
+                        "accounting.period_lock_date",
+                        "Cửa hàng",
+                        "Ngày khóa sổ kế toán",
+                        lockDate,
+                        true,
+                      );
+                      setModal(null);
+                    }}
+                    className="h-9 w-full rounded-lg bg-[#0066cc] font-bold text-white"
+                  >
+                    <CheckCircle2 size={14} className="mr-1 inline" /> Lưu ngày khóa sổ
+                  </button>
+                </>
+              )}
+
+              {modal === "trial_reset" && (
+                <>
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                    Hệ thống bảo vệ dữ liệu hóa đơn & chứng từ lịch sử (bất biến kiểm toán). Nhập{" "}
+                    <code className="font-mono font-bold">XAC NHAN</code> để đánh dấu mốc bàn giao
+                    vận hành chính thức vào nhật ký chi nhánh.
+                  </div>
+                  <input
+                    placeholder="Nhập XAC NHAN"
+                    value={resetConfirmText}
+                    onChange={(e) => setResetConfirmText(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono font-bold"
+                  />
+                  <button
+                    type="button"
+                    disabled={saving || resetConfirmText.trim().toUpperCase() !== "XAC NHAN"}
+                    onClick={async () => {
+                      await upsertSetting(
+                        "system.trial_reset_at",
+                        "Bảo mật",
+                        "Mốc bàn giao kết thúc dùng thử",
+                        new Date().toISOString(),
+                        true,
+                      );
