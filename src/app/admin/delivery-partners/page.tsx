@@ -345,9 +345,21 @@ export default function AdminDeliveryPartnersPage() {
             </div>
           </div>
         }
-        activeFilterCount={statusFilter !== "ALL" ? 1 : 0}
+        activeFilterCount={
+          (statusFilter !== "ALL" ? 1 : 0) +
+          (minDebtFilter.trim() ? 1 : 0) +
+          (maxDebtFilter.trim() ? 1 : 0)
+        }
+        showAllTimeButton
+        onAllTimeFilter={() => {
+          setStatusFilter("ALL");
+          setMinDebtFilter("");
+          setMaxDebtFilter("");
+        }}
         onResetFilters={() => {
           setStatusFilter("ALL");
+          setMinDebtFilter("");
+          setMaxDebtFilter("");
           setSearch("");
         }}
         searchValue={search}
