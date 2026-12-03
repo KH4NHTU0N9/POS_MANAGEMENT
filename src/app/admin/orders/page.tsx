@@ -137,3 +137,68 @@ export default function AdminOrdersPage() {
         if (alive && !controller.signal.aborted) {
           setError(err instanceof Error ? err.message : "Lỗi tải đơn đặt hàng");
         }
+      } finally {
+        if (alive) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [effectiveBranchId, loadOrders]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (channelFilter === "DELIVERY" && r.channel !== "Giao hàng") return false;
+      if (channelFilter === "TAKE_AWAY" && r.channel !== "Mang đi") return false;
+      if (channelFilter === "PRE_ORDER" && r.source !== "PRE_ORDER") return false;
+      if (!q) return true;
+      return `${r.code} ${r.customer} ${r.customerPhone} ${r.channel}`.toLowerCase().includes(q);
+    });
+  }, [channelFilter, rows, search]);
+
+  async function markOrderPaid(row: CustomerOrderRow) {
+    if (row.source !== "ORDER") return;
+    try {
+      const res = await fetch(withBranchParam("/api/admin/invoices"), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: row.id, action: "mark_paid" }),
+      });
+      if (!res.ok) throw new Error("Không thể xác nhận thanh toán đơn hàng");
+      setNotice(`Đã xác nhận thu tiền đơn đặt hàng ${row.code}.`);
+      await loadOrders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi cập nhật đơn hàng");
+    }
+  }
+
+  const columns: KiotColumnDef<CustomerOrderRow>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã đặt hàng",
+        hideable: false,
+        render: (r) => <span className="font-mono font-bold text-[#0066cc]">{r.code}</span>,
+      },
+      {
+        key: "createdDate",
+        label: "Ngày đặt",
+        render: (r) => <span>{r.createdDate}</span>,
+      },
+      {
+        key: "customer",
+        label: "Khách hàng",
+        render: (r) => (
+          <div>
+            <div className="font-bold text-slate-900">{r.customer}</div>
+            {r.customerPhone && <div className="text-[11px] text-slate-500">{r.customerPhone}</div>}
+          </div>
+        ),
+      },
+      {
+        key: "channel",
