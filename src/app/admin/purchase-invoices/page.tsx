@@ -282,3 +282,68 @@ export default function AdminPurchaseInvoicesPage() {
             )}
           </>
         }
+        filters={
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Kê khai VAT đầu vào</label>
+              <select
+                value={vatFilter}
+                onChange={(e) => setVatFilter(e.target.value as "ALL" | "FILED" | "PENDING")}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              >
+                <option value="ALL">Tất cả hóa đơn</option>
+                <option value="FILED">Đã nhập số HĐĐT / Đã kê khai</option>
+                <option value="PENDING">Chờ cập nhật / Chờ kê khai</option>
+              </select>
+            </div>
+          </div>
+        }
+        activeFilterCount={vatFilter !== "ALL" ? 1 : 0}
+        onResetFilters={() => {
+          setVatFilter("ALL");
+          setSearch("");
+        }}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Tìm mã phiếu nhập, nhà cung cấp, số hóa đơn VAT..."
+        onRefresh={() => {
+          setRefreshing(true);
+          void loadData().finally(() => setRefreshing(false));
+        }}
+        refreshing={refreshing}
+        onExportCsv={() => {
+          const csv = buildCsv(
+            ["Mã chứng từ", "Loại", "Ngày", "Nhà cung cấp", "Ký hiệu", "Số HĐ VAT", "Giá trị", "Đã kê khai"],
+            filtered.map((d) => [
+              d.code,
+              d.type,
+              d.createdDate,
+              d.supplier,
+              d.metadata?.invoiceSerial ?? "",
+              d.metadata?.invoiceNo ?? "",
+              d.totalAmount,
+              d.metadata?.vatFiled ? "Có" : "Chưa",
+            ]),
+          );
+          const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `hoa-don-dau-vao-${getVnDateKey()}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        }}
+        columns={columns}
+        rows={filtered}
+        rowKey={(d) => d.id}
+        loading={loading}
+        emptyMessage="Chưa có chứng từ nhập hàng (PO/GRN) nào."
+        onRowClick={(d) => setSelectedDoc(d)}
+        renderActions={(d) => (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openVatEditor(d);
+            }}
+            className="rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0066cc] hover:bg-blue-100"
