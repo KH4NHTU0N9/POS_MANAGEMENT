@@ -105,3 +105,104 @@ export function PosParameterStudio({
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
+  const rowMap = useMemo(() => {
+    const map = new Map<string, StudioSettingRow>();
+    for (const r of settingsRows) {
+      map.set(r.key.trim().toLowerCase(), r);
+    }
+    return map;
+  }, [settingsRows]);
+
+  const getBool = (key: string, defaultVal = false) => {
+    const hit = rowMap.get(key.toLowerCase());
+    if (!hit) return defaultVal;
+    return hit.enabled && hit.value.trim().toLowerCase() !== "false";
+  };
+
+  // Sub-modal draft states
+  const [surcharges, setSurcharges] = useState<SurchargeRule[]>([]);
+  const [newSurchargeName, setNewSurchargeName] = useState("");
+  const [newSurchargeRate, setNewSurchargeRate] = useState(5);
+
+  const [cashCategories, setCashCategories] = useState<CashCategoryItem[]>([]);
+  const [newCashType, setNewCashType] = useState<"INCOME" | "EXPENSE">("EXPENSE");
+  const [newCashName, setNewCashName] = useState("");
+
+  const [cancelReasons, setCancelReasons] = useState<string[]>([]);
+  const [newReasonText, setNewReasonText] = useState("");
+
+  const [sectors, setSectors] = useState<string[]>([]);
+  const [newSectorText, setNewSectorText] = useState("");
+
+  const [slides, setSlides] = useState<DisplaySlideItem[]>([]);
+  const [slideDraft, setSlideDraft] = useState({ title: "", subtitle: "", badge: "ƯU ĐÃI", imageUrl: "" });
+
+  const [scaleCfg, setScaleCfg] = useState({ enabled: false, barcodePrefix: "21", weightDigits: 5, comPort: "COM3" });
+  const [lockDate, setLockDate] = useState(() => getVnDateKey());
+  const [resetConfirmText, setResetConfirmText] = useState("");
+
+  async function upsertSetting(key: string, group: string, name: string, value: string, enabled = true) {
+    setSaving(true);
+    setErrMsg(null);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/settings"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upsert: true, group, key, name, value, enabled }),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(json.error || `Lỗi lưu "${name}" (HTTP ${res.status})`);
+      }
+      await onSaved(`Đã cập nhật thiết lập "${name}".`);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : "Không thể lưu thiết lập.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openModal(kind: Exclude<ModalKind, null>) {
+    setErrMsg(null);
+    if (kind === "surcharge") {
+      const def: SurchargeRule[] = [
+        { id: "sc-1", name: "Phí phục vụ (Service Charge)", ratePct: 5, fixedAmount: 0, autoApplyDineIn: false, enabled: true },
+        { id: "sc-2", name: "Phụ thu phòng VIP", ratePct: 0, fixedAmount: 100000, autoApplyDineIn: false, enabled: true },
+      ];
+      setSurcharges(parseJsonSafe(rowMap.get("surcharges.config")?.value, def));
+    } else if (kind === "expenses_other") {
+      const def: CashCategoryItem[] = [
+        { id: "cc-1", type: "EXPENSE", name: "Chi mua đá / nguyên liệu phát sinh" },
+        { id: "cc-2", type: "EXPENSE", name: "Chi điện nước, mặt bằng" },
+        { id: "cc-3", type: "INCOME", name: "Thu tiền boa / phụ phí khác" },
+      ];
+      setCashCategories(parseJsonSafe(rowMap.get("cashflow.custom_categories")?.value, def));
+    } else if (kind === "cancel_reasons") {
+      setCancelReasons(
+        parseJsonSafe(rowMap.get("pos.cancel_dish_reasons")?.value, [
+          "Khách đổi món",
+          "Bếp báo hết nguyên liệu",
+          "Order nhầm số lượng",
+          "Chờ lâu khách hủy",
+        ]),
+      );
+    } else if (kind === "processing_sectors") {
+      setSectors(
+        parseJsonSafe(rowMap.get("kds.processing_sectors")?.value, [
+          "Bếp Nóng",
+          "Bếp Lạnh / Salad",
+          "Quầy Bar / Pha chế",
+          "Bếp Bánh",
+        ]),
+      );
+    } else if (kind === "display_slides") {
+      setSlides(parseJsonSafe(rowMap.get("display.slides")?.value, []));
+    } else if (kind === "scale_config") {
+      setScaleCfg(
+        parseJsonSafe(rowMap.get("hardware.scale_config")?.value, {
+          enabled: false,
+          barcodePrefix: "21",
+          weightDigits: 5,
+          comPort: "COM3",
+        }),
+      );
