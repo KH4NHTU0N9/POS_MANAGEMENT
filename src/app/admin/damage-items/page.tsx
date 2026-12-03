@@ -447,3 +447,68 @@ export default function AdminDamageItemsPage() {
             )}
           </div>
         )}
+        detailItem={selectedDoc}
+        onCloseDetail={() => setSelectedDoc(null)}
+        detailTitle={selectedDoc ? `Phiếu xuất hủy ${selectedDoc.code}` : ""}
+        detailSubtitle={selectedDoc ? `${selectedDoc.warehouse} · Hạch toán TK 811` : ""}
+        renderDetail={(doc) => (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 space-y-1">
+              <div>
+                <span className="text-slate-500">Lý do:</span> <b>{doc.reason}</b>
+              </div>
+              <div>
+                <span className="text-slate-500">Tổng giá trị thiệt hại:</span>{" "}
+                <b className="text-rose-700">{formatVnd(doc.totalAmount)}</b>
+              </div>
+            </div>
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {doc.lines.map((l) => (
+                <div key={l.id} className="flex items-center justify-between px-3 py-2">
+                  <span>
+                    {l.material.name} ({l.quantity} {l.material.unit})
+                  </span>
+                  <span className="font-bold">{formatVnd(l.quantity * l.unitCost)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      />
+
+      {createOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl text-xs space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="flex items-center gap-2 text-sm font-black text-slate-900">
+                <FileSpreadsheet size={16} className="text-rose-600" /> Tạo phiếu xuất hủy (TK 811)
+              </h3>
+              <button type="button" onClick={() => setCreateOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {formError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-700">
+                {formError}
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="Mã phiếu"
+                className="h-9 rounded-lg border border-slate-200 px-2.5 font-mono"
+              />
+              <input
+                value={warehouse}
+                onChange={(e) => setWarehouse(e.target.value)}
+                placeholder="Kho hủy"
+                className="h-9 rounded-lg border border-slate-200 px-2.5"
+              />
+              <input
+                type="date"
+                value={createdDate}
