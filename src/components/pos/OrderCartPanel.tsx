@@ -1280,6 +1280,198 @@ export function OrderCartPanel({
         </div>
       </div>
 
+      {/* Inline 2-Tab Create Customer Modal (Cá nhân | Công ty) */}
+      {custModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/55 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creatingCust) setCustModalOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h3 className="text-sm font-black text-slate-900">Thêm nhanh khách hàng</h3>
+              <button
+                type="button"
+                onClick={() => setCustModalOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreateQuickCustomer(e)} className="space-y-3 p-5 text-xs">
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setCustTab("INDIVIDUAL")}
+                  className={`h-8 rounded-md font-bold ${
+                    custTab === "INDIVIDUAL" ? "bg-white text-[#0066cc] shadow-xs" : "text-slate-600"
+                  }`}
+                >
+                  Cá nhân
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustTab("BUSINESS")}
+                  className={`h-8 rounded-md font-bold ${
+                    custTab === "BUSINESS" ? "bg-white text-[#0066cc] shadow-xs" : "text-slate-600"
+                  }`}
+                >
+                  Công ty / Tổ chức
+                </button>
+              </div>
+              {custError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-800">
+                  {custError}
+                </div>
+              )}
+              <div>
+                <label className="block font-bold text-slate-700">
+                  {custTab === "BUSINESS" ? "Tên công ty / đơn vị *" : "Tên khách hàng *"}
+                </label>
+                <input
+                  required
+                  value={newCustName}
+                  onChange={(e) => setNewCustName(e.target.value)}
+                  placeholder={custTab === "BUSINESS" ? "VD: Công ty TNHH ABC" : "VD: Nguyễn Văn A"}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700">Số điện thoại</label>
+                <input
+                  value={newCustPhone}
+                  onChange={(e) => setNewCustPhone(e.target.value)}
+                  placeholder="09xx..."
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-semibold"
+                />
+              </div>
+              {custTab === "BUSINESS" && (
+                <div>
+                  <label className="block font-bold text-slate-700">Mã số thuế (Xuất HĐĐT)</label>
+                  <input
+                    value={newCustTaxCode}
+                    onChange={(e) => setNewCustTaxCode(e.target.value)}
+                    placeholder="VD: 0312345678"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono font-bold"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block font-bold text-slate-700">Địa chỉ</label>
+                <input
+                  value={newCustAddress}
+                  onChange={(e) => setNewCustAddress(e.target.value)}
+                  placeholder="Số nhà, quận/huyện..."
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-medium"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCustModalOpen(false)}
+                  className="h-9 rounded-lg border border-slate-300 px-4 font-bold text-slate-700"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingCust}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 font-bold text-white"
+                >
+                  {creatingCust && <Loader2 size={13} className="animate-spin" />}
+                  Lưu & Chọn khách
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Kitchen Dispatch History Modal */}
+      {kitchenHistoryOpen && activeOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/55 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setKitchenHistoryOpen(false);
+          }}
+        >
+          <div className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">
+                  Lịch sử báo bếp · #{activeOrder.id.slice(0, 8).toUpperCase()}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Theo dõi trạng thái từng lượt món đã chuyển bếp/bar
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setKitchenHistoryOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 divide-y divide-slate-100 overflow-y-auto px-5 py-2 text-xs">
+              {(activeOrder.items ?? []).length === 0 ? (
+                <div className="py-8 text-center font-semibold text-slate-500">
+                  Chưa có món nào được gửi xuống bếp.
+                </div>
+              ) : (
+                (activeOrder.items ?? []).map((it) => {
+                  const st = getItemStatusMeta(it.status);
+                  return (
+                    <div key={it.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">
+                          {formatQty(it.quantity)} × {it.variant?.product?.name ?? "Món"}
+                          {it.variant?.name ? ` (${it.variant.name})` : ""}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          Trạm: {it.variant?.product?.kitchenStation ?? "HOT"}
+                          {it.firedAt
+                            ? ` · Báo lúc ${new Date(it.firedAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`
+                            : ""}
+                          {it.note ? ` · "${it.note}"` : ""}
+                        </div>
+                      </div>
+                      <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold ${st.className}`}>
+                        {st.label}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setKitchenHistoryOpen(false);
+                  onOpenKitchenDocket();
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 font-bold text-[#0066cc]"
+              >
+                <Printer size={13} /> In phiếu bếp
+              </button>
+              <button
+                type="button"
+                onClick={() => setKitchenHistoryOpen(false)}
+                className="h-8 rounded-lg bg-[#0066cc] px-4 font-bold text-white"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Inline Void Reason Picker Modal */}
       {voidTargetItem && (
         <div
