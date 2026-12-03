@@ -263,34 +263,52 @@ Mục tiêu: Giảm thao tác chạm sai, giữ mắt thu ngân tập trung vào
 
 ---
 
-### Phase 2: Dịch vụ tính giờ, Phục vụ `/waiter`, In bếp đa thiết bị & Nghiệp vụ Kho/Trả hàng
-1. **Hàng dịch vụ tính giờ (`Time-based Service`)**:
-   - `src/lib/pos/timed-service.ts` + cập nhật `src/lib/pos/pricing.ts`: tính tiền theo block phút (làm tròn lên theo `billingUnitMinutes`, áp dụng `minChargeMinutes`, trừ thời gian tạm dừng).
-   - `src/app/api/pos/order-items/[itemId]/timer/route.ts`: action `START | PAUSE | RESUME | STOP` đồng bộ realtime qua Socket.IO (`branch:{id}:pos`).
-   - Cập nhật `OrderCartPanel.tsx` & `TableFloorPanel.tsx`: hiển thị đồng hồ chạy trực tiếp, tự tính tổng tạm tính khi thanh toán.
-2. **Ứng dụng cho Nhân viên phục vụ (`/waiter`)**:
-   - `src/app/waiter/page.tsx` + `src/components/waiter/*`: tối ưu thao tác chạm trên điện thoại, filter bàn, gọi món, ghi chú, gửi bếp, theo dõi trạng thái món `READY` để bưng món, bấm nút gửi thông báo yêu cầu thanh toán (`REQUEST_BILL_*`).
-   - Hỗ trợ chuông báo yêu cầu thanh toán ở cả `/pos` và `/admin` header (`BellRing` + Web Audio chime + modal xác nhận).
-3. **In bếp từ Máy tính & Điện thoại (`Print Bridge`)**:
-   - `src/lib/print/escpos.ts` + `src/components/PrintBill.tsx` + `src/app/admin/settings/printers/page.tsx`:
-     - Cấu hình máy in theo trạm (`HOT`, `COLD`, `BAR`, `CASHIER`).
-     - Hỗ trợ 2 chế độ: **Browser Print** (mọi thiết bị PC/iPad/điện thoại) và **Network Thermal ESC/POS Print Bridge** (gửi lệnh in qua local print relay HTTP/WebSocket tới máy in LAN IP:9100 để điện thoại cũng bấm in thẳng ra bếp không cần hộp thoại OS).
-4. **Danh sách Trả hàng (`/admin/returns`) & Xuất dùng nội bộ (`/admin/internal-use`)**:
-   - Tách màn hình tra cứu/lập phiếu **Trả hàng bán** độc lập với `/admin/invoices`, và màn hình **Xuất dùng nội bộ** tách bạch với Xuất hủy (`WASTE`) trên `AccountingEntry` / `InventoryTransaction`.
+### Giai đoạn 4: Làm gọn Storefront Online (`/store`), Báo cáo, Marketing/Online & Bộ Nhân sự Pro Suite
+1. **`src/app/store/[branchSlug]/page.tsx` (`[Đã có — tối ưu hiển thị & liên kết với kênh Bán Online]`)**:
+   - Với món **chưa có ảnh (`imageUrl === null`)**, không render khung vuông xám lớn gây trống màn hình như hiện tại; tự động dùng layout **card ngang gọn nhẹ** (icon/monogram `56×56px` bên trái + Tên/Mô tả/Giá/`+ Chọn` bên phải), giúp hiển thị nhiều gấp đôi số món trong 1 màn hình.
+   - Trên mobile (`< md`), ghim thanh **Xem giỏ hàng · Tổng tiền** cố định ở đáy màn hình.
+2. **`src/app/admin/reports/page.tsx` & `forecasts/page.tsx` (`[Đã có — thiếu tách đủ 8 nhóm báo cáo chuẩn KiotViet & kiểu hiển thị dọc/ngang]`)**:
+   - Áp dụng đồng bộ bảng gọn (`text-xs/sm tabular-nums`), giảm padding thừa ở thẻ tóm tắt và bỏ lặp lại mô tả dài trong từng bảng.
+   - **Bổ sung đầy đủ 8 nhóm báo cáo chuẩn KiotViet + BI** với thanh lọc trái thống nhất (`Kiểu hiển thị`: `Biểu đồ`/`Báo cáo dọc`/`Báo cáo ngang`, `Mối quan tâm`, `Chi nhánh`, `Thời gian`):
+     - `Cuối ngày`: chuyển `Báo cáo dọc` / `Báo cáo ngang`; lọc Khách hàng, Người nhận đơn, Người tạo, PTTT, Giao hàng (`Có`/`Không`), Phòng/Bàn; bổ sung cột `Thu khác`, `Phí trả hàng`, `Phòng/Bàn`, `Thuế`.
+     - `Bán hàng`, `Hàng hóa` (lọc Loại thực đơn/Loại món/Thuộc tính/Nhóm hàng/Phòng bàn), `Khách hàng` (`Bán hàng` | `Công nợ` | `Hàng bán theo khách`), `Nhà cung cấp` (`Nhập hàng` | `Công nợ` | `Hàng bán theo NCC`), `Nhân viên` (`Bán hàng` | `Lợi nhuận` | `Hàng bán theo nhân viên`), `Kênh bán hàng` (`Bán hàng` | `Lợi nhuận` | `Hàng bán theo kênh`), `Tài chính` (lọc theo `Năm`, hiển thị theo `Tháng` / `Quý` / `Năm`), và các khối `BI` (`#/SaleBIReport`, `#/ProductBIReport` tích hợp cùng `forecasts`).
+3. **`src/app/admin/promotions/page.tsx` (`[Đã có — thiếu wizard 4 hình thức KM, bộ lọc Phát hành mã/Hiệu lực & cột Ngân sách đã dùng]`)**:
+   - Bổ sung modal wizard **`Chọn hình thức khuyến mại`** với 4 lựa chọn (`Giảm giá đơn hàng`, `Giảm giá hoặc tặng món theo giá trị đơn`, `Mua món được giảm giá hoặc tặng món`, `Đồng giá hoặc đồng giảm giá`).
+   - Bổ sung Sidebar lọc **`Phát hành mã`** (`Tất cả`/`Không mã`/`Có mã`), **`Hiệu lực`** (`Tất cả`/`Chưa diễn ra`/`Đang diễn ra`/`Đã kết thúc`), nút `Cài đặt cột`, và cột **`Ngân sách đã dùng`**.
+4. **`src/app/admin/marketing/page.tsx` & Kênh Bán Online (`[Đã có /admin/marketing — thiếu 6 kịch bản mẫu ZNS, Zalo Mini App, Website onboarding, Facebook POS & lỗi wiring tại marketing/page.tsx:156]`)**:
+   - **Sửa lỗi wiring tại `src/app/admin/marketing/page.tsx:156`**: truyền `withBranchParam` trong `handleDispatch` để không mất ngữ cảnh chi nhánh khi gửi chiến dịch.
+   - **Chăm sóc khách hàng qua Zalo (`#/Interaction`)**: thêm khu vực kết nối Zalo OA / ZNS và **6 kịch bản mẫu 1-click** (`Chúc mừng sinh nhật`, `Gửi thông tin khuyến mại`, `Xác nhận thông tin hóa đơn`, `Gửi thông tin đặt bàn`, `Khảo sát chất lượng dịch vụ`, `Thông báo thăng hạng thành viên`).
+   - **Bán hàng Zalo Mini App (`#/ZaloZMA`)** `[Chưa có route/tab cấu hình]`: thêm tab/màn hình kích hoạt Zalo Mini App thu thập thông tin khách & đặt món qua Zalo.
+   - **Website bán hàng (`#/Website` ↔ `/store`) & Bán hàng Facebook (`fbpos` — `[Chưa có trang kết nối]`)**: thêm màn hình quản trị cấu hình giao diện/tên miền cho `/store` (`Khởi tạo ngay`) và trang kết nối Fanpage / Facebook Marketing API.
+5. **Bộ Nhân sự Pro Suite (`/admin/staff/*`) (`[Đã có 6 route — thiếu các cột, bộ lọc, chế độ xem & 5 trạng thái chấm công từ KiotViet]`)**:
+   - **`/admin/staff` (`#/Employee`)**: bổ sung cột **`Số CMND/CCCD`**, **`Nợ và tạm ứng`**, lọc **`Phòng ban`** (`Tạo mới`) & **`Chức danh`** (`Tạo mới`), nút **`Duyệt yêu cầu`** (đơn xin nghỉ/đổi ca/bổ sung công), `Ẩn hiện cột`, `Nhập file`, và widget tiến độ **`Khởi tạo (0/5 bước)`**.
+   - **`/admin/staff/attendance` (`#/TimeSheet`)**: bổ sung nút **`Duyệt chấm công`**, **`Chi tiết chấm công`**, **`Tổng số phạt vi phạm / thưởng ngày`**, chế độ **`Xem theo ca`**, 5 trạng thái legend (**`Đúng giờ`**, **`Đi muộn / Về sớm`**, **`Chấm công thiếu`**, **`Chưa chấm công`**, **`Nghỉ làm`**), và 2 nút xuất Excel chi tiết / tổng phạt-thưởng.
+   - **`/admin/staff/schedule` (`#/TimeSheet/update`)**: bổ sung chế độ **`Xem theo nhân viên`** và cột **`Lương dự kiến`** cộng dồn theo tuần.
+   - **`/admin/staff/commissions` (`#/Commission`)**: bổ sung bộ lọc `Kiểu hiển thị` (**`Hàng hóa`** / **`Nhân viên áp dụng`**), lọc theo bảng hoa hồng & nhóm hàng, cột **`Lợi nhuận tạm tính`**, nút `Ẩn hiện cột`.
+   - **`/admin/staff/payroll` (`#/Paysheet`)**: bổ sung lọc **`Kỳ hạn trả lương`**, cột `Kỳ làm việc`, `Đã trả nhân viên`, `Còn cần trả`, và 4 trạng thái chuẩn (**`Đang tạo`**, **`Tạm tính`**, **`Đã chốt lương`**, **`Đã hủy`**).
+6. **`/admin/settings` — Cổng Thanh toán QR Đa Ngân hàng (`#/payment`) (`[Chưa có trang kết nối đa ngân hàng]`)**:
+   - Bổ sung giao diện đăng ký thông báo thanh toán QR cho 8 ngân hàng (`Techcombank`, `VIB`, `BIDV`, `VietinBank`, `Vietcombank`, `MB Bank`, `VPBank`, `Sacombank`), `VietQR Pay`, `VietQR Global`, `MoMo`, `Zalopay` kèm trạng thái kết nối và video/hướng dẫn từng bước.
 
 ---
 
-### Phase 3: Khách hàng nâng cao, Voucher hàng loạt, Storefront Online & Delivery
-1. **Chính sách giá, Voucher/Coupon & Công nợ Khách hàng**:
-   - `src/app/admin/promotions/page.tsx` + `src/app/api/admin/vouchers/route.ts`: tạo đợt phát hành N mã coupon/voucher (prefix, số lượng, hạn dùng, đối tượng hạng, tự động sinh hoặc nhập mã), tích hợp kiểm tra & đánh dấu đã dùng trong `checkout`.
-   - `src/app/admin/customers/page.tsx` + `src/app/api/admin/customers/debt-alerts/route.ts`: cấu hình hạn mức nợ (`creditLimit`) & ngày đến hạn (`debtDueDate`), tự động cảnh báo khi POS cho ghi nợ vượt hạn mức và danh sách khách cần nhắc nợ (kèm nút gửi nhắc nợ Zalo/SMS/Email).
-2. **Website Đặt hàng & Thực đơn điện tử công khai (`/store` & `/store/[branchSlug]`)**:
-   - `src/app/store/[branchSlug]/page.tsx` + `src/app/api/store/[branchSlug]/*`:
-     - Không cần QR bàn — khách chọn **Mang đi (tự đến lấy)** hoặc **Giao hàng** (nhập địa chỉ, SĐT, khung giờ nhận), áp mã voucher, thanh toán VietQR/MoMo/VNPay hoặc COD.
-     - Tự đẩy đơn vào hàng chờ duyệt POS + thông báo realtime + theo dõi trạng thái đơn (`/store/track/[orderId]`).
-3. **Đối tác Giao hàng & Tích hợp ShopeeFood / GrabFood**:
-   - `src/app/admin/delivery-partners/page.tsx` + `src/app/api/admin/delivery-partners/route.ts`: quản lý đối tác giao hàng, `%` chiết khấu hoa hồng, đối soát doanh thu & công nợ.
-   - `src/app/api/integrations/delivery/[provider]/webhook/route.ts`: adapter chuẩn hóa payload đơn từ ShopeeFood / GrabFood (kèm trang mô phỏng Sandbox nhận đơn thử nghiệm trong `/admin/delivery-partners` để test end-to-end khi chưa có token đối tác thật).
+## 4. Kế hoạch Kiểm thử & Xác minh
+
+### Kiểm thử Tự động (Không làm thay đổi logic API/DB trong giai đoạn lập kế hoạch)
+- `npm run typecheck` — đảm bảo 0 lỗi TypeScript.
+- `npm run lint` — đảm bảo 0 lỗi ESLint/React Hooks.
+- `npm run build` — build production thành công.
+- `npm run test:run` — toàn bộ 39 bộ unit + PostgreSQL integration tests pass (`259/259`).
+- `BASE_URL=http://localhost:3000 npm run test:kiot-parity` — toàn bộ route & API parity pass (cập nhật danh sách route mới khi triển khai code).
+- **Kiểm tra sạch repo trong giai đoạn lập kế hoạch**: `git status --short` và `git diff --stat` xác nhận **chỉ có `plan.md` thay đổi**, không chạm mã nguồn ứng dụng, schema DB hay file cấu hình nào khác.
+
+### Kiểm thử Trực quan UI/UX & Chức năng Mở rộng trên Trình duyệt
+Chạy kiểm tra bằng Browser Subagent trên các kích thước màn hình thực tế:
+1. **Desktop (`1440×900` & `1280×800`)**:
+   - Các màn hiện có: `/admin`, `/admin/menu`, `/admin/invoices`, `/admin/tables`, `/admin/reports`, `/pos`, `/kds`. Xác nhận phần nội dung chính (bảng/menu) chiếm đa số màn hình ngay lượt nhìn đầu, thanh điều hướng & nút thao tác không chồng chữ/rớt hàng.
+   - **Màn hình Lễ tân (`/reception`)**: kiểm tra truy cập bằng tài khoản Lễ tân/Thu ngân không bị chặn bởi `admin/layout.tsx`, hoạt động đủ Tab `Theo lịch` (`Ngày`/`Tuần`/`Tháng`, `00:00–23:00`, `Chờ xếp bàn`), Tab `Theo danh sách` (8 cột), và Modal `Thêm mới đặt bàn` (`Tìm KH F4`, `Tạo KH mới`, `Xem bàn trống`, `Lưu & In`).
+   - **Các phân hệ Gap mới & Sửa lỗi wiring**: `/admin/manufacturing`, `/admin/purchase-invoices`, `/admin/orders`, `/admin/damage-items`, `/admin/e-menu`, `/admin/staff/settings`, `/admin/tax-declaration`, `/admin/payment`, `/admin/settings` (6 nhóm `#/PosParameter` + `#/PrintTemplates`); xác nhận `/admin/internal-use` load đủ danh sách nguyên liệu (`invData.items`), `/admin/e-invoices` hỗ trợ chọn nhiều `orderIds[]` & xem trước XML NĐ 123, `/display` hiển thị khuyến mại động từ `/api/admin/promotions` & ảnh slide cấu hình, và `/admin/marketing` gửi `withBranchParam`.
+2. **Tablet cảm ứng (`1024×768`)**: `/pos`, `/reception` và `/kds`. Xác nhận `PosTopBar` gọn sạch, nút `Thanh toán (F9)` luôn ghim cố định không bị đẩy khuất, các modal thu ngân mới (`Lập phiếu thu`, `Chọn HĐ trả hàng`, `Thiết lập giá`, `Cài đặt chung`) và modal KDS (`Cài đặt`, `Báo hết/Báo còn`) thao tác chạm mượt.
+3. **Mobile (`390×844`)**: `/waiter` và `/store/main-branch`. Xác nhận thao tác 1 tay mượt, card món không bị khoảng trắng thừa, giỏ hàng dễ mở.
 
 ---
 
