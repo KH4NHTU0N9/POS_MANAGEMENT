@@ -1462,85 +1462,48 @@ export default function AdminTablesPage() {
                   onChange={(event) => setDraft((prev) => ({ ...prev, group: event.target.value }))}
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                 >
-                  <AlertCircle size={15} className="shrink-0" />
-                  <span>{createError}</span>
-                </div>
-              )}
-
+                  {groupOptions.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div>
-                <label htmlFor="table-create-name" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Tên bàn <span className="text-rose-600">*</span>
+                <label htmlFor="table-create-cap" className="block font-bold uppercase text-slate-700">
+                  Sức chứa
                 </label>
                 <input
-                  id="table-create-name"
-                  required
-                  value={draft.name}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, name: event.target.value }))}
-                  placeholder="VD: Bàn 05"
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  id="table-create-cap"
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={draft.capacity}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, capacity: event.target.value }))}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                 />
               </div>
-
-              <div>
-                <label htmlFor="table-create-qr" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                  QR token (tùy chọn)
-                </label>
-                <input
-                  id="table-create-qr"
-                  value={draft.qrToken}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, qrToken: event.target.value }))}
-                  placeholder="Tự sinh mã 128-bit nếu để trống"
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="table-create-group" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Khu vực
-                  </label>
-                  <select
-                    id="table-create-group"
-                    value={draft.group}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, group: event.target.value }))}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                  >
-                    {groupOptions.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="table-create-cap" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Sức chứa
-                  </label>
-                  <input
-                    id="table-create-cap"
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={draft.capacity}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, capacity: event.target.value }))}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="table-create-note" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Ghi chú
-                </label>
-                <input
-                  id="table-create-note"
-                  value={draft.note}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
-                  placeholder="Gần cửa sổ, có ổ cắm..."
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                />
-              </div>
-
+            </div>
+            <div>
+              <label htmlFor="table-create-note" className="block font-bold uppercase text-slate-700">
+                Ghi chú
+              </label>
+              <input
+                id="table-create-note"
+                value={draft.note}
+                onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
+                placeholder="Gần cửa sổ, có ổ cắm..."
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="h-9 rounded-lg border border-slate-300 px-4 font-bold text-slate-700"
+              >
+                Hủy
+              </button>
               <button
                 type="submit"
                 disabled={creating}
