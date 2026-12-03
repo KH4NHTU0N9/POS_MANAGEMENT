@@ -33,27 +33,32 @@ type FeaturedProduct = {
   price: number;
 };
 
+type DisplayPromotion = {
+  id: string;
+  code: string;
+  name: string;
+  scope: string;
+  discountType: string;
+  discountValue: number;
+};
+
+type DisplaySlide = {
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  badge?: string;
+};
+
 type DisplayHydrationResponse = {
   branchId: string;
   branchName: string;
   storeName: string;
   state: DisplayStateClientPayload | null;
   featuredProducts: FeaturedProduct[];
+  promotions?: DisplayPromotion[];
+  slides?: DisplaySlide[];
   error?: string;
 };
-
-const PROMO_HIGHLIGHTS = [
-  {
-    code: "WELCOME10",
-    title: "Ưu đãi khách mới — Giảm 10%",
-    detail: "Áp dụng cho hóa đơn từ 150.000 đ tại quán",
-  },
-  {
-    code: "GIAM50K",
-    title: "Giảm trực tiếp 50.000 đ",
-    detail: "Dành cho bàn nhóm / hóa đơn từ 500.000 đ",
-  },
-];
 
 export default function CustomerFacingDisplayPage() {
   const [loading, setLoading] = useState(true);
