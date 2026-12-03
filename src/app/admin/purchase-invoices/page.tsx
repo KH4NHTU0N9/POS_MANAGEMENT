@@ -209,3 +209,76 @@ export default function AdminPurchaseInvoicesPage() {
               <div className="text-[10px] text-slate-500">Thuế suất {rate}%</div>
             </div>
           );
+        },
+      },
+      {
+        key: "vatStatus",
+        label: "Đối chiếu thuế",
+        render: (d) => (
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+              d.metadata?.vatFiled
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            {d.metadata?.vatFiled ? "Đã kê khai GTGT" : "Chờ kê khai"}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const totalInputValue = filtered.reduce((s, d) => s + d.totalAmount, 0);
+
+  return (
+    <AppShell
+      title="Hóa đơn đầu vào (VAT NCC)"
+      subtitle="Quản lý hóa đơn đỏ / HĐĐT đầu vào từ nhà cung cấp gắn liền với phiếu nhập kho (GRN/PO) để khấu trừ thuế GTGT."
+    >
+      <KiotWorkspaceLayout<PurchaseInvoiceDoc>
+        storageKey="admin_purchase_invoices"
+        defaultDensity="compact"
+        summaryStrip={
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
+            <span>
+              <span className="text-slate-500">Tổng chứng từ đầu vào:</span>{" "}
+              <strong className="text-slate-900">{filtered.length}</strong>
+            </span>
+            <span>
+              <span className="text-slate-500">Tổng giá trị mua vào:</span>{" "}
+              <strong className="text-[#0066cc]">{formatVnd(totalInputValue)}</strong>
+            </span>
+            <span>
+              <span className="text-slate-500">Đã kê khai GTGT:</span>{" "}
+              <strong className="text-emerald-700">
+                {filtered.filter((d) => d.metadata?.vatFiled).length}
+              </strong>
+            </span>
+          </div>
+        }
+        alerts={
+          <>
+            {error && (
+              <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800">
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle size={15} /> {error}
+                </span>
+                <button type="button" onClick={() => setError(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 size={15} /> {notice}
+                </span>
+                <button type="button" onClick={() => setNotice(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+          </>
+        }
