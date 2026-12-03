@@ -220,3 +220,83 @@ export default function AdminDamageItemsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: doc.id, type: "WASTE", status: "COMPLETED" }),
       });
+      if (!res.ok) throw new Error("Không thể duyệt xuất hủy");
+      setNotice(`Đã duyệt xuất hủy ${doc.code}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi duyệt");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteDoc(doc: WasteDoc) {
+    setBusyId(doc.id);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/documents"), {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: doc.id, type: "WASTE" }),
+      });
+      if (!res.ok) throw new Error("Không thể xóa phiếu tạm");
+      setNotice(`Đã xóa phiếu xuất hủy ${doc.code}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi xóa");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const columns: KiotColumnDef<WasteDoc>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã xuất hủy",
+        hideable: false,
+        render: (d) => <span className="font-mono font-bold text-rose-700">{d.code}</span>,
+      },
+      {
+        key: "createdDate",
+        label: "Thời gian",
+        render: (d) => <span>{d.createdDate}</span>,
+      },
+      {
+        key: "reason",
+        label: "Lý do hủy / Mặt hàng",
+        render: (d) => (
+          <div>
+            <div className="font-semibold text-slate-900">{d.reason || "Hư hỏng / Hết hạn"}</div>
+            <div className="text-[11px] text-slate-500">{d.lines.length} nguyên liệu</div>
+          </div>
+        ),
+      },
+      {
+        key: "warehouse",
+        label: "Kho hủy",
+        render: (d) => <span className="text-slate-700">{d.warehouse || "Kho trung tâm"}</span>,
+      },
+      {
+        key: "totalAmount",
+        label: "Giá trị thiệt hại",
+        align: "right",
+        render: (d) => <span className="font-black text-rose-700">{formatVnd(d.totalAmount)}</span>,
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (d) => (
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+              d.rawStatus === "COMPLETED"
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            {d.status}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
