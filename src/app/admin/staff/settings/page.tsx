@@ -612,3 +612,106 @@ export default function AdminStaffSettingsPage() {
                         overtimeStartAfterMinutes: Number(e.target.value),
                       }))
                     }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Ngưỡng tính nửa công (giờ)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={1}
+                    value={attendanceCfg.halfDayHoursThreshold}
+                    onChange={(e) =>
+                      setAttendanceCfg((p) => ({
+                        ...p,
+                        halfDayHoursThreshold: Number(e.target.value),
+                      }))
+                    }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "payroll" && (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-black text-slate-900">Thiết lập chu kỳ & hệ số lương</h2>
+                <p className="text-xs text-slate-500">
+                  Ngày chốt lương hàng tháng, ngày công chuẩn và hệ số tăng ca ngày thường/cuối tuần/lễ.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/admin/staff/payroll"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:text-[#0066cc]"
+                >
+                  Bảng lương
+                </Link>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void saveHrSetting(
+                      "hr.payroll_config",
+                      "Cấu hình tính lương & tăng ca",
+                      payrollCfg,
+                    )
+                  }
+                  disabled={saving}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3.5 text-xs font-bold text-white hover:bg-[#0052a3]"
+                >
+                  <Save size={13} />
+                  <span>Lưu cấu hình lương</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Ngày chi lương hàng tháng
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={payrollCfg.paydayOfMonth}
+                  onChange={(e) =>
+                    setPayrollCfg((p) => ({ ...p, paydayOfMonth: Number(e.target.value) }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Ngày công chuẩn / tháng
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={payrollCfg.standardDaysPerMonth}
+                  onChange={(e) =>
+                    setPayrollCfg((p) => ({ ...p, standardDaysPerMonth: Number(e.target.value) }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Giờ chuẩn / ca
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={16}
+                  value={payrollCfg.standardHoursPerDay}
+                  onChange={(e) =>
+                    setPayrollCfg((p) => ({ ...p, standardHoursPerDay: Number(e.target.value) }))
+                  }
