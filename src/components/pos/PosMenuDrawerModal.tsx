@@ -350,3 +350,84 @@ export function PosMenuDrawerModal({
                         (o.customer?.name || "").toLowerCase().includes(q) ||
                         (o.table?.name || "").toLowerCase().includes(q)
                       );
+                    })
+                    .slice(0, 25)
+                    .map((ord) => (
+                      <div key={ord.id} className="flex items-center justify-between px-3 py-2.5">
+                        <div>
+                          <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                            <ReceiptText size={13} className="text-[#0066cc]" />
+                            <span>#{ord.id.slice(0, 8).toUpperCase()}</span>
+                            <span className="text-slate-500">· {ord.table?.name || "Mang đi"}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {ord.customer?.name || "Khách lẻ"} · {formatVnd(ord.totalAmount)}
+                          </div>
+                        </div>
+                        <Link
+                          href={`/admin/returns?invoiceCode=${encodeURIComponent(ord.id)}`}
+                          className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0066cc] hover:bg-blue-100"
+                        >
+                          Xử lý trả hàng →
+                        </Link>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {modal === "price_book" && (
+            <div className="space-y-3">
+              <p className="text-slate-600">
+                Bảng giá hiện tại đang áp dụng tự động theo chi nhánh, khung giờ Happy Hour và hạng thành viên khách hàng.
+              </p>
+              <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 font-semibold text-[#0066cc]">
+                Bảng giá mặc định chi nhánh (Đang kích hoạt tự động)
+              </div>
+              <Link
+                href="/admin/menu?tab=pricing"
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0066cc] font-bold text-white"
+              >
+                <SlidersHorizontal size={14} /> Mở cấu hình Bảng giá chi tiết (/admin/menu)
+              </Link>
+            </div>
+          )}
+
+          {modal === "available_dishes" && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-700">
+                  Tổng {products.length} món thực đơn · {activeOrderItems.length} món đang mở tại bàn
+                </span>
+              </div>
+              <input
+                type="search"
+                value={dishSearch}
+                onChange={(e) => setDishSearch(e.target.value)}
+                placeholder="Lọc nhanh tên món kiểm tra tồn / sẵn sàng..."
+                className="h-9 w-full rounded-lg border border-slate-300 px-3 font-semibold"
+              />
+              <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                {products
+                  .filter((p) => !dishSearch.trim() || p.name.toLowerCase().includes(dishSearch.trim().toLowerCase()))
+                  .map((p) => {
+                    const availCount = (p.variants ?? []).filter((v) => v.isAvailable !== false).length;
+                    const totalVar = (p.variants ?? []).length;
+                    return (
+                      <div key={p.id} className="flex items-center justify-between px-3 py-2">
+                        <div>
+                          <div className="font-bold text-slate-900">{p.name}</div>
+                          <div className="text-[11px] text-slate-500">{p.category}</div>
+                        </div>
+                        {availCount === 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                            <Ban size={11} /> Hết món (86)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                            <CheckCircle2 size={11} /> Sẵn sàng ({availCount}/{totalVar})
+                          </span>
+                        )}
+                      </div>
+                    );
