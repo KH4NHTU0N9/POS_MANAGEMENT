@@ -714,3 +714,98 @@ export function PosParameterStudio({
                         JSON.stringify(surcharges),
                         true,
                       );
+                      setModal(null);
+                    }}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0066cc] font-bold text-white"
+                  >
+                    {saving && <Loader2 size={14} className="animate-spin" />} Lưu danh sách phụ thu
+                  </button>
+                </>
+              )}
+
+              {modal === "expenses_other" && (
+                <>
+                  <div className="space-y-1.5">
+                    {cashCategories.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2">
+                        <span className="font-bold text-slate-800">
+                          <span
+                            className={`mr-2 rounded px-1.5 py-0.5 text-[10px] ${
+                              c.type === "INCOME"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-rose-50 text-rose-700"
+                            }`}
+                          >
+                            {c.type === "INCOME" ? "Thu" : "Chi"}
+                          </span>
+                          {c.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCashCategories((l) => l.filter((x) => x.id !== c.id))}
+                          className="text-rose-600"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <select
+                      value={newCashType}
+                      onChange={(e) => setNewCashType(e.target.value as "INCOME" | "EXPENSE")}
+                      className="h-9 rounded-lg border border-slate-200 px-2 font-bold"
+                    >
+                      <option value="EXPENSE">Chi</option>
+                      <option value="INCOME">Thu</option>
+                    </select>
+                    <input
+                      placeholder="Tên loại thu/chi mới"
+                      value={newCashName}
+                      onChange={(e) => setNewCashName(e.target.value)}
+                      className="h-9 flex-1 rounded-lg border border-slate-200 px-2.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newCashName.trim()) return;
+                        setCashCategories((l) => [
+                          ...l,
+                          { id: `cc-${Date.now()}`, type: newCashType, name: newCashName.trim() },
+                        ]);
+                        setNewCashName("");
+                      }}
+                      className="h-9 rounded-lg bg-slate-800 px-3 font-bold text-white"
+                    >
+                      Thêm
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      await upsertSetting(
+                        "cashflow.custom_categories",
+                        "Thanh toán",
+                        "Loại thu/chi sổ quỹ mở rộng",
+                        JSON.stringify(cashCategories),
+                        true,
+                      );
+                      setModal(null);
+                    }}
+                    className="h-9 w-full rounded-lg bg-[#0066cc] font-bold text-white"
+                  >
+                    Lưu loại thu/chi
+                  </button>
+                </>
+              )}
+
+              {modal === "cancel_reasons" && (
+                <>
+                  <div className="space-y-1.5">
+                    {cancelReasons.map((r, idx) => (
+                      <div key={r + idx} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-800">
+                        <span>{r}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCancelReasons((l) => l.filter((_, i) => i !== idx))}
