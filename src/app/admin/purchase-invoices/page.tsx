@@ -143,3 +143,69 @@ export default function AdminPurchaseInvoicesPage() {
           },
         }),
       });
+      if (!res.ok) throw new Error("Không thể lưu thông tin hóa đơn VAT đầu vào");
+      setEditing(null);
+      setNotice(`Đã cập nhật hóa đơn VAT đầu vào cho chứng từ ${editing.code}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi lưu VAT đầu vào");
+    } finally {
+      setSavingVat(false);
+    }
+  }
+
+  const columns: KiotColumnDef<PurchaseInvoiceDoc>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã chứng từ",
+        hideable: false,
+        render: (d) => (
+          <div>
+            <div className="font-mono font-bold text-[#0066cc]">{d.code}</div>
+            <div className="text-[10px] font-bold text-slate-500">{d.type}</div>
+          </div>
+        ),
+      },
+      {
+        key: "createdDate",
+        label: "Ngày chứng từ",
+        render: (d) => <span>{d.createdDate}</span>,
+      },
+      {
+        key: "supplier",
+        label: "Nhà cung cấp",
+        render: (d) => <span className="font-bold text-slate-900">{d.supplier || "NCC lẻ"}</span>,
+      },
+      {
+        key: "invoiceNo",
+        label: "Ký hiệu / Số HĐ VAT",
+        render: (d) =>
+          d.metadata?.invoiceNo ? (
+            <span className="font-mono text-xs font-bold text-emerald-700">
+              {d.metadata.invoiceSerial ? `${d.metadata.invoiceSerial} - ` : ""}
+              {d.metadata.invoiceNo}
+            </span>
+          ) : (
+            <span className="text-xs italic text-slate-400">Chưa nhập số HĐĐT</span>
+          ),
+      },
+      {
+        key: "totalAmount",
+        label: "Tổng tiền hàng",
+        align: "right",
+        render: (d) => <span className="font-bold tabular-nums">{formatVnd(d.totalAmount)}</span>,
+      },
+      {
+        key: "vatAmount",
+        label: "Thuế GTGT đầu vào",
+        align: "right",
+        render: (d) => {
+          const rate = toNumber(d.metadata?.vatRate, 8);
+          const vatAmt = Math.round((d.totalAmount * rate) / (100 + rate));
+          return (
+            <div className="tabular-nums">
+              <div className="font-bold text-[#0066cc]">{formatVnd(vatAmt)}</div>
+              <div className="text-[10px] text-slate-500">Thuế suất {rate}%</div>
+            </div>
+          );
