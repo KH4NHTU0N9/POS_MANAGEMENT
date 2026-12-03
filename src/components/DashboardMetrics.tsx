@@ -252,53 +252,90 @@ export function DashboardMetrics({
         />
       </div>
 
-      {/* Compact Secondary Strip: Biên lợi nhuận, Giá vốn & Sức khỏe vận hành */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        <KpiCard
-          compact
-          label="Lợi nhuận gộp"
-          value={formatVnd(safeGrossProfit)}
-          hint={grossMarginPct !== null ? `Biên LN: ${grossMarginPct.toFixed(1)}%` : "Chưa có doanh thu"}
-          icon={<TrendingUp size={18} />}
-          tone={safeGrossProfit < 0 ? "danger" : "positive"}
-          href="/admin/reports"
-        />
-        <KpiCard
-          compact
-          label="Giá vốn (COGS)"
-          value={formatVnd(safeCogs)}
-          hint={cogsPct !== null ? `Chiếm ${cogsPct.toFixed(1)}% doanh thu` : "Tính từ BOM"}
-          icon={<Package size={18} />}
-          tone="neutral"
-          href="/admin/reports"
-        />
-        <KpiCard
-          compact
-          label="Chênh lệch ca"
-          value={formatVnd(safeShiftVariance)}
-          hint={shiftHint}
-          icon={<Scale size={18} />}
-          tone={shiftTone}
-          href="/admin/audit?tab=shifts"
-        />
-        <KpiCard
-          compact
-          label="Kho & Hạn dùng"
-          value={`${safeLowStock} thiếu · ${safeNearExpiry} cận hạn`}
-          hint={safeLowStock + safeNearExpiry > 0 ? "Cần kiểm tra kho FEFO" : "Kho ở mức an toàn"}
-          icon={<AlertTriangle size={18} />}
-          tone={safeLowStock + safeNearExpiry > 0 ? "warning" : "positive"}
-          href="/admin/inventory"
-        />
-        <KpiCard
-          compact
-          label="Cảnh báo kiểm toán"
-          value={`${safeFraudAlerts.toLocaleString("vi-VN")} sự kiện`}
-          hint={safeFraudAlerts > 0 ? "Nhấn để rà soát bất thường" : "Không có bất thường"}
-          icon={<ShieldAlert size={18} />}
-          tone={safeFraudAlerts > 0 ? "danger" : "positive"}
-          href="/admin/audit"
-        />
+      {/* Compact Health Strip (replaces 5 heavy secondary cards — KiotViet FnB compact visual density) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-2xs">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Link
+            href="/admin/reports"
+            className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-[#0066cc]"
+          >
+            <TrendingUp
+              size={14}
+              className={safeGrossProfit < 0 ? "text-rose-600" : "text-emerald-600"}
+            />
+            <span className="text-slate-500">LN gộp:</span>
+            <strong className={safeGrossProfit < 0 ? "text-rose-700" : "text-emerald-700"}>
+              {formatVnd(safeGrossProfit)}
+            </strong>
+            {grossMarginPct !== null && (
+              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                {grossMarginPct.toFixed(1)}%
+              </span>
+            )}
+          </Link>
+
+          <Link
+            href="/admin/reports"
+            className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-[#0066cc]"
+          >
+            <Package size={14} className="text-slate-500" />
+            <span className="text-slate-500">Giá vốn:</span>
+            <strong className="text-slate-900">{formatVnd(safeCogs)}</strong>
+            {cogsPct !== null && (
+              <span className="text-[11px] text-slate-500">({cogsPct.toFixed(1)}%)</span>
+            )}
+          </Link>
+
+          <Link
+            href="/admin/audit?tab=shifts"
+            className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-[#0066cc]"
+            title={shiftHint}
+          >
+            <Scale
+              size={14}
+              className={shiftTone === "warning" ? "text-amber-600" : "text-emerald-600"}
+            />
+            <span className="text-slate-500">Chênh lệch ca:</span>
+            <strong className={shiftTone === "warning" ? "text-amber-800" : "text-emerald-700"}>
+              {formatVnd(safeShiftVariance)}
+            </strong>
+          </Link>
+
+          <Link
+            href="/admin/inventory"
+            className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-[#0066cc]"
+          >
+            <AlertTriangle
+              size={14}
+              className={safeLowStock + safeNearExpiry > 0 ? "text-amber-600" : "text-emerald-600"}
+            />
+            <span className="text-slate-500">Kho FEFO:</span>
+            <strong
+              className={
+                safeLowStock + safeNearExpiry > 0 ? "text-amber-800" : "text-emerald-700"
+              }
+            >
+              {safeLowStock} thiếu · {safeNearExpiry} cận hạn
+            </strong>
+          </Link>
+
+          <Link
+            href="/admin/audit"
+            className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-[#0066cc]"
+          >
+            <ShieldAlert
+              size={14}
+              className={safeFraudAlerts > 0 ? "text-rose-600" : "text-emerald-600"}
+            />
+            <span className="text-slate-500">Kiểm toán:</span>
+            <strong className={safeFraudAlerts > 0 ? "text-rose-700" : "text-emerald-700"}>
+              {safeFraudAlerts.toLocaleString("vi-VN")} cảnh báo
+            </strong>
+          </Link>
+        </div>
+        <span className="text-[11px] font-medium text-slate-400">
+          Bấm chỉ số để mở chi tiết
+        </span>
       </div>
     </section>
   );
