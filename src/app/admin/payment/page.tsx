@@ -335,3 +335,81 @@ export default function AdminPaymentPage() {
                   onChange={(e) =>
                     setVietQr((v) => ({ ...v, autoConfirmWebhook: e.target.checked }))
                   }
+                  className="h-4 w-4 accent-[#0066cc]"
+                />
+              </label>
+            </section>
+
+            {/* Gateways */}
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                <CreditCard size={17} className="text-[#0066cc]" />
+                <h2 className="text-sm font-black text-slate-900">
+                  2. Cổng thanh toán thẻ & ví điện tử
+                </h2>
+              </div>
+
+              <div className="space-y-2.5">
+                {gateways.map((gw, idx) => (
+                  <div
+                    key={gw.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={gw.enabled}
+                        onChange={(e) =>
+                          setGateways((list) =>
+                            list.map((g, i) => (i === idx ? { ...g, enabled: e.target.checked } : g)),
+                          )
+                        }
+                        className="h-4 w-4 accent-[#0066cc]"
+                      />
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">{gw.name}</div>
+                        <div className="text-[11px] text-slate-500">Phí giao dịch: {gw.feePct}%</div>
+                      </div>
+                    </div>
+                    <input
+                      value={gw.merchantId}
+                      onChange={(e) =>
+                        setGateways((list) =>
+                          list.map((g, i) => (i === idx ? { ...g, merchantId: e.target.value } : g)),
+                        )
+                      }
+                      placeholder="Merchant / Terminal ID"
+                      className="h-8 w-44 rounded border border-slate-300 px-2.5 font-mono text-xs font-semibold text-slate-800"
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          {/* Right: Live VietQR Card */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-xs font-black uppercase text-slate-700">
+                <QrCode size={15} className="text-[#0066cc]" />
+                Mã QR thử nghiệm
+              </span>
+              <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                <Smartphone size={12} /> Quét thử ngân hàng
+              </span>
+            </div>
+
+            <div className="mb-3">
+              <label className="block text-[11px] font-bold uppercase text-slate-500">
+                Số tiền thử (VNĐ)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={1000}
+                value={testAmount}
+                onChange={(e) => setTestAmount(Number(e.target.value))}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-black text-[#0066cc]"
+              />
+            </div>
+
