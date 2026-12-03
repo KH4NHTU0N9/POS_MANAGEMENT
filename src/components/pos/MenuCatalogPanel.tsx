@@ -368,29 +368,15 @@ export function MenuCatalogPanel({
                 >
                   {/* Dish Thumbnail */}
                   <div className="relative h-24 w-full shrink-0 overflow-hidden bg-slate-100">
-                    {product.imageUrl ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        src={product.imageUrl}
-                        alt={product.name}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div
-                        className={`flex h-full w-full items-center justify-center ${
-                          allSoldOut
-                            ? "bg-slate-200 text-slate-500"
-                            : "bg-gradient-to-br from-blue-50 to-slate-100 text-[#0066cc]"
-                        }`}
-                      >
-                        <ChefHat size={24} />
-                      </div>
-                    )}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={product.imageUrl}
+                      alt={product.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
                     <span className="absolute bottom-1.5 right-1.5 rounded-md bg-white/95 px-1.5 py-0.5 text-[11px] font-black text-[#0066cc] shadow-xs backdrop-blur-[2px]">
-                      {product.productType === "TIMED_SERVICE"
-                        ? `${formatVnd(product.hourlyRate ?? firstAvailable?.price ?? product.price ?? 0)}/giờ`
-                        : formatVnd(firstAvailable?.price ?? product.price ?? 0)}
+                      {unitPriceDisplay}
                     </span>
                     {product.productType === "TIMED_SERVICE" && (
                       <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-teal-600/95 px-1.5 py-0.5 text-[10px] font-black text-white shadow-xs">
@@ -401,7 +387,7 @@ export function MenuCatalogPanel({
                   </div>
 
                   <div className="flex flex-1 flex-col p-2.5">
-                    <div className="line-clamp-2 text-xs sm:text-sm font-bold text-slate-900">
+                    <div className={`line-clamp-2 font-bold text-slate-900 ${titleSizeCls}`}>
                       {product.name}
                     </div>
                     <div className="mt-0.5 text-[10px] font-semibold text-slate-500 truncate">
@@ -422,7 +408,6 @@ export function MenuCatalogPanel({
                       )}
                     </div>
 
-                    {/* Partial sold-out indicator */}
                     {someSoldOut && (
                       <span className="mt-1 inline-block w-fit rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-800">
                         Một số size đã hết
@@ -430,7 +415,6 @@ export function MenuCatalogPanel({
                     )}
                   </div>
 
-                  {/* Full Sold-Out (86) Disabled Overlay */}
                   {allSoldOut && (
                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-xl bg-slate-900/35">
                       <span className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-black uppercase tracking-wide text-white shadow-md">
@@ -439,7 +423,6 @@ export function MenuCatalogPanel({
                     </div>
                   )}
 
-                  {/* Quantity badge in draft cart */}
                   {qtyInCart > 0 && !allSoldOut && (
                     <span className="absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-emerald-600 px-1.5 text-xs font-black text-white shadow-md ring-2 ring-white">
                       {qtyInCart}
