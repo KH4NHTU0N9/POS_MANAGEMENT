@@ -3,6 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, FlaskConical, Printer, Wifi, X } from "lucide-react";
 import { formatVnd, toNumber } from "@/lib/format";
+import {
+  DEFAULT_PRINT_TEMPLATES,
+  type PrintTemplateConfig,
+} from "@/lib/print/templates";
 
 export type BillPrintMode = "BILL" | "KITCHEN_DOCKET" | "KITCHEN_VOID" | "TABLE_TRANSFER";
 export type BillPrintType = "PRE_BILL" | "RECEIPT" | "REPRINT" | "KITCHEN_VOID";
@@ -220,13 +224,18 @@ export function PrintBill({
   const [bridgeSandbox, setBridgeSandbox] = useState(true);
   const [bridgeJobs, setBridgeJobs] = useState<BridgeDispatchJob[]>([]);
   const [bridgePreviewOpen, setBridgePreviewOpen] = useState(false);
+  const [templates, setTemplates] = useState<PrintTemplateConfig[]>([...DEFAULT_PRINT_TEMPLATES]);
 
   useEffect(() => {
     let alive = true;
     fetch("/api/pos/printers", { credentials: "include" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((body: { printers?: ConfiguredPrinterInfo[] } | null) => {
-        if (!alive || !body || !Array.isArray(body.printers)) return;
+      .then((body: { printers?: ConfiguredPrinterInfo[]; templates?: PrintTemplateConfig[] } | null) => {
+        if (!alive || !body) return;
+        if (Array.isArray(body.templates) && body.templates.length > 0) {
+          setTemplates(body.templates);
+        }
+        if (!Array.isArray(body.printers)) return;
         setConfiguredPrinters(body.printers);
         const hasLiveHttpBridge = body.printers.some(
           (p) =>
@@ -331,7 +340,20 @@ export function PrintBill({
         ? Math.max(0, displayPaidAmount - displayTotal)
         : 0;
 
-  const vietQr = mode === "BILL" && !isPaid ? getVietQRConfig(displayTotal, safeOrderId) : null;
+  const activeTemplate =
+    templates.find((t) =>
+      mode === "KITCHEN_DOCKET" || mode === "KITCHEN_VOID"
+        ? t.code === "KITCHEN_K80"
+        : isPaid
+          ? t.code === "INVOICE_K80"
+          : t.code === "PRE_BILL_K80",
+    ) ?? templates[0];
+
+  const showQrOnBill = activeTemplate ? activeTemplate.showQrPayment : true;
+  const vietQr =
+    mode === "BILL" && !isPaid && showQrOnBill
+      ? getVietQRConfig(displayTotal, safeOrderId)
+      : null;
 
   const parsedDate = createdAt ? new Date(createdAt) : new Date(fallbackTimestamp);
   const validDate = Number.isNaN(parsedDate.getTime()) ? new Date(fallbackTimestamp) : parsedDate;
@@ -875,9 +897,11 @@ export function PrintBill({
               <>
                 <div className="receipt-center receipt-header" style={{ textAlign: "center", marginBottom: 8 }}>
                   <h1 className="receipt-bold" style={{ fontSize: 16, fontWeight: "bold", marginBottom: 2 }}>
-                    {branchName || "POSmangement"}
+                    {branchName || activeTemplate?.storeTitle || "POSmangement"}
                   </h1>
-                  <p style={{ fontSize: 11, color: "#333" }}>Hệ thống Quản lý Bán hàng F&amp;B</p>
+                  <p style={{ fontSize: 11, color: "#333" }}>
+                    {activeTemplate?.headerNote || "Hệ thống Quản lý Bán hàng F&B"}
+                  </p>
                 </div>
 
                 <div className="receipt-divider" style={{ borderTop: "1px dashed #000", margin: "8px 0" }} />
