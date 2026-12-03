@@ -93,6 +93,7 @@ export async function GET(request: Request) {
         subtotalAmount: Math.round(toNumber(r.subtotalAmount, 0)),
         taxAmount: Math.round(toNumber(r.taxAmount, 0)),
         totalAmount: Math.round(toNumber(r.totalAmount, 0)),
+        payloadXml: r.payloadXml ?? null,
         errorMessage: r.errorMessage,
         issuedAt: r.issuedAt ? r.issuedAt.toISOString() : null,
         createdAt: r.createdAt.toISOString(),
