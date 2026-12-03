@@ -5,18 +5,19 @@ import {
   AlertCircle,
   AlertTriangle,
   Banknote,
-  Download,
   HandCoins,
   Loader2,
   PlusCircle,
-  RefreshCw,
   RotateCcw,
-  Search,
   Wallet,
   X,
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
+import {
+  KiotWorkspaceLayout,
+  type KiotColumnDef,
+} from "@/components/admin/KiotWorkspaceLayout";
 import { buildCsv } from "@/lib/csv";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 
@@ -97,6 +98,12 @@ export default function CashflowPage() {
 
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"Tất cả" | CashType>("Tất cả");
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [showAllTime, setShowAllTime] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
 
   const [draft, setDraft] = useState({
     code: "",
@@ -233,9 +240,110 @@ export default function CashflowPage() {
           .toLowerCase()
           .includes(q);
       const byType = typeFilter === "Tất cả" || item.type === typeFilter;
-      return bySearch && byType;
+      const byCategory = categoryFilter === "ALL" || item.category === categoryFilter;
+      const byStatus =
+        statusFilter === "ALL" ||
+        (statusFilter === "ACTIVE" && item.status === "Hiệu lực" && !item.isReversed && !item.isReversal) ||
+        (statusFilter === "REVERSED" && (item.isReversed || item.isReversal || item.status === "Đã hủy"));
+      const byDate =
+        showAllTime ||
+        ((!fromDate || item.createdDate >= fromDate) && (!toDate || item.createdDate <= toDate));
+      return bySearch && byType && byCategory && byStatus && byDate;
     });
-  }, [entries, search, typeFilter]);
+  }, [categoryFilter, entries, fromDate, search, showAllTime, statusFilter, toDate, typeFilter]);
+
+  const activeFilterCount =
+    (typeFilter !== "Tất cả" ? 1 : 0) +
+    (categoryFilter !== "ALL" ? 1 : 0) +
+    (statusFilter !== "ALL" ? 1 : 0) +
+    (fromDate ? 1 : 0) +
+    (toDate ? 1 : 0);
+
+  const columns: KiotColumnDef<CashEntry>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã phiếu",
+        hideable: false,
+        render: (item) => (
+          <div className="font-mono text-xs font-bold text-slate-800">
+            <div>{item.code}</div>
+            {item.reversedByCode && (
+              <div className="text-[10px] font-bold text-amber-700">&rarr; {item.reversedByCode}</div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "createdDate",
+        label: "Thời gian",
+        render: (item) => <span className="text-slate-700">{item.createdDate || "—"}</span>,
+      },
+      {
+        key: "type",
+        label: "Loại",
+        render: (item) => (
+          <span
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${
+              item.type === "Thu" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
+            }`}
+          >
+            {item.type === "Thu" ? <HandCoins size={11} /> : <Banknote size={11} />}
+            {item.type}
+          </span>
+        ),
+      },
+      {
+        key: "category",
+        label: "Khoản mục",
+        render: (item) => <span className="font-semibold text-slate-800">{item.category}</span>,
+      },
+      {
+        key: "partner",
+        label: "Người nộp / nhận",
+        render: (item) => <span className="font-semibold text-slate-800">{item.partner}</span>,
+      },
+      {
+        key: "amount",
+        label: "Số tiền",
+        align: "right",
+        render: (item) => (
+          <span
+            className={`font-black tabular-nums ${
+              item.type === "Thu" ? "text-emerald-700" : "text-rose-700"
+            }`}
+          >
+            {item.type === "Thu" ? "+" : "-"}
+            {formatVnd(item.amount)}
+          </span>
+        ),
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (item) =>
+          item.isReversal ? (
+            <span className="inline-flex items-center gap-1 rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+              <RotateCcw size={10} />
+              Phiếu đảo {item.code.startsWith("REV-") ? item.code : `REV-${item.code}`}
+            </span>
+          ) : item.isReversed ? (
+            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+              Đã hoàn đảo
+            </span>
+          ) : item.status === "Đã hủy" ? (
+            <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+              Đã hủy
+            </span>
+          ) : (
+            <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+              Hiệu lực
+            </span>
+          ),
+      },
+    ],
+    [],
+  );
 
   const reversalAuditCount = useMemo(
     () => entries.filter((e) => e.isReversed || e.isReversal).length,
