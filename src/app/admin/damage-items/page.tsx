@@ -382,3 +382,68 @@ export default function AdminDamageItemsPage() {
             </div>
           </div>
         }
+        showAllTimeButton
+        onAllTimeFilter={() => {
+          setFromDate("");
+          setToDate("");
+        }}
+        activeFilterCount={(statusFilter !== "ALL" ? 1 : 0) + (fromDate ? 1 : 0) + (toDate ? 1 : 0)}
+        onResetFilters={() => {
+          setStatusFilter("ALL");
+          setFromDate("");
+          setToDate("");
+          setSearch("");
+        }}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Tìm mã phiếu hủy, lý do, kho..."
+        onRefresh={() => {
+          setRefreshing(true);
+          void loadData().finally(() => setRefreshing(false));
+        }}
+        refreshing={refreshing}
+        onCreate={openCreate}
+        createLabel="Xuất hủy"
+        onExportCsv={() => {
+          const csv = buildCsv(
+            ["Mã phiếu", "Ngày", "Lý do", "Kho", "Giá trị", "Trạng thái"],
+            filtered.map((d) => [d.code, d.createdDate, d.reason, d.warehouse, d.totalAmount, d.status]),
+          );
+          const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `xuat-huy-${getVnDateKey()}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        }}
+        columns={columns}
+        rows={filtered}
+        rowKey={(d) => d.id}
+        loading={loading}
+        emptyMessage="Chưa có phiếu xuất hủy nào."
+        onRowClick={(d) => setSelectedDoc(d)}
+        renderActions={(d) => (
+          <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+            {d.rawStatus !== "COMPLETED" && (
+              <>
+                <button
+                  type="button"
+                  disabled={busyId === d.id}
+                  onClick={() => void completeDoc(d)}
+                  className="rounded bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                >
+                  Duyệt hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === d.id}
+                  onClick={() => void deleteDoc(d)}
+                  className="rounded p-1.5 text-rose-500 hover:bg-rose-50"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </>
+            )}
+          </div>
+        )}
