@@ -74,3 +74,77 @@ export default function AdminDamageItemsPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const loadData = useCallback(
+    async (signal?: AbortSignal) => {
+      const [docRes, invRes] = await Promise.all([
+        fetch(withBranchParam("/api/admin/documents?type=WASTE"), { signal, cache: "no-store" }),
+        fetch(withBranchParam("/api/admin/inventory"), { signal, cache: "no-store" }),
+      ]);
+      if (!docRes.ok) throw new Error("Không thể tải danh sách phiếu xuất hủy");
+      const docData = (await docRes.json()) as { rows?: WasteDoc[] };
+      setDocs(docData.rows ?? []);
+
+      if (invRes.ok) {
+        const invData = (await invRes.json()) as {
+          items?: Array<{
+            id: string;
+            ingredient: string;
+            unit: string;
+            stockQuantity?: number;
+            stockBatches?: Array<{ unitCost?: number; remainingQty?: number }>;
+          }>;
+        };
+        setMaterials(
+          (invData.items ?? []).map((it) => ({
+            id: it.id,
+            name: it.ingredient,
+            unit: it.unit,
+            stockQty: toNumber(it.stockQuantity, 0),
+            unitCost: toNumber(
+              it.stockBatches?.find((b) => toNumber(b.remainingQty, 0) > 0)?.unitCost ??
+                it.stockBatches?.[0]?.unitCost ??
+                0,
+              0,
+            ),
+          })),
+        );
+      }
+    },
+    [withBranchParam],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+    void Promise.resolve().then(async () => {
+      if (!alive) return;
+      setLoading(true);
+      try {
+        await loadData(controller.signal);
+        if (alive) setError(null);
+      } catch (err) {
+        if (alive && !controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Lỗi tải phiếu xuất hủy");
+        }
+      } finally {
+        if (alive) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [effectiveBranchId, loadData]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return docs.filter((d) => {
+      if (statusFilter !== "ALL" && d.rawStatus !== statusFilter) return false;
+      if (fromDate && d.createdDate < fromDate) return false;
+      if (toDate && d.createdDate > toDate) return false;
+      if (!q) return true;
+      return `${d.code} ${d.reason} ${d.warehouse} ${d.auditor}`.toLowerCase().includes(q);
+    });
