@@ -588,3 +588,114 @@ export default function ReceptionPage() {
             ))}
           </div>
           <input
+            type="date"
+            aria-label="Chọn ngày đặt bàn"
+            value={selectedDate}
+            onChange={(e) => setSelectedDate(e.target.value)}
+            className="h-8 rounded-lg bg-white px-2 text-xs font-bold text-slate-900"
+          />
+          {authUser?.role === "ADMIN" && branches.length > 0 && (
+            <div className="hidden xl:flex h-8 items-center gap-1 rounded-lg bg-white/15 px-2 text-xs font-bold">
+              <Building2 size={13} />
+              <select
+                aria-label="Chọn chi nhánh"
+                value={effectiveBranchId}
+                onChange={(e) => setActiveBranchId(e.target.value)}
+                className="bg-transparent text-white focus:outline-none"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id} className="text-slate-900">
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* Right: View Switch + Create CTA */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex rounded-lg bg-white/15 p-0.5 text-[11px] font-bold">
+            <button
+              type="button"
+              aria-label="Theo lịch"
+              title="Theo lịch"
+              onClick={() => setViewMode("TIMELINE")}
+              className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 ${
+                viewMode === "TIMELINE" ? "bg-white text-[#0066cc]" : "text-white/90"
+              }`}
+            >
+              <CalendarDays size={13} />
+              <span className="hidden sm:inline">Theo lịch</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Theo danh sách"
+              title="Theo danh sách"
+              onClick={() => setViewMode("LIST")}
+              className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 ${
+                viewMode === "LIST" ? "bg-white text-[#0066cc]" : "text-white/90"
+              }`}
+            >
+              <List size={13} />
+              <span className="hidden sm:inline">Theo danh sách</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadWorkspace()}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25"
+            aria-label="Làm mới"
+          >
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+          </button>
+          <button
+            type="button"
+            aria-label="Thêm mới đặt bàn (F1)"
+            onClick={openCreateModal}
+            className="inline-flex h-8 items-center gap-1 rounded-lg bg-amber-400 px-2.5 sm:px-3 text-xs font-black text-slate-950 hover:bg-amber-300 shadow-xs"
+          >
+            <Plus size={14} />
+            <span className="hidden sm:inline">Thêm mới đặt bàn (F1)</span>
+            <span className="sm:hidden">Đặt bàn</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Banners */}
+      {(error || notice || lastSeatedTarget) && (
+        <div className="shrink-0 space-y-1.5 border-b border-slate-200 bg-white px-3 py-2">
+          {error && (
+            <div className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800">
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle size={14} /> {error}
+              </span>
+              <button type="button" onClick={() => setError(null)}>
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {notice && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 size={14} /> {notice}
+              </span>
+              <div className="flex items-center gap-2">
+                {lastSeatedTarget && (
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/pos?tableId=${encodeURIComponent(lastSeatedTarget.tableId)}`)}
+                    className="rounded-md bg-[#0066cc] px-2.5 py-1 text-[11px] font-black text-white hover:bg-[#0052a3]"
+                  >
+                    Mở {lastSeatedTarget.tableName} tại Thu ngân →
+                  </button>
+                )}
+                <button type="button" onClick={() => setNotice(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
