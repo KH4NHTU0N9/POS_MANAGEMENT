@@ -775,7 +775,7 @@ export async function POST(request: Request) {
     return Response.json(
       {
         error:
-          "Thiếu loại chứng từ (type: PO, GRN, TRANSFER, ADJUSTMENT, PURCHASE_RETURN, STOCKTAKE, WASTE hoặc INTERNAL_USE)",
+          "Thiếu loại chứng từ (type: PO, GRN, TRANSFER, ADJUSTMENT, PURCHASE_RETURN, STOCKTAKE, WASTE, INTERNAL_USE hoặc PRODUCTION)",
       },
       { status: 400 },
     );
@@ -852,10 +852,25 @@ export async function POST(request: Request) {
 
         const supplierText =
           normalizeNullableText(parsed.data.supplier) ?? supplierRecord?.name ?? null;
-        const createMeta: Record<string, unknown> = {};
+        const createMeta: Record<string, unknown> =
+          parsed.data.metadata && typeof parsed.data.metadata === "object"
+            ? { ...parsed.data.metadata }
+            : {};
         if (parsed.data.purpose) createMeta.purpose = parsed.data.purpose;
         if (parsed.data.recipient) createMeta.recipient = parsed.data.recipient;
         if (parsed.data.department) createMeta.department = parsed.data.department;
+        if (parsed.data.targetVariantId) createMeta.targetVariantId = parsed.data.targetVariantId;
+        if (parsed.data.targetProductName) {
+          createMeta.targetProductName = parsed.data.targetProductName;
+        }
+        if (parsed.data.targetQuantity !== undefined && parsed.data.targetQuantity !== null) {
+          createMeta.targetQuantity = parsed.data.targetQuantity;
+        }
+        if (parsed.data.invoiceNo) createMeta.invoiceNo = parsed.data.invoiceNo;
+        if (parsed.data.invoiceSerial) createMeta.invoiceSerial = parsed.data.invoiceSerial;
+        if (parsed.data.vatRate !== undefined && parsed.data.vatRate !== null) {
+          createMeta.vatRate = parsed.data.vatRate;
+        }
 
         let created = await tx.inventoryDocument.create({
           data: {
@@ -972,7 +987,8 @@ export async function POST(request: Request) {
             if (
               stockResult.applied &&
               (createdConsumptionType === DocumentType.WASTE ||
-                createdConsumptionType === DocumentType.INTERNAL_USE)
+                createdConsumptionType === DocumentType.INTERNAL_USE ||
+                createdConsumptionType === DocumentType.PRODUCTION)
             ) {
               const consumedTotal = roundMoney(
                 (stockResult.consumedLines ?? []).reduce(
@@ -1382,6 +1398,10 @@ export async function PATCH(request: Request) {
         const nextAuditor = normalizeNullableText(data.auditor);
         const mergedMeta = extractMetadataRecord(existing.metadata);
         let metaChanged = false;
+        if (data.metadata !== undefined && data.metadata !== null) {
+          Object.assign(mergedMeta, data.metadata);
+          metaChanged = true;
+        }
         if (data.purpose !== undefined) {
           if (data.purpose === null) delete mergedMeta.purpose;
           else mergedMeta.purpose = data.purpose;
@@ -1396,6 +1416,21 @@ export async function PATCH(request: Request) {
           if (data.department === null) delete mergedMeta.department;
           else mergedMeta.department = data.department;
           metaChanged = true;
+        }
+        for (const field of [
+          "targetVariantId",
+          "targetProductName",
+          "targetQuantity",
+          "invoiceNo",
+          "invoiceSerial",
+          "vatRate",
+        ] as const) {
+          const val = data[field];
+          if (val !== undefined) {
+            if (val === null) delete mergedMeta[field];
+            else mergedMeta[field] = val;
+            metaChanged = true;
+          }
         }
 
         let updated = await tx.inventoryDocument.update({
