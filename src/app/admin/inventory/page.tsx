@@ -986,75 +986,22 @@ export default function AdminInventoryPage() {
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <div>
-                    <label
-                      htmlFor="inv-qty"
-                      className="block text-xs font-bold uppercase tracking-wider text-slate-700"
-                    >
-                      Tồn kho <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      id="inv-qty"
-                      type="number"
-                      min={0}
-                      step="any"
-                      required
-                      value={stockQuantity}
-                      onChange={(event) => setStockQuantity(event.target.value)}
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                    />
+                    <div className="text-slate-500">Tổng tồn / Khả dụng</div>
+                    <div className="font-bold text-slate-900">
+                      {item.stockQuantity.toLocaleString("vi-VN")} /{" "}
+                      <span className="text-emerald-700">
+                        {item.usableQuantity.toLocaleString("vi-VN")} {item.unit}
+                      </span>
+                    </div>
                   </div>
                   <div>
-                    <label
-                      htmlFor="inv-unit"
-                      className="block text-xs font-bold uppercase tracking-wider text-slate-700"
-                    >
-                      Đơn vị <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      id="inv-unit"
-                      required
-                      value={unit}
-                      onChange={(event) => setUnit(event.target.value)}
-                      placeholder="g, ml, cái"
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="inv-min"
-                      className="block text-xs font-bold uppercase tracking-wider text-slate-700"
-                    >
-                      Ngưỡng tối thiểu
-                    </label>
-                    <input
-                      id="inv-min"
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={minThreshold}
-                      onChange={(event) => setMinThreshold(event.target.value)}
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="inv-cost"
-                      className="block text-xs font-bold uppercase tracking-wider text-slate-700"
-                    >
-                      Đơn giá (VND)
-                    </label>
-                    <input
-                      id="inv-cost"
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={unitCost}
-                      onChange={(event) => setUnitCost(event.target.value)}
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                    />
+                    <div className="text-slate-500">Ngưỡng tối thiểu / Hết hạn</div>
+                    <div className="font-bold text-slate-900">
+                      {item.minThreshold.toLocaleString("vi-VN")} {item.unit} ·{" "}
+                      <span className={item.expiredQuantity > 0 ? "text-rose-700" : "text-slate-500"}>
+                        {item.expiredQuantity.toLocaleString("vi-VN")} hết hạn
+                      </span>
+                    </div>
                   </div>
                 </div>
 
