@@ -741,17 +741,38 @@ export default function StocktakesPage() {
                         <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-slate-700">
                           {doc.lines.length || doc.itemCount}
                         </td>
-                        <td
-                          className={`whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums ${
-                            doc.variance < 0
-                              ? "text-rose-700"
-                              : doc.variance > 0
-                                ? "text-emerald-700"
-                                : "text-slate-600"
-                          }`}
-                        >
-                          {doc.variance > 0 ? "+" : ""}
-                          {doc.variance.toLocaleString("vi-VN")}
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums">
+                          {(() => {
+                            const inc = doc.lines.reduce(
+                              (sum, l) => sum + Math.max(0, l.varianceQty ?? 0),
+                              0,
+                            );
+                            const dec = doc.lines.reduce(
+                              (sum, l) => sum + Math.min(0, l.varianceQty ?? 0),
+                              0,
+                            );
+                            return (
+                              <div>
+                                <div
+                                  className={
+                                    doc.variance < 0
+                                      ? "text-rose-700"
+                                      : doc.variance > 0
+                                        ? "text-emerald-700"
+                                        : "text-slate-600"
+                                  }
+                                >
+                                  {doc.variance > 0 ? "+" : ""}
+                                  {doc.variance.toLocaleString("vi-VN")}
+                                </div>
+                                <div className="mt-0.5 text-[10px] font-semibold text-slate-500">
+                                  <span className="text-emerald-700">+{inc.toLocaleString("vi-VN")}</span>
+                                  {" / "}
+                                  <span className="text-rose-700">{dec.toLocaleString("vi-VN")}</span>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-slate-600">
                           {doc.createdDate}
