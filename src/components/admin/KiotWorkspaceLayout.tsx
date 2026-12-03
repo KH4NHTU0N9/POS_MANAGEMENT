@@ -158,16 +158,21 @@ export type KiotWorkspacePagination = {
 
 export type KiotWorkspaceLayoutProps<T = Record<string, unknown>> = {
   kpiStrip?: React.ReactNode;
+  summaryStrip?: React.ReactNode;
   alerts?: React.ReactNode;
   filters?: React.ReactNode;
   activeFilterCount?: number;
   onResetFilters?: () => void;
+  showAllTimeButton?: boolean;
+  onAllTimeFilter?: () => void;
   defaultSidebarOpen?: boolean;
+  defaultDensity?: "compact" | "comfortable";
   storageKey?: string;
 
   searchValue?: string;
   onSearchChange?: (value: string) => void;
   searchPlaceholder?: string;
+  advancedSearch?: React.ReactNode;
   toolbarLeft?: React.ReactNode;
 
   onRefresh?: () => void;
@@ -205,16 +210,21 @@ export type KiotWorkspaceLayoutProps<T = Record<string, unknown>> = {
 
 export function KiotWorkspaceLayout<T = Record<string, unknown>>({
   kpiStrip,
+  summaryStrip,
   alerts,
   filters,
   activeFilterCount = 0,
   onResetFilters,
+  showAllTimeButton = false,
+  onAllTimeFilter,
   defaultSidebarOpen = true,
+  defaultDensity = "compact",
   storageKey,
 
   searchValue,
   onSearchChange,
   searchPlaceholder = "Tìm kiếm...",
+  advancedSearch,
   toolbarLeft,
 
   onRefresh,
@@ -250,6 +260,8 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
   const [sidebarOpen, setSidebarOpen] = useState(defaultSidebarOpen);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [columnPickerOpen, setColumnPickerOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [density, setDensity] = useState<"compact" | "comfortable">(defaultDensity);
   const pickerRef = useRef<HTMLDivElement>(null);
 
   const { visibleKeys, toggleColumn, resetColumns, visibleColumns } = usePersistedColumns(
@@ -298,17 +310,25 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
     return String(idx);
   };
 
+  const cellPadClass = density === "compact" ? "px-3 py-2 text-xs sm:text-[13px]" : "px-4 py-3 text-sm";
+  const headPadClass = density === "compact" ? "px-3 py-2 text-[11px]" : "px-4 py-2.5 text-xs";
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {kpiStrip}
+      {summaryStrip && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs shadow-2xs">
+          {summaryStrip}
+        </div>
+      )}
       {alerts}
 
-      <div className="flex flex-col lg:flex-row items-start gap-4">
+      <div className="flex flex-col lg:flex-row items-start gap-3.5">
         {/* Desktop Collapsible Filter Sidebar */}
         {hasFilters && sidebarOpen && (
           <aside
             aria-label="Bộ lọc dữ liệu"
-            className="hidden lg:block w-64 xl:w-72 shrink-0 rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-4 sticky top-20"
+            className="hidden lg:block w-56 xl:w-60 shrink-0 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-3 sticky top-20"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2 text-sm font-black text-slate-900">
@@ -342,7 +362,16 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
                 </button>
               </div>
             </div>
-            <div className="space-y-3.5">{filters}</div>
+            <div className="space-y-3">{filters}</div>
+            {(showAllTimeButton || onAllTimeFilter) && (
+              <button
+                type="button"
+                onClick={onAllTimeFilter ?? onResetFilters}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc] transition"
+              >
+                Lọc toàn thời gian
+              </button>
+            )}
           </aside>
         )}
 
