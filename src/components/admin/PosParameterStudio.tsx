@@ -206,3 +206,103 @@ export function PosParameterStudio({
           comPort: "COM3",
         }),
       );
+    } else if (kind === "period_lock") {
+      setLockDate(rowMap.get("accounting.period_lock_date")?.value || getVnDateKey());
+    } else if (kind === "trial_reset") {
+      setResetConfirmText("");
+    }
+    setModal(kind);
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3">
+        <div>
+          <h2 className="text-sm font-black text-slate-900">
+            Trung tâm Thiết lập Cửa hàng (6 nhóm chuẩn KiotViet F&amp;B)
+          </h2>
+          <p className="text-[11px] font-medium text-slate-500">
+            Quản lý nhanh toàn bộ tham số vận hành, bếp, thu/chi, phụ phí, máy in và kết nối thiết bị
+          </p>
+        </div>
+      </div>
+
+      {errMsg && (
+        <div className="mx-4 mt-3 flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+          <span>{errMsg}</span>
+          <button type="button" onClick={() => setErrMsg(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-12">
+        {/* Left 6-group menu */}
+        <aside className="border-b border-slate-200 bg-slate-50/50 p-2 md:col-span-4 md:border-b-0 md:border-r lg:col-span-3">
+          <div className="flex gap-1 overflow-x-auto md:flex-col">
+            {GROUPS.map((grp) => {
+              const active = activeGroup === grp.id;
+              return (
+                <button
+                  key={grp.id}
+                  type="button"
+                  onClick={() => setActiveGroup(grp.id)}
+                  className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition ${
+                    active
+                      ? "bg-[#0066cc] text-white shadow-sm"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <span className={active ? "text-white" : "text-slate-500"}>{grp.icon}</span>
+                  <div>
+                    <div className="text-xs font-bold leading-tight">{grp.label}</div>
+                    <div className={`hidden text-[10px] md:block ${active ? "text-blue-100" : "text-slate-500"}`}>
+                      {grp.desc}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Right interactive controls */}
+        <div className="p-4 md:col-span-8 lg:col-span-9">
+          {activeGroup === "store" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                    <ImageIcon size={15} className="text-[#0066cc]" /> Slide Màn hình phụ (/display)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openModal("display_slides")}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-bold text-[#0066cc]"
+                  >
+                    <Pencil size={12} /> Tùy chỉnh
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Cấu hình banner & ảnh xoay vòng hiển thị khi màn hình phụ ở trạng thái chờ.
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                    <Scale size={15} className="text-[#0066cc]" /> Kết nối cân điện tử
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openModal("scale_config")}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-bold text-[#0066cc]"
+                  >
+                    <Pencil size={12} /> Cấu hình
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Đọc mã vạch trọng lượng cho món tính ký (hải sản, buffet cân nặng).
+                </p>
+              </div>
+
