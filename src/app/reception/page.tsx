@@ -1509,3 +1509,75 @@ export default function ReceptionPage() {
         </div>
       )}
 
+      {/* Print Confirmation Ticket Modal */}
+      {printTicket && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/60 p-4 print:bg-white print:p-0">
+          <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-2xl print:shadow-none">
+            <div className="text-center border-b border-dashed border-slate-300 pb-3">
+              <div className="text-xs font-black uppercase text-[#0066cc]">PHIẾU XÁC NHẬN ĐẶT BÀN</div>
+              <div className="mt-1 font-mono text-base font-black">{printTicket.code}</div>
+            </div>
+            <div className="space-y-1.5 py-3 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Khách hàng:</span>
+                <span className="font-bold">{printTicket.customerName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">SĐT:</span>
+                <span className="font-mono font-bold">{printTicket.customerPhone}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Giờ đến:</span>
+                <span className="font-bold">
+                  {formatHm(printTicket.reservedAt)} ({selectedDate})
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Số khách:</span>
+                <span className="font-bold">
+                  {printTicket.adultsCount ?? printTicket.guestCount} Lớn · {printTicket.childrenCount ?? 0} Trẻ em
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Bàn xếp:</span>
+                <span className="font-bold">{printTicket.table?.name ?? "Chờ xếp"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Đặt cọc:</span>
+                <span className="font-black text-emerald-700">{formatVnd(printTicket.depositAmount)}</span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3 print:hidden">
+              <button
+                type="button"
+                onClick={() => setPrintTicket(null)}
+                className="h-8 rounded border border-slate-300 px-3 text-xs font-bold"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="h-8 rounded bg-[#0066cc] px-3 text-xs font-bold text-white"
+              >
+                In ngay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <PosLoginModal
+        open={authRequired}
+        canDismiss={false}
+        branches={branches}
+        defaultBranchId={activeBranchId}
+        onClose={() => {}}
+        onLoginSuccess={async () => {
+          setAuthRequired(false);
+          await loadWorkspace();
+        }}
+      />
+    </div>
+  );
+}
