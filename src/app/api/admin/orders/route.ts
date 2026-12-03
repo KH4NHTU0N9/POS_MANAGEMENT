@@ -78,3 +78,74 @@ export async function GET(request: Request) {
       orderBy: { createdAt: "desc" },
       take: 150,
     });
+
+    return Response.json({
+      orders: orders.map((o) => ({
+        id: o.id,
+        code: `HD-${o.id.slice(0, 8).toUpperCase()}`,
+        externalOrderCode: o.externalOrderCode,
+        orderSource: o.orderSource,
+        channel: o.channel,
+        status: o.status,
+        paymentStatus: o.paymentStatus as PayStatus,
+        tableName: o.table?.name ?? null,
+        customerName: o.customer?.name ?? "Khách lẻ",
+        customerPhone: o.customerPhone ?? o.customer?.phone ?? null,
+        customerAddress: o.customerAddress ?? null,
+        deliveryPartnerName: o.deliveryPartner?.name ?? null,
+        deliveryFee: o.deliveryFee,
+        totalAmount: Math.round(toNumber(o.totalAmount, 0)),
+        note: o.note ?? null,
+        createdAt: o.createdAt.toISOString(),
+        items: o.items.map((it) => ({
+          id: it.id,
+          name: it.variant.name
+            ? `${it.variant.product.name} (${it.variant.name})`
+            : it.variant.product.name,
+          quantity: toNumber(it.quantity, 1),
+          unitPrice: Math.round(toNumber(it.unitPrice, 0)),
+        })),
+      })),
+    });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.orders.GET");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const guard = await requirePermission("order.write", { channel: "ADMIN" });
+  if (!guard.ok) return guard.response;
+
+  const parsed = await parseJsonBody(request, PatchOrderSchema);
+  if (!parsed.ok) return parsed.response;
+
+  try {
+    const existing = await prisma.order.findUnique({
+      where: { id: parsed.data.id },
+      select: { id: true, branchId: true, status: true },
+    });
+    if (!existing) {
+      return Response.json({ error: "Không tìm thấy đơn hàng" }, { status: 404 });
+    }
+    if (guard.auth.branchId && existing.branchId !== guard.auth.branchId) {
+      return Response.json({ error: "Branch access denied" }, { status: 403 });
+    }
+
+    const updated = await prisma.order.update({
+      where: { id: existing.id },
+      data: { status: parsed.data.status },
+      select: { id: true, status: true },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        branchId: existing.branchId,
+        userId: guard.auth.userId,
+        action: "order.status_update",
+        entity: "Order",
+        entityId: existing.id,
+        oldValue: toAuditJson({ status: existing.status }),
+        newValue: toAuditJson({ status: updated.status }),
+        ipAddress: getClientIp(request),
+      },
+    });
