@@ -659,20 +659,151 @@ export default function AdminSuppliersPage() {
       title="Nhà cung cấp & Công nợ"
       subtitle="Quản lý danh mục nhà cung cấp, tổng nhập, tổng trả và công nợ phải trả (TK 331)."
     >
-      <div className="space-y-4">
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle size={18} className="shrink-0" />
-              <span>{error}</span>
+      <KiotWorkspaceLayout<SupplierDto>
+        storageKey="admin_suppliers"
+        defaultDensity="compact"
+        summaryStrip={
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <span>
+                <span className="text-slate-500">Tổng nhà cung cấp:</span>{" "}
+                <strong className="text-slate-900">{kpis.totalSuppliers}</strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Đang hoạt động:</span>{" "}
+                <strong className="text-emerald-700">{kpis.activeSuppliers}</strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Tổng nợ phải trả (TK 331):</span>{" "}
+                <strong className={kpis.totalDebt > 0 ? "text-rose-700" : "text-slate-900"}>
+                  {formatVnd(kpis.totalDebt)}
+                </strong>
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              className="rounded p-1 text-rose-700 hover:bg-rose-100"
+            <span className="text-[11px] text-slate-500">
+              Bấm dòng NCC để xem lịch sử phiếu chi trả nợ
+            </span>
+          </div>
+        }
+        alerts={
+          <>
+            {error && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle size={16} className="shrink-0" />
+                  <span>{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  className="rounded p-1 text-rose-700 hover:bg-rose-100"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div
+                role="status"
+                className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-[#0066cc]"
+              >
+                <span>{notice}</span>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  className="rounded p-1 text-[#0066cc] hover:bg-blue-100"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+          </>
+        }
+        filters={
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                Công nợ &amp; Hoạt động
+              </label>
+              <div className="space-y-1">
+                {(
+                  [
+                    { id: "ALL", label: "Tất cả" },
+                    { id: "DEBT", label: "Còn công nợ" },
+                    { id: "ACTIVE", label: "Đang hoạt động" },
+                    { id: "INACTIVE", label: "Ngừng giao dịch" },
+                  ] as const
+                ).map((tab) => {
+                  const active = filterMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilterMode(tab.id)}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                        active
+                          ? "bg-[#0066cc] text-white"
+                          : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="tabular-nums opacity-85">{filterCounts[tab.id]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Phạm vi quản lý</label>
+              <select
+                value={scopeFilter}
+                onChange={(e) => setScopeFilter(e.target.value as "ALL" | "HQ" | "BRANCH")}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+              >
+                <option value="ALL">Toàn bộ NCC</option>
+                <option value="HQ">Nhà cung cấp toàn chuỗi (HQ)</option>
+                <option value="BRANCH">Nhà cung cấp riêng chi nhánh</option>
+              </select>
+            </div>
+          </div>
+        }
+        activeFilterCount={(filterMode !== "ALL" ? 1 : 0) + (scopeFilter !== "ALL" ? 1 : 0)}
+        onResetFilters={() => {
+          setFilterMode("ALL");
+          setScopeFilter("ALL");
+          setSearch("");
+        }}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Tìm mã NCC, tên nhà cung cấp, SĐT, email, MST..."
+        advancedSearch={
+          <div className="text-xs text-slate-500">
+            Hỗ trợ tìm nhanh theo Mã NCC, Tên nhà cung cấp, Số điện thoại hoặc Mã số thuế.
+          </div>
+        }
+        onRefresh={() => void reloadSuppliers()}
+        refreshing={refreshing}
+        onCreate={openCreateModal}
+        createLabel="Thêm nhà cung cấp"
+        onImportExcel={() => setImportOpen(true)}
+        onExportExcel={() => void exportSuppliersExcel()}
+        onExportCsv={exportCsv}
+        columns={supplierColumns}
+        rows={displayedSuppliers}
+        rowKey={(s) => s.id}
+        loading={loading}
+        emptyMessage="Chưa có nhà cung cấp nào khớp bộ lọc."
+        onRowClick={(s) => setSelectedSupplier(s)}
+        renderActions={(s) => {
+          const canEditOrDelete = isHqAdmin || s.branchId !== null;
+          return (
+            <div
+              className="flex items-center justify-end gap-1"
+              onClick={(e) => e.stopPropagation()}
             >
               <X size={16} />
             </button>
