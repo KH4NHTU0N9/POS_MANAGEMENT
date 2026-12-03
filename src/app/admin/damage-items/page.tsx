@@ -148,3 +148,75 @@ export default function AdminDamageItemsPage() {
       if (!q) return true;
       return `${d.code} ${d.reason} ${d.warehouse} ${d.auditor}`.toLowerCase().includes(q);
     });
+  }, [docs, fromDate, search, statusFilter, toDate]);
+
+  function openCreate() {
+    const first = materials[0];
+    setCode(`XH${getVnDateKey().replace(/-/g, "").slice(2)}-${Math.floor(1000 + Math.random() * 9000)}`);
+    setWarehouse("Kho trung tâm");
+    setReason("Hàng hư hỏng / Quá hạn FEFO");
+    setCreatedDate(getVnDateKey());
+    setLines(
+      first
+        ? [{ key: `w-${Date.now()}`, materialId: first.id, quantity: "1", unitCost: String(first.unitCost) }]
+        : [],
+    );
+    setFormError(null);
+    setCreateOpen(true);
+  }
+
+  async function submitDoc(status: "DRAFT" | "COMPLETED") {
+    setFormError(null);
+    const prepared = lines
+      .filter((l) => l.materialId && Number(l.quantity) > 0)
+      .map((l) => ({
+        materialId: l.materialId,
+        quantity: Number(l.quantity),
+        unitCost: Math.max(0, Number(l.unitCost) || 0),
+      }));
+    if (!code.trim() || prepared.length === 0) {
+      setFormError("Vui lòng nhập mã phiếu và chọn ít nhất 1 nguyên liệu hư hỏng.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/documents"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "WASTE",
+          code: code.trim(),
+          warehouse,
+          reason: reason.trim() || "Xuất hủy hàng hóa",
+          auditor: user?.name ?? null,
+          createdDate,
+          status,
+          lines: prepared,
+        }),
+      });
+      if (!res.ok) {
+        const b = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(b.error || "Không thể tạo phiếu xuất hủy");
+      }
+      setCreateOpen(false);
+      setNotice(
+        status === "COMPLETED"
+          ? `Đã hoàn thành phiếu xuất hủy ${code.trim()} (hạch toán TK 811 / Có TK 152).`
+          : `Đã lưu phiếu tạm ${code.trim()}.`,
+      );
+      await loadData();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Lỗi lưu phiếu xuất hủy");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function completeDoc(doc: WasteDoc) {
+    setBusyId(doc.id);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/documents"), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: doc.id, type: "WASTE", status: "COMPLETED" }),
+      });
