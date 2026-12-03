@@ -758,7 +758,13 @@ export default function EnterpriseDashboard() {
                 <div className="space-y-2">
                   {!hasChartActivity && (
                     <div className="rounded-md bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
-                      Chưa phát sinh {chartMode === "revenue" ? "doanh thu đã thu" : "đơn hàng"} trong giai đoạn này.
+                      Chưa phát sinh{" "}
+                      {chartMode === "revenue"
+                        ? "doanh thu đã thu"
+                        : chartMode === "guests"
+                          ? "lượt khách"
+                          : "đơn hàng"}{" "}
+                      trong giai đoạn này.
                     </div>
                   )}
                   <div className="h-[320px] w-full min-w-0">
@@ -939,24 +945,46 @@ export default function EnterpriseDashboard() {
             </div>
           </div>
 
-          {/* ROW 3: Hiệu quả thực đơn (Top 10) + Tình trạng hủy món */}
+          {/* ROW 3: Hiệu quả thực đơn (Top 10 / Nhóm hàng / Loại món) + Tình trạng hủy món */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.45fr_1fr]">
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="mb-3 flex items-center justify-between">
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <UtensilsCrossed size={18} className="text-[#0066cc]" />
                   <div>
                     <h2 className="text-base font-black text-slate-900">
-                      Hiệu quả thực đơn (Top 10 món bán chạy &amp; Biên lợi nhuận)
+                      Hiệu quả thực đơn
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Ước tính giá vốn theo công thức BOM &amp; lô nhập FEFO
+                      Giá vốn BOM · TB/món: <b>{formatVnd(menuAverages.avgPerItem)}</b> · TB đồ ăn:{" "}
+                      <b>{formatVnd(menuAverages.avgPerFood)}</b> · TB đồ uống:{" "}
+                      <b>{formatVnd(menuAverages.avgPerDrink)}</b>
                     </p>
                   </div>
                 </div>
-                <Link href="/admin/reports" className="text-xs font-bold text-[#0066cc] hover:underline">
-                  Xem chi tiết
-                </Link>
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { id: "items" as const, label: "Top 10 món" },
+                    { id: "groups" as const, label: "Theo nhóm" },
+                    { id: "types" as const, label: "Theo loại" },
+                  ].map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setMenuViewMode(mode.id)}
+                      className={`h-7 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                        menuViewMode === mode.id
+                          ? "bg-[#0066cc] text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                  <Link href="/admin/reports" className="ml-1 text-xs font-bold text-[#0066cc] hover:underline">
+                    Chi tiết
+                  </Link>
+                </div>
               </div>
 
               {(stats?.topProducts?.length ?? 0) === 0 ? (
