@@ -651,14 +651,14 @@ export default function InvoicesPage() {
               role="tab"
               aria-selected={tab === "transactions"}
               onClick={() => setTab("transactions")}
-              className={`h-9 rounded-lg px-3.5 text-xs font-black transition-colors ${
+              className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors ${
                 tab === "transactions"
                   ? "bg-[#0066cc] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  : "text-slate-700 hover:bg-slate-100"
               }`}
             >
-              <span className="inline-flex items-center gap-2">
-                <ReceiptText size={14} /> Giao dịch
+              <span className="inline-flex items-center gap-1.5">
+                <ReceiptText size={14} /> Giao dịch hóa đơn
               </span>
             </button>
             <button
@@ -666,14 +666,12 @@ export default function InvoicesPage() {
               role="tab"
               aria-selected={tab === "tax"}
               onClick={() => setTab("tax")}
-              className={`h-9 rounded-lg px-3.5 text-xs font-black transition-colors ${
-                tab === "tax"
-                  ? "bg-[#0066cc] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors ${
+                tab === "tax" ? "bg-[#0066cc] text-white" : "text-slate-700 hover:bg-slate-100"
               }`}
             >
-              <span className="inline-flex items-center gap-2">
-                <PercentCircle size={14} /> Thuế
+              <span className="inline-flex items-center gap-1.5">
+                <PercentCircle size={14} /> Biểu thuế ({taxProfiles.length})
               </span>
             </button>
             <button
@@ -681,47 +679,91 @@ export default function InvoicesPage() {
               role="tab"
               aria-selected={tab === "ledger"}
               onClick={() => setTab("ledger")}
-              className={`h-9 rounded-lg px-3.5 text-xs font-black transition-colors ${
-                tab === "ledger"
-                  ? "bg-[#0066cc] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors ${
+                tab === "ledger" ? "bg-[#0066cc] text-white" : "text-slate-700 hover:bg-slate-100"
               }`}
             >
-              <span className="inline-flex items-center gap-2">
-                <FileDigit size={14} /> Kế toán ({ledger.length})
+              <span className="inline-flex items-center gap-1.5">
+                <FileDigit size={14} /> Sổ kế toán ({ledger.length})
               </span>
             </button>
           </div>
         </div>
 
         {tab === "transactions" && (
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-200 p-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[1.6fr_1fr_1fr_auto_auto]">
-                <div className="relative">
-                  <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(event) => {
-                      setSearch(event.target.value);
-                      setPage(1);
-                    }}
-                    placeholder="Tìm mã HĐ (HD-...), bàn, tên hoặc SĐT khách..."
-                    aria-label="Tìm kiếm hóa đơn"
-                    className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
-                  />
+          <KiotWorkspaceLayout<Invoice>
+            storageKey="admin_invoices"
+            defaultDensity="compact"
+            summaryStrip={
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <span>
+                    <span className="text-slate-500">Tổng giao dịch:</span>{" "}
+                    <strong className="text-slate-900">{total.toLocaleString("vi-VN")}</strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">Thuế đầu ra:</span>{" "}
+                    <strong className="text-[#0066cc]">{formatVnd(taxSummary)}</strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">Công nợ phải thu:</span>{" "}
+                    <strong className="text-amber-700">{formatVnd(receivable)}</strong>
+                  </span>
                 </div>
-                <select
-                  value={statusFilter}
-                  aria-label="Lọc trạng thái hóa đơn"
-                  onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
-                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                <span className="text-[11px] font-semibold text-[#0066cc]">{notice}</span>
+              </div>
+            }
+            alerts={
+              error ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800"
                 >
-                  {(["Tất cả", "Đã thanh toán", "Trả một phần", "Chưa thanh toán", "Đã hủy"] as const).map(
-                    (item) => (
-                      <option key={item} value={item}>
-                        {item}
+                  <div className="flex items-center gap-2">
+                    <AlertCircle size={16} className="shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleRefresh()}
+                    className="rounded-md bg-rose-700 px-3 py-1 text-xs font-bold text-white hover:bg-rose-800"
+                  >
+                    Thử lại
+                  </button>
+                </div>
+              ) : null
+            }
+            filters={
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái</label>
+                  <select
+                    value={statusFilter}
+                    aria-label="Lọc trạng thái hóa đơn"
+                    onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                  >
+                    {(["Tất cả", "Đã thanh toán", "Trả một phần", "Chưa thanh toán", "Đã hủy"] as const).map(
+                      (item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Phương thức TT</label>
+                  <select
+                    value={methodFilter}
+                    aria-label="Lọc phương thức thanh toán"
+                    onChange={(event) => setMethodFilter(event.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                  >
+                    <option value="ALL">Mọi phương thức</option>
+                    {Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
                       </option>
                     ),
                   )}
