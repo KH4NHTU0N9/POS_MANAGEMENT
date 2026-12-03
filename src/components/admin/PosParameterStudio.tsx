@@ -403,3 +403,100 @@ export function PosParameterStudio({
                     />
                   </label>
                 );
+              })}
+            </div>
+          )}
+
+          {activeGroup === "table_pos" && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-slate-200 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                      <ChefHat size={15} className="text-[#0066cc]" /> Khu vực chế biến bếp
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openModal("processing_sectors")}
+                      className="inline-flex h-7 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-bold text-[#0066cc]"
+                    >
+                      Thiết lập
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Định tuyến món in về Bếp Nóng, Bếp Lạnh hay Quầy Bar.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-slate-900">Lý do hủy món</span>
+                    <button
+                      type="button"
+                      onClick={() => openModal("cancel_reasons")}
+                      className="inline-flex h-7 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-bold text-[#0066cc]"
+                    >
+                      Quản lý danh mục
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Bắt buộc thu ngân chọn lý do khi hủy món đã báo bếp KDS.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-slate-900">Phí thu khác (Surcharge)</span>
+                    <button
+                      type="button"
+                      onClick={() => openModal("surcharge")}
+                      className="inline-flex h-7 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-bold text-[#0066cc]"
+                    >
+                      Danh sách phí
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Phí phục vụ %, phụ thu phòng VIP, phụ thu mang đồ uống ngoài.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                      <Printer size={15} className="text-[#0066cc]" /> Mẫu in hóa đơn & Máy in
+                    </span>
+                    <div className="flex gap-1.5">
+                      <Link
+                        href="/admin/settings/print-templates"
+                        className="rounded border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        Mẫu K80/A4
+                      </Link>
+                      <Link
+                        href="/admin/settings/printers"
+                        className="rounded border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        Máy in
+                      </Link>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Cấu hình khổ giấy 80mm, A4, logo & phiếu chế biến từng trạm.
+                  </p>
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 p-3 text-xs font-bold text-slate-800">
+                <span>Tự động mở Thực đơn sau khi Thu ngân chọn bàn trên POS</span>
+                <input
+                  type="checkbox"
+                  checked={getBool("pos.auto_open_menu_on_table_click", true)}
+                  onChange={(e) =>
+                    void upsertSetting(
+                      "pos.auto_open_menu_on_table_click",
+                      "Bán hàng",
+                      "Tự động mở thực đơn khi chọn bàn trên POS",
+                      String(e.target.checked),
+                      e.target.checked,
+                    )
+                  }
