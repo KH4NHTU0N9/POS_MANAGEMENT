@@ -966,51 +966,14 @@ export default function CustomersPage() {
       title="Khách hàng"
       subtitle="Quản lý hồ sơ khách hàng, phân hạng Loyalty, giá trị quy đổi điểm và thu hồi công nợ có hạch toán sổ quỹ."
     >
-      <div className="space-y-5">
-        {loadError && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle size={18} className="shrink-0" />
-              <span>{loadError}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleRefresh()}
-              className="rounded-md bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800"
-            >
-              Thử lại
-            </button>
-          </div>
-        )}
-
-        {notice && !loadError && (
-          <div
-            role="status"
-            className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-[#0066cc]"
-          >
-            <span>{notice}</span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              aria-label="Đóng thông báo"
-              className="rounded p-1 text-[#0066cc] hover:bg-blue-100"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        )}
-
-        {/* Debt Alerts Banner */}
+      <div className="space-y-3">
         {(debtAlertSummary.overLimitCount > 0 ||
           debtAlertSummary.overdueCount > 0 ||
           debtAlertSummary.dueSoonCount > 0) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
             <div className="flex flex-wrap items-center gap-2">
-              <AlertTriangle size={16} className="shrink-0 text-amber-600" />
-              <span className="font-black">Cảnh báo công nợ khách hàng:</span>
+              <AlertTriangle size={15} className="shrink-0 text-amber-600" />
+              <span className="font-black">Cảnh báo công nợ:</span>
               {debtAlertSummary.overLimitCount > 0 && (
                 <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
                   {debtAlertSummary.overLimitCount} vượt hạn mức
@@ -1023,7 +986,7 @@ export default function CustomersPage() {
               )}
               {debtAlertSummary.dueSoonCount > 0 && (
                 <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[11px] font-bold text-amber-900">
-                  {debtAlertSummary.dueSoonCount} sắp đến hạn (≤ 7 ngày)
+                  {debtAlertSummary.dueSoonCount} sắp đến hạn (&le; 7 ngày)
                 </span>
               )}
             </div>
@@ -1037,74 +1000,39 @@ export default function CustomersPage() {
           </div>
         )}
 
-        {/* Active Loyalty Policy Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-purple-200 bg-gradient-to-r from-purple-50/80 via-white to-amber-50/80 px-4 py-2.5 text-xs font-semibold text-slate-700">
-          <div className="flex flex-wrap items-center gap-2">
-            <Sparkles size={15} className="shrink-0 text-purple-600" />
-            <span className="font-black text-purple-900">Chính sách tích điểm chi nhánh:</span>
-            <span>
-              Tích <strong>1 điểm / {formatVnd(loyaltyConfig.earnVndPerPoint)}</strong>
-            </span>
-            <span className="text-slate-300">·</span>
-            <span>
-              Quy đổi <strong>1 điểm = {formatVnd(redeemRate)}</strong> (tối đa{" "}
-              <strong>{loyaltyConfig.maxRedeemPct}%</strong> hóa đơn)
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-600">
-            {loyaltyConfig.tierRules.map((rule) => (
-              <span
-                key={rule.name}
-                className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200"
-              >
-                {rule.name}: ≥ {formatShortThreshold(rule.minSpent)}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* 4 KPI Cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Tổng khách hàng
-            </div>
-            <div className="mt-2 text-2xl font-black text-slate-900">
-              {displaySummary.totalCount.toLocaleString("vi-VN")}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-500">
-              {isTierFiltered ? `Đang lọc hạng: ${tierFilter}` : "Toàn bộ khách hàng chi nhánh"}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-purple-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                Khách VIP / Vàng
-              </span>
-              <Crown size={15} className="text-purple-600" />
-            </div>
-            <div className="mt-2 text-2xl font-black text-purple-800">
-              {vipGoldStats.vipGoldCount.toLocaleString("vi-VN")}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-600">
-              <span className="font-bold text-purple-700">{vipGoldStats.vipCount} VIP</span> ·{" "}
-              <span className="font-bold text-amber-700">{vipGoldStats.goldCount} Vàng</span>
-              {vipGoldStats.isPartialPage ? " (trang hiện tại)" : ""}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Tổng điểm đang lưu hành
-            </div>
-            <div className="mt-2 text-2xl font-black text-[#0066cc]">
-              {displaySummary.totalPoints.toLocaleString("vi-VN")} điểm
-            </div>
-            <div className="mt-1 text-xs font-bold text-emerald-700">
-              ≈ {formatVnd(displaySummary.totalPoints * redeemRate)}{" "}
-              <span className="font-semibold text-slate-500">
-                ({formatVnd(redeemRate)}/điểm)
+        <KiotWorkspaceLayout<CustomerRow>
+          storageKey="admin_customers"
+          defaultDensity="compact"
+          summaryStrip={
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <span>
+                  <span className="text-slate-500">Tổng khách:</span>{" "}
+                  <strong className="text-slate-900">
+                    {displaySummary.totalCount.toLocaleString("vi-VN")}
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">VIP / Vàng:</span>{" "}
+                  <strong className="text-purple-700">
+                    {vipGoldStats.vipCount} VIP · {vipGoldStats.goldCount} Vàng
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">Điểm lưu hành:</span>{" "}
+                  <strong className="text-[#0066cc]">
+                    {displaySummary.totalPoints.toLocaleString("vi-VN")} (~
+                    {formatVnd(displaySummary.totalPoints * redeemRate)})
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">Nợ phải thu (TK 131):</span>{" "}
+                  <strong className="text-amber-700">{formatVnd(displaySummary.totalDebt)}</strong>
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-800">
+                <Sparkles size={12} /> 1đ/{formatShortThreshold(loyaltyConfig.earnVndPerPoint)} · Đổi{" "}
+                {formatVnd(redeemRate)}/đ
               </span>
             </div>
           </div>
