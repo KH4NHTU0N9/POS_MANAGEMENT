@@ -797,3 +797,110 @@ export default function ReceptionPage() {
           </div>
         </aside>
 
+        {/* Main Panel: TIMELINE or LIST */}
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
+          {/* Zone pills strip */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {zones.map((z) => (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => setZoneFilter(z)}
+                  className={`h-7 rounded-md px-2.5 text-[11px] font-bold ${
+                    zoneFilter === z
+                      ? "bg-[#0066cc] text-white"
+                      : "border border-slate-200 bg-white text-slate-700 hover:border-blue-300"
+                  }`}
+                >
+                  {z === "ALL" ? `Tất cả phòng/bàn (${tables.length})` : z}
+                </button>
+              ))}
+            </div>
+            <div className="hidden sm:flex items-center gap-3 text-[11px] font-bold text-slate-600">
+              <span className="flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Chờ XN
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-blue-500" /> Đã XN
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Đã nhận bàn
+              </span>
+            </div>
+          </div>
+
+          {viewMode === "TIMELINE" ? (
+            <div className="min-h-0 flex-1 overflow-auto">
+              <div style={{ minWidth: `${176 + HOURS.length * HOUR_WIDTH_PX}px` }}>
+                {/* Timeline Hour Header */}
+                <div className="sticky top-0 z-20 flex border-b border-slate-200 bg-slate-100">
+                  <div className="sticky left-0 z-30 w-44 shrink-0 border-r border-slate-200 bg-slate-100 px-3 py-2 text-[11px] font-black uppercase text-slate-600">
+                    Phòng / Bàn
+                  </div>
+                  <div className="flex">
+                    {HOURS.map((h) => (
+                      <div
+                        key={h}
+                        style={{ width: `${HOUR_WIDTH_PX}px` }}
+                        className="shrink-0 border-r border-slate-200 px-2 py-2 text-center font-mono text-[11px] font-bold text-slate-700"
+                      >
+                        {String(h).padStart(2, "0")}:00
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Table Rows */}
+                {visibleTables.map((t) => {
+                  const rowResvs = filteredReservations.filter((r) => r.tableId === t.id);
+                  return (
+                    <div key={t.id} className="flex border-b border-slate-100 hover:bg-blue-50/20">
+                      <div className="sticky left-0 z-10 flex w-44 shrink-0 items-center justify-between border-r border-slate-200 bg-white px-3 py-2.5">
+                        <div>
+                          <div className="text-xs font-black text-slate-900">{t.name}</div>
+                          <div className="text-[10px] font-semibold text-slate-500">
+                            {t.group || "Tầng 1"} · {t.capacity ?? 4} ghế
+                          </div>
+                        </div>
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            t.status === "OCCUPIED" ? "bg-emerald-500" : "bg-slate-300"
+                          }`}
+                        />
+                      </div>
+
+                      <div className="relative flex h-12">
+                        {HOURS.map((h) => (
+                          <div
+                            key={h}
+                            style={{ width: `${HOUR_WIDTH_PX}px` }}
+                            className="h-full shrink-0 border-r border-slate-100"
+                          />
+                        ))}
+
+                        {rowResvs.map((r) => {
+                          const start = new Date(r.reservedAt);
+                          const end = new Date(r.endsAt);
+                          const startHours = start.getHours() + start.getMinutes() / 60;
+                          const durationHrs = Math.max(
+                            0.5,
+                            (end.getTime() - start.getTime()) / 3_600_000,
+                          );
+                          const leftPx = Math.max(0, (startHours - START_HOUR) * HOUR_WIDTH_PX);
+                          const widthPx = Math.max(54, durationHrs * HOUR_WIDTH_PX);
+                          const meta = getStatusMeta(r.status);
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              onClick={() => setDetailRes(r)}
+                              style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
+                              className={`absolute top-1.5 bottom-1.5 flex items-center gap-1 overflow-hidden rounded-md border px-2 text-left text-[11px] font-bold shadow-2xs transition ${meta.barClass}`}
+                              title={`${r.customerName} (${r.guestCount} khách) · ${formatHm(r.reservedAt)} - ${formatHm(r.endsAt)}`}
+                            >
+                              <span className="truncate">
+                                {r.customerName} ({r.guestCount})
+                              </span>
+                            </button>
+                          );
