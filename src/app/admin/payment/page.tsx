@@ -265,3 +265,73 @@ export default function AdminPaymentPage() {
                         {b.label}
                       </option>
                     ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Số tài khoản <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    value={vietQr.accountNo}
+                    onChange={(e) => setVietQr((v) => ({ ...v, accountNo: e.target.value }))}
+                    placeholder="VD: 0901776487"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Tên chủ tài khoản (Không dấu)
+                  </label>
+                  <input
+                    value={vietQr.accountName}
+                    onChange={(e) =>
+                      setVietQr((v) => ({ ...v, accountName: e.target.value.toUpperCase() }))
+                    }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold uppercase"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600">
+                      Khung QR
+                    </label>
+                    <select
+                      value={vietQr.template}
+                      onChange={(e) =>
+                        setVietQr((v) => ({
+                          ...v,
+                          template: e.target.value as VietQrConfig["template"],
+                        }))
+                      }
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold"
+                    >
+                      <option value="compact2">Compact2 (Chuẩn POS)</option>
+                      <option value="qr_only">Chỉ mã QR</option>
+                      <option value="print">Khổ in quầy</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600">
+                      Tiền tố nội dung CK
+                    </label>
+                    <input
+                      value={vietQr.defaultNotePrefix}
+                      onChange={(e) =>
+                        setVietQr((v) => ({ ...v, defaultNotePrefix: e.target.value }))
+                      }
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <label className="mt-3 flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-800">
+                <span>
+                  Tự động báo đã thanh toán trên POS & phát âm báo khi nhận webhook biến động số dư
+                </span>
+                <input
+                  type="checkbox"
+                  checked={vietQr.autoConfirmWebhook}
+                  onChange={(e) =>
+                    setVietQr((v) => ({ ...v, autoConfirmWebhook: e.target.checked }))
+                  }
