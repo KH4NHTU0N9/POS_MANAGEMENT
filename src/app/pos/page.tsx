@@ -1,11 +1,17 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, ChefHat, ReceiptText, Table2, X } from "lucide-react";
 import { PrintBill } from "@/components/PrintBill";
 import { toNumber } from "@/lib/format";
 import { DEFAULT_LOYALTY_CONFIG } from "@/lib/pos/loyalty";
 import { PosTopBar } from "@/components/pos/PosTopBar";
+import {
+  DEFAULT_POS_PREFS,
+  PosMenuDrawerModal,
+  type PosDrawerModalKind,
+  type PosGeneralPrefs,
+} from "@/components/pos/PosMenuDrawerModal";
 import { TableFloorPanel } from "@/components/pos/TableFloorPanel";
 import { MenuCatalogPanel } from "@/components/pos/MenuCatalogPanel";
 import { OrderCartPanel } from "@/components/pos/OrderCartPanel";
@@ -36,6 +42,31 @@ import {
 
 export default function CashierPage() {
   const pos = usePosWorkspace();
+  const [drawerModal, setDrawerModal] = useState<PosDrawerModalKind>(null);
+  const [prefs, setPrefs] = useState<PosGeneralPrefs>(DEFAULT_POS_PREFS);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem("pos_general_prefs");
+        if (raw) {
+          setPrefs({ ...DEFAULT_POS_PREFS, ...(JSON.parse(raw) as Partial<PosGeneralPrefs>) });
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  const updatePrefs = (next: PosGeneralPrefs) => {
+    setPrefs(next);
+    try {
+      window.localStorage.setItem("pos_general_prefs", JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const totalDraftItems = useMemo(
     () => pos.draftLines.reduce((s, l) => s + l.quantity, 0),
