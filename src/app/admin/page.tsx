@@ -991,9 +991,9 @@ export default function EnterpriseDashboard() {
                 <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-xs font-semibold text-slate-500">
                   Chưa có dữ liệu món bán ra trong kỳ báo cáo.
                 </div>
-              ) : (
+              ) : menuViewMode === "items" ? (
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="kv-table-compact w-full border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                         <th className="px-3 py-2 font-black">#</th>
@@ -1007,21 +1007,21 @@ export default function EnterpriseDashboard() {
                     <tbody className="divide-y divide-slate-100">
                       {stats!.topProducts.map((p, idx) => (
                         <tr key={p.productId} className="hover:bg-slate-50">
-                          <td className="px-3 py-2.5 font-black text-slate-400">{idx + 1}</td>
-                          <td className="px-3 py-2.5">
+                          <td className="px-3 py-2 font-black text-slate-400">{idx + 1}</td>
+                          <td className="px-3 py-2">
                             <div className="font-bold text-slate-900">{p.name}</div>
                             <div className="text-[11px] text-slate-500">{p.categoryName}</div>
                           </td>
-                          <td className="px-3 py-2.5 text-right font-bold tabular-nums text-slate-800">
+                          <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-800">
                             {p.qty.toLocaleString("vi-VN")} {p.unit}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-bold tabular-nums text-slate-900">
+                          <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-900">
                             {formatVnd(p.amount)}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
+                          <td className="px-3 py-2 text-right tabular-nums text-slate-600">
                             {formatVnd(p.estimatedCogs)}
                           </td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="px-3 py-2 text-right">
                             <span
                               className={`inline-block rounded-md px-2 py-0.5 font-black ${
                                 p.marginPct >= 60
@@ -1036,6 +1036,48 @@ export default function EnterpriseDashboard() {
                           </td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="kv-table-compact w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                        <th className="px-3 py-2 font-black">
+                          {menuViewMode === "groups" ? "Nhóm thực đơn" : "Phân loại thực đơn"}
+                        </th>
+                        <th className="px-3 py-2 text-right font-black">SL bán</th>
+                        <th className="px-3 py-2 text-right font-black">Doanh thu</th>
+                        <th className="px-3 py-2 text-right font-black">TB / phần</th>
+                        <th className="px-3 py-2 text-right font-black">Biên LN gộp</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(menuViewMode === "groups" ? menuGroupBreakdown : menuTypeBreakdown).map(
+                        (row) => {
+                          const profit = row.amount - row.estimatedCogs;
+                          const marginPct = row.amount > 0 ? (profit / row.amount) * 100 : 0;
+                          const avgDish = row.qty > 0 ? Math.round(row.amount / row.qty) : 0;
+                          return (
+                            <tr key={row.label} className="hover:bg-slate-50">
+                              <td className="px-3 py-2 font-bold text-slate-900">{row.label}</td>
+                              <td className="px-3 py-2 text-right font-bold tabular-nums">
+                                {row.qty.toLocaleString("vi-VN")}
+                              </td>
+                              <td className="px-3 py-2 text-right font-bold tabular-nums text-[#0066cc]">
+                                {formatVnd(row.amount)}
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums text-slate-600">
+                                {formatVnd(avgDish)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-bold text-emerald-700">
+                                {marginPct.toFixed(1)}%
+                              </td>
+                            </tr>
+                          );
+                        },
+                      )}
                     </tbody>
                   </table>
                 </div>
