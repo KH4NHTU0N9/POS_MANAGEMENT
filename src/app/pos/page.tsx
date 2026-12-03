@@ -106,6 +106,7 @@ export default function CashierPage() {
         offlineQueueCount={pos.offlineQueue.length}
         onOpenOfflineDrawer={() => pos.setOfflineDrawerOpen(true)}
         onOpenShortcutHelp={() => pos.setShortcutHelpOpen(true)}
+        onOpenDrawerModal={(kind) => setDrawerModal(kind)}
         onOpenStaffSwitch={() => pos.setStaffSwitchOpen(true)}
         onLogout={() => void pos.handleLogout()}
         loggingOut={pos.loggingOut}
@@ -192,7 +193,11 @@ export default function CashierPage() {
           activeDraft={pos.activeDraft}
           loadingData={pos.loadingData}
           visible={pos.mobilePanel === "TABLES"}
-          onSelectTable={pos.handleSelectTable}
+          autoOpenMenu={prefs.autoOpenMenuOnTable}
+          onToggleAutoOpenMenu={(nextVal) =>
+            updatePrefs({ ...prefs, autoOpenMenuOnTable: nextVal })
+          }
+          onSelectTable={(tid) => pos.handleSelectTable(tid, prefs.autoOpenMenuOnTable)}
           onRefresh={() => void pos.loadData()}
           onOpenSplitMergeTransfer={() => pos.setSmtModalOpen(true)}
         />
@@ -207,6 +212,13 @@ export default function CashierPage() {
           visible={pos.mobilePanel === "MENU"}
           canManage86={pos.canManage86}
           toggling86Id={pos.toggling86Id}
+          menuViewMode={prefs.menuViewMode}
+          menuFontSize={prefs.menuFontSize}
+          hideSearch={prefs.hideMenuSearch}
+          onChangeMenuViewMode={(mode) => updatePrefs({ ...prefs, menuViewMode: mode })}
+          onToggleHideSearch={() =>
+            updatePrefs({ ...prefs, hideMenuSearch: !prefs.hideMenuSearch })
+          }
           onProductClick={pos.handleProductClick}
           onSkuEnterAdd={pos.handleSkuEnterAdd}
           onToggleVariant86={(variant, name) => void pos.handleToggleVariant86(variant, name)}
@@ -233,6 +245,9 @@ export default function CashierPage() {
           timerBusyItemId={pos.timerBusyItemId}
           liveNowMs={pos.liveNowMs}
           customerSearchInputRef={pos.customerSearchInputRef}
+          discountInputRef={pos.discountInputRef}
+          branchId={pos.effectiveBranchId}
+          onCustomerCreated={(cust) => pos.setCustomerList((prev) => [cust, ...prev])}
           onSelectLineKey={pos.setSelectedLineKey}
           onSelectOrderOnTable={pos.handleSelectOrderOnTable}
           onUpdateDraft={pos.updateDraft}
@@ -599,6 +614,20 @@ export default function CashierPage() {
       <ShortcutHelpModal
         open={pos.shortcutHelpOpen}
         onClose={() => pos.setShortcutHelpOpen(false)}
+      />
+
+      <PosMenuDrawerModal
+        modal={drawerModal}
+        branchId={pos.effectiveBranchId}
+        activeShift={pos.activeShift}
+        orders={pos.orders}
+        products={pos.products}
+        prefs={prefs}
+        onUpdatePrefs={updatePrefs}
+        onClose={() => setDrawerModal(null)}
+        onSuccessToast={(msg) => pos.showToast("success", msg)}
+        onErrorToast={(msg) => pos.showToast("error", msg)}
+        onRefreshPos={() => pos.loadData()}
       />
 
       {!pos.authRequired && (
