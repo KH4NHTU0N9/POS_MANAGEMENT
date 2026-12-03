@@ -9,15 +9,16 @@ import {
   Boxes,
   CalendarClock,
   CheckCircle2,
-  Download,
   Loader2,
   PackagePlus,
   Pencil,
-  RefreshCw,
   Save,
-  Search,
   X,
 } from "lucide-react";
+import {
+  KiotWorkspaceLayout,
+  type KiotColumnDef,
+} from "@/components/admin/KiotWorkspaceLayout";
 import { buildCsv } from "@/lib/csv";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 
@@ -111,6 +112,9 @@ export default function AdminInventoryPage() {
   const [search, setSearch] = useState("");
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [onlyExpiredAlert, setOnlyExpiredAlert] = useState(false);
+  const [unitFilter, setUnitFilter] = useState("ALL");
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
 
   // Tab 2 FEFO filters
   const [fefoSearch, setFefoSearch] = useState("");
@@ -372,6 +376,7 @@ export default function AdminInventoryPage() {
       setMinThreshold("0");
       setUnitCost("0");
       setExpiryDate("");
+      setCreateModalOpen(false);
       setNotice(
         `Đã cập nhật tồn kho nguyên liệu "${trimmedName}" (đồng bộ StockBatch & sổ kho ADJUSTMENT).`,
       );
@@ -539,6 +544,234 @@ export default function AdminInventoryPage() {
     if (!Number.isFinite(next)) return 0;
     return Number((next - editing.stockQuantity).toFixed(4));
   }, [editing, editQty]);
+
+  const unitOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const it of items) {
+      if (it.unit) unique.add(it.unit);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [items]);
+
+  const displayedItems = useMemo(() => {
+    if (unitFilter === "ALL") return filtered;
+    return filtered.filter((it) => it.unit === unitFilter);
+  }, [filtered, unitFilter]);
+
+  const balanceColumns: KiotColumnDef<InventoryItem>[] = useMemo(
+    () => [
+      {
+        key: "ingredient",
+        label: "Nguyên liệu",
+        hideable: false,
+        render: (item) => (
+          <div>
+            <div className="font-bold text-slate-900">{item.ingredient}</div>
+            <div className="text-[11px] font-semibold text-slate-500">
+              {item.stockBatches.length} lô đang còn tồn
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "stockQuantity",
+        label: "Tổng tồn",
+        align: "right",
+        render: (item) => (
+          <span className="font-bold tabular-nums text-slate-900">
+            {item.stockQuantity.toLocaleString("vi-VN")} {item.unit}
+          </span>
+        ),
+      },
+      {
+        key: "usableQuantity",
+        label: "Khả dụng",
+        align: "right",
+        render: (item) => (
+          <span className="font-bold tabular-nums text-emerald-700">
+            {item.usableQuantity.toLocaleString("vi-VN")} {item.unit}
+          </span>
+        ),
+      },
+      {
+        key: "expiredQuantity",
+        label: "Hết hạn",
+        align: "right",
+        render: (item) => (
+          <span
+            className={`font-bold tabular-nums ${
+              item.expiredQuantity > 0 ? "text-rose-700" : "text-slate-400"
+            }`}
+          >
+            {item.expiredQuantity.toLocaleString("vi-VN")} {item.unit}
+          </span>
+        ),
+      },
+      {
+        key: "minThreshold",
+        label: "Định mức min",
+        align: "right",
+        render: (item) => (
+          <span className="font-semibold tabular-nums text-slate-700">
+            {item.minThreshold.toLocaleString("vi-VN")} {item.unit}
+          </span>
+        ),
+      },
+      {
+        key: "status",
+        label: "Cảnh báo",
+        render: (item) => {
+          const outOfStock = item.usableQuantity <= 0;
+          const belowMin =
+            !outOfStock && item.minThreshold > 0 && item.usableQuantity <= item.minThreshold;
+          const hasExpired = item.expiredQuantity > 0 || item.expiredCount > 0;
+          const hasNearExpiry = item.nearExpiryCount > 0;
+          return (
+            <div className="flex flex-wrap gap-1">
+              {outOfStock ? (
+                <span className="inline-flex items-center gap-1 rounded bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                  <AlertTriangle size={10} /> Hết hàng
+                </span>
+              ) : belowMin ? (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                  <AlertTriangle size={10} /> Dưới ngưỡng
+                </span>
+              ) : null}
+              {hasExpired && (
+                <span className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                  Hết hạn ({item.expiredCount})
+                </span>
+              )}
+              {!hasExpired && hasNearExpiry && (
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                  Sắp hết hạn ({item.nearExpiryCount})
+                </span>
+              )}
+              {!outOfStock && !belowMin && !hasExpired && !hasNearExpiry && (
+                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                  Ổn định
+                </span>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [],
+  );
+
+  const fefoColumns: KiotColumnDef<FlattenedFefoRow>[] = useMemo(
+    () => [
+      {
+        key: "ingredient",
+        label: "Nguyên liệu",
+        hideable: false,
+        render: (row) => <span className="font-bold text-slate-900">{row.ingredient}</span>,
+      },
+      {
+        key: "batchId",
+        label: "Mã lô",
+        render: (row) => (
+          <span className="font-mono text-xs font-semibold text-slate-600">
+            {row.batchId.slice(0, 8).toUpperCase()}
+          </span>
+        ),
+      },
+      {
+        key: "receivedDate",
+        label: "Ngày nhập",
+        render: (row) => <span className="text-xs text-slate-600">{formatDateShort(row.receivedDate)}</span>,
+      },
+      {
+        key: "expiryDate",
+        label: "Hạn sử dụng (FEFO)",
+        render: (row) => (
+          <div className="font-bold text-slate-900">
+            {formatDateShort(row.expiryDate)}
+            {row.daysLeft !== null && (
+              <span
+                className={`ml-1.5 text-[11px] font-semibold ${
+                  row.status === "expired"
+                    ? "text-rose-700"
+                    : row.status === "near"
+                      ? "text-amber-700"
+                      : "text-emerald-700"
+                }`}
+              >
+                ({row.daysLeft < 0 ? `quá ${Math.abs(row.daysLeft)}n` : `còn ${row.daysLeft}n`})
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "remainingQty",
+        label: "Còn lại / Ban đầu",
+        align: "right",
+        render: (row) => {
+          const ratioPct =
+            row.initialQty > 0 ? Math.min(100, Math.round((row.remainingQty / row.initialQty) * 100)) : 0;
+          return (
+            <div className="tabular-nums">
+              <div className="font-bold text-slate-900">
+                {row.remainingQty.toLocaleString("vi-VN")} / {row.initialQty.toLocaleString("vi-VN")}{" "}
+                {row.unit}
+              </div>
+              <div className="mt-1 h-1.5 w-24 ml-auto overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full rounded-full ${
+                    row.status === "expired"
+                      ? "bg-rose-600"
+                      : row.status === "near"
+                        ? "bg-amber-500"
+                        : "bg-emerald-600"
+                  }`}
+                  style={{ width: `${ratioPct}%` }}
+                />
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: "unitCost",
+        label: "Giá vốn",
+        align: "right",
+        render: (row) => (
+          <span className="font-semibold tabular-nums text-slate-700">{formatVnd(row.unitCost)}</span>
+        ),
+      },
+      {
+        key: "value",
+        label: "Giá trị tồn",
+        align: "right",
+        render: (row) => (
+          <span className="font-bold tabular-nums text-[#0066cc]">
+            {formatVnd(row.remainingQty * row.unitCost)}
+          </span>
+        ),
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (row) =>
+          row.status === "expired" ? (
+            <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white">
+              <AlertTriangle size={11} /> Đã hết hạn
+            </span>
+          ) : row.status === "near" ? (
+            <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+              <CalendarClock size={11} /> Cận hạn &le; 14n
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+              <CheckCircle2 size={11} /> An toàn
+            </span>
+          ),
+      },
+    ],
+    [],
+  );
 
   return (
     <AppShell
