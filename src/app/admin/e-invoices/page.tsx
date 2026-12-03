@@ -391,13 +391,19 @@ export default function AdminEInvoicesPage() {
           void loadData().finally(() => setRefreshing(false));
         }}
         refreshing={refreshing}
-        onCreate={() => setIssueOpen(true)}
+        onCreate={() => {
+          setSelectedOrderIds([]);
+          setIssueOpen(true);
+        }}
         createLabel="Phát hành HĐĐT"
         columns={columns}
         rows={filtered}
         rowKey={(r) => r.id}
         loading={loading}
-        onRowClick={(r) => setSelectedRow(r)}
+        onRowClick={(r) => {
+          setSelectedRow(r);
+          setShowXmlPreview(false);
+        }}
         renderActions={(r) =>
           r.status === "ISSUED" ? (
             <button
@@ -443,6 +449,55 @@ export default function AdminEInvoicesPage() {
                 </b>
               </div>
             </div>
+
+            {item.payloadXml && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowXmlPreview((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 font-bold text-[#0066cc] hover:underline"
+                  >
+                    <FileCode2 size={14} />
+                    {showXmlPreview ? "Ẩn XML NĐ 123" : "Xem XML chuẩn NĐ 123"}
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(item.payloadXml ?? "");
+                        setNotice("Đã sao chép XML hóa đơn điện tử.");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Copy size={12} /> Copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const blob = new Blob([item.payloadXml ?? ""], {
+                          type: "application/xml;charset=utf-8",
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.download = `${item.invoiceNo ?? item.orderCode}.xml`;
+                        link.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Download size={12} /> Tải .xml
+                    </button>
+                  </div>
+                </div>
+                {showXmlPreview && (
+                  <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[10px] leading-relaxed text-emerald-300">
+                    {item.payloadXml}
+                  </pre>
+                )}
+              </div>
+            )}
           </div>
         )}
       />
