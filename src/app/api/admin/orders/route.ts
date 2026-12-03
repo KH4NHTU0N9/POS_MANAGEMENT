@@ -149,3 +149,9 @@ export async function PATCH(request: Request) {
         ipAddress: getClientIp(request),
       },
     });
+
+    return Response.json({ ok: true, order: updated });
+  } catch (error) {
+    return handleAdminApiError(error, "admin.orders.PATCH");
+  }
+}
