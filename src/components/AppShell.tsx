@@ -28,6 +28,7 @@ import {
   type AdminShellUser,
 } from "@/components/AdminBranchContext";
 import { TwoFactorAccountModal } from "@/components/admin/TwoFactorAccountModal";
+import { AccountProfileModal } from "@/components/admin/AccountProfileModal";
 import { getVnDateKey } from "@/lib/format";
 import { joinBranch } from "@/lib/socketClient";
 
@@ -110,10 +111,13 @@ const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { href: "/admin/inventory", label: "Tồn kho FEFO" },
       { href: "/admin/stocktakes", label: "Kiểm kho" },
+      { href: "/admin/manufacturing", label: "Sản xuất hàng hóa" },
       { href: "/admin/purchases", label: "Nhập hàng" },
+      { href: "/admin/purchase-invoices", label: "Hóa đơn đầu vào" },
       { href: "/admin/purchase-returns", label: "Trả hàng nhập" },
       { href: "/admin/transfers", label: "Chuyển kho" },
       { href: "/admin/internal-use", label: "Xuất dùng nội bộ" },
+      { href: "/admin/damage-items", label: "Xuất hủy hàng" },
       { href: "/admin/suppliers", label: "Nhà cung cấp" },
     ],
   },
@@ -123,7 +127,9 @@ const NAV_GROUPS: readonly NavGroup[] = [
     roles: ["ADMIN", "MANAGER"],
     items: [
       { href: "/admin/tables", label: "Danh sách phòng/bàn & QR" },
-      { href: "/admin/reservations", label: "Đặt bàn Lễ tân" },
+      { href: "/admin/reservations", label: "Quản trị Đặt bàn" },
+      { href: "/reception", label: "Màn hình Lễ tân" },
+      { href: "/admin/e-menu", label: "Gọi món qua mã QR" },
     ],
   },
   {
@@ -132,6 +138,7 @@ const NAV_GROUPS: readonly NavGroup[] = [
     roles: ["ADMIN", "MANAGER"],
     items: [
       { href: "/admin/invoices", label: "Hóa đơn" },
+      { href: "/admin/orders", label: "Phiếu đặt hàng" },
       { href: "/admin/returns", label: "Trả hàng" },
       { href: "/admin/e-invoices", label: "Hóa đơn điện tử" },
       { href: "/admin/delivery-partners", label: "Đối tác giao hàng" },
@@ -144,7 +151,7 @@ const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { href: "/admin/customers", label: "Khách hàng & Công nợ" },
       { href: "/admin/promotions", label: "Khuyến mại & Voucher" },
-      { href: "/admin/marketing", label: "Marketing & CSKH" },
+      { href: "/admin/marketing", label: "Marketing, Zalo & Bán Online" },
     ],
   },
   {
@@ -163,6 +170,7 @@ const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/admin/staff/attendance", label: "Chấm công" },
       { href: "/admin/staff/commissions", label: "Hoa hồng" },
       { href: "/admin/staff/payroll", label: "Bảng lương" },
+      { href: "/admin/staff/settings", label: "Thiết lập nhân viên" },
     ],
   },
   {
@@ -173,7 +181,9 @@ const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/admin/cashflow", label: "Sổ quỹ" },
       { href: "/admin/reports", label: "Báo cáo & Phân tích", permission: "report.read" },
       { href: "/admin/forecasts", label: "Dự báo & Cảnh báo", permission: "report.read" },
-      { href: "/store", label: "Website đặt hàng" },
+      { href: "/store", label: "Website bán hàng" },
+      { href: "/admin/tax-declaration", label: "Thuế & Kế toán HKD" },
+      { href: "/admin/payment", label: "Thanh toán QR ngân hàng", permission: "settings.read" },
       { href: "/admin/audit", label: "Kiểm toán", permission: "audit.read" },
       {
         href: "/admin/branches",
@@ -181,8 +191,10 @@ const NAV_GROUPS: readonly NavGroup[] = [
         roles: ["ADMIN"],
         permission: "admin.write",
       },
-      { href: "/admin/settings", label: "Thiết lập", matchExact: true, permission: "settings.read" },
+      { href: "/admin/settings", label: "Thiết lập cửa hàng", matchExact: true, permission: "settings.read" },
       { href: "/admin/settings/printers", label: "Máy in Bếp/Bar", permission: "settings.read" },
+      { href: "/admin/settings/print-templates", label: "Mẫu in K80 / A4", permission: "settings.read" },
+      { href: "/docs", label: "Hướng dẫn & Tài liệu" },
     ],
   },
 ];
@@ -194,6 +206,13 @@ const POS_LAUNCHERS = [
     desc: "Bán hàng, sơ đồ bàn & thanh toán",
     icon: Store,
     prefetch: true,
+  },
+  {
+    href: "/reception",
+    label: "Lễ tân (/reception)",
+    desc: "Lịch đặt bàn, tiếp đón & xếp bàn nhanh",
+    icon: UserCheck,
+    prefetch: false,
   },
   {
     href: "/waiter",
@@ -333,6 +352,8 @@ export function AppShell({
     getServerSearchSnapshot,
   );
   const [twoFaModalOpen, setTwoFaModalOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [profileOverride, setProfileOverride] = useState<{ name: string; email: string | null } | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const user = ctxUser ?? fallbackUser;
@@ -737,6 +758,7 @@ export function AppShell({
   }, [branches, userBranchId]);
 
   const displayName =
+    profileOverride?.name?.trim() ||
     user?.name?.trim() ||
     user?.email ||
     user?.phone ||
@@ -1079,6 +1101,19 @@ export function AppShell({
                         {effectiveTwoFactorEnabled ? "2FA: Đang bật" : "2FA: Chưa bật"}
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        setAccountModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <UserCheck size={15} />
+                      <span>Hồ sơ tài khoản & Thiết bị</span>
+                    </button>
 
                     <button
                       type="button"
