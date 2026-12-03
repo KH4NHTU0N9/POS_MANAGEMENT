@@ -915,7 +915,76 @@ export default function AdminInventoryPage() {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <label className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-2 text-xs font-bold text-rose-900">
+                  <input
+                    type="checkbox"
+                    checked={onlyLowStock}
+                    onChange={(e) => setOnlyLowStock(e.target.checked)}
+                  />
+                  Dưới ngưỡng / Hết hàng ({lowStockCount})
+                </label>
+
+                <label className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-xs font-bold text-amber-900">
+                  <input
+                    type="checkbox"
+                    checked={onlyExpiredAlert}
+                    onChange={(e) => setOnlyExpiredAlert(e.target.checked)}
+                  />
+                  Cảnh báo cận hạn / Hết hạn
+                </label>
+              </div>
+            }
+            activeFilterCount={
+              (onlyLowStock ? 1 : 0) + (onlyExpiredAlert ? 1 : 0) + (unitFilter !== "ALL" ? 1 : 0)
+            }
+            onResetFilters={() => {
+              setOnlyLowStock(false);
+              setOnlyExpiredAlert(false);
+              setUnitFilter("ALL");
+              setSearch("");
+            }}
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Tìm tên nguyên liệu, đơn vị tính..."
+            onRefresh={() => void handleRefresh()}
+            refreshing={refreshing}
+            onCreate={() => {
+              setCreateError(null);
+              setCreateModalOpen(true);
+            }}
+            createLabel="Thêm nguyên liệu"
+            onExportCsv={exportCsv}
+            columns={balanceColumns}
+            rows={displayedItems}
+            rowKey={(it) => it.id}
+            loading={loading}
+            emptyMessage="Chưa có nguyên liệu phù hợp."
+            onRowClick={(it) => setSelectedItem(it)}
+            renderActions={(item) => (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEditModal(item);
+                }}
+                title="Điều chỉnh tồn kho"
+                aria-label={`Điều chỉnh ${item.ingredient}`}
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+              >
+                <Pencil size={13} />
+              </button>
+            )}
+            detailItem={selectedItem}
+            onCloseDetail={() => setSelectedItem(null)}
+            detailTitle={selectedItem ? selectedItem.ingredient : ""}
+            detailSubtitle={
+              selectedItem
+                ? `Tồn tổng: ${selectedItem.stockQuantity.toLocaleString("vi-VN")} ${selectedItem.unit} · Khả dụng: ${selectedItem.usableQuantity.toLocaleString("vi-VN")} ${selectedItem.unit}`
+                : ""
+            }
+            renderDetail={(item) => (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <div>
                     <label
                       htmlFor="inv-qty"
