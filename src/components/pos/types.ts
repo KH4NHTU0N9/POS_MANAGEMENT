@@ -130,6 +130,8 @@ export type PosReservation = {
   customerName: string;
   customerPhone: string;
   guestCount: number;
+  adultsCount?: number;
+  childrenCount?: number;
   reservedAt: string;
   endsAt: string;
   durationMinutes: number;
@@ -328,8 +330,11 @@ export type PosOrder = {
 
 export type PosCustomer = {
   id: string;
+  code?: string | null;
   name: string;
   phone: string;
+  customerType?: string;
+  taxCode?: string | null;
   group: string;
   points: number;
   debt: number;
@@ -1050,9 +1055,13 @@ export type PosShortcutAction =
   | "CYCLE_MODE"
   | "FOCUS_MENU_SEARCH"
   | "FOCUS_CUSTOMER_SEARCH"
+  | "FOCUS_DISCOUNT"
   | "TOGGLE_SHIFT"
+  | "FAST_CHECKOUT"
   | "OPEN_CHECKOUT"
   | "SEND_TO_KITCHEN"
+  | "NEW_DRAFT_OR_HOME"
+  | "SWITCH_PANEL_TABLES_MENU"
   | "TOGGLE_SHORTCUT_HELP"
   | "CLOSE_MODAL";
 
@@ -1075,6 +1084,9 @@ export function resolvePosShortcutAction(params: {
   authRequired: boolean;
   hasBlockingModal: boolean;
 }): PosShortcutAction | null {
+  if (params.altKey && params.key === "1" && !params.ctrlKey && !params.metaKey) {
+    return "SWITCH_PANEL_TABLES_MENU";
+  }
   if (params.ctrlKey || params.metaKey || params.altKey) return null;
 
   if (params.key === "Escape") return "CLOSE_MODAL";
@@ -1096,10 +1108,16 @@ export function resolvePosShortcutAction(params: {
       return "FOCUS_MENU_SEARCH";
     case "F4":
       return "FOCUS_CUSTOMER_SEARCH";
+    case "F6":
+      return "FOCUS_DISCOUNT";
+    case "F8":
+      return "FAST_CHECKOUT";
     case "F9":
       return "OPEN_CHECKOUT";
     case "F10":
       return "SEND_TO_KITCHEN";
+    case "Home":
+      return params.isTypingTarget ? null : "NEW_DRAFT_OR_HOME";
     default:
       return null;
   }
