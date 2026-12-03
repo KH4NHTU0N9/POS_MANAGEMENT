@@ -569,6 +569,11 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
                 </button>
               )}
             </div>
+            </div>
+
+            {advancedSearch && advancedOpen && (
+              <div className="border-t border-slate-100 pt-2.5">{advancedSearch}</div>
+            )}
           </div>
 
           {/* Content: either custom children / render-prop OR declarative table */}
@@ -592,7 +597,7 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
                         {visibleColumns.map((col) => (
                           <th
                             key={col.key}
-                            className={`px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-600 ${
+                            className={`${headPadClass} font-black uppercase tracking-wider text-slate-600 ${
                               col.align === "right"
                                 ? "text-right"
                                 : col.align === "center"
@@ -604,13 +609,13 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
                           </th>
                         ))}
                         {renderActions && (
-                          <th className="px-4 py-3 text-right text-xs font-black uppercase tracking-wider text-slate-600">
+                          <th className={`${headPadClass} text-right font-black uppercase tracking-wider text-slate-600`}>
                             Thao tác
                           </th>
                         )}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 text-sm">
+                    <tbody className="divide-y divide-slate-100">
                       {rows.map((row, idx) => {
                         const key = resolveKey(row, idx);
                         const isExpanded = expandedRowId === key;
@@ -628,7 +633,7 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
                                 return (
                                   <td
                                     key={col.key}
-                                    className={`px-4 py-3 text-slate-800 ${
+                                    className={`${cellPadClass} text-slate-800 ${
                                       col.align === "right"
                                         ? "text-right tabular-nums"
                                         : col.align === "center"
@@ -646,7 +651,7 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
                               })}
                               {renderActions && (
                                 <td
-                                  className="px-4 py-3 text-right"
+                                  className={`${cellPadClass} text-right`}
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   {renderActions(row)}
