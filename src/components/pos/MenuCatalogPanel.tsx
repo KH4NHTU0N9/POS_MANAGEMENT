@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type RefObject } from "react";
-import { Ban, CheckCircle2, ChefHat, Clock3, Plus, Search, X } from "lucide-react";
+import { Ban, CheckCircle2, Clock3, Eye, EyeOff, LayoutGrid, List, Plus, Search, X } from "lucide-react";
 import { formatVnd } from "@/lib/format";
 import type { PosProduct, PosVariant, ResolvedDraftLine } from "./types";
 
@@ -15,6 +15,11 @@ type MenuCatalogPanelProps = {
   visible: boolean;
   canManage86: boolean;
   toggling86Id: string | null;
+  menuViewMode?: "grid" | "list";
+  menuFontSize?: "sm" | "md" | "lg";
+  hideSearch?: boolean;
+  onChangeMenuViewMode?: (mode: "grid" | "list") => void;
+  onToggleHideSearch?: () => void;
   onProductClick: (product: PosProduct) => void;
   onSkuEnterAdd: (skuOrQuery: string) => void;
   onToggleVariant86: (variant: PosVariant, productName: string) => void;
@@ -30,12 +35,23 @@ export function MenuCatalogPanel({
   visible,
   canManage86,
   toggling86Id,
+  menuViewMode: externalViewMode,
+  menuFontSize = "md",
+  hideSearch: externalHideSearch,
+  onChangeMenuViewMode,
+  onToggleHideSearch,
   onProductClick,
   onSkuEnterAdd,
   onToggleVariant86,
 }: MenuCatalogPanelProps) {
   const [activeCategory, setActiveCategory] = useState("all");
   const [eightySixMode, setEightySixMode] = useState(false);
+  const [localViewMode, setLocalViewMode] = useState<"grid" | "list">("grid");
+  const [localHideSearch, setLocalHideSearch] = useState(false);
+  const [sortBy, setSortBy] = useState<"default" | "alpha" | "price_asc" | "price_desc">("default");
+
+  const viewMode = externalViewMode ?? localViewMode;
+  const hideSearch = externalHideSearch ?? localHideSearch;
 
   const categories = useMemo(
     () => ["all", ...new Set(products.map((p) => p.category))],
@@ -44,7 +60,7 @@ export function MenuCatalogPanel({
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return products.filter((product) => {
+    const list = products.filter((product) => {
       const byCategory = activeCategory === "all" || product.category === activeCategory;
       const bySearch =
         !q ||
@@ -52,7 +68,17 @@ export function MenuCatalogPanel({
         (product.variants ?? []).some((v) => v.sku.toLowerCase().includes(q));
       return byCategory && bySearch;
     });
-  }, [activeCategory, products, searchQuery]);
+    if (sortBy === "alpha") {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name, "vi"));
+    }
+    if (sortBy === "price_asc") {
+      return [...list].sort((a, b) => (a.variants?.[0]?.price ?? a.price) - (b.variants?.[0]?.price ?? b.price));
+    }
+    if (sortBy === "price_desc") {
+      return [...list].sort((a, b) => (b.variants?.[0]?.price ?? b.price) - (a.variants?.[0]?.price ?? a.price));
+    }
+    return list;
+  }, [activeCategory, products, searchQuery, sortBy]);
 
   const cartQtyByProduct = useMemo(() => {
     const map = new Map<string, number>();
