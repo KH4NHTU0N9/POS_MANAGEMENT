@@ -615,3 +615,102 @@ export function PosParameterStudio({
         </div>
       </div>
 
+      {/* Sub-modal editors */}
+      {modal && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setModal(null);
+          }}
+        >
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h3 className="text-sm font-black text-slate-900">
+                {modal === "surcharge" && "Quản lý Phí thu khác (Surcharge)"}
+                {modal === "expenses_other" && "Quản lý Loại thu / Loại chi Sổ quỹ"}
+                {modal === "cancel_reasons" && "Danh mục Lý do hủy món"}
+                {modal === "processing_sectors" && "Khu vực chế biến Bếp / Bar"}
+                {modal === "display_slides" && "Slide trình chiếu Màn hình phụ (/display)"}
+                {modal === "scale_config" && "Kết nối cân điện tử siêu thị / F&B"}
+                {modal === "period_lock" && "Khóa sổ kỳ kế toán"}
+                {modal === "trial_reset" && "Xác nhận ghi nhận xóa dữ liệu dùng thử"}
+              </h3>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setModal(null)}
+                className="rounded-lg bg-slate-100 p-1.5 text-slate-600 hover:bg-slate-200"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="space-y-3 overflow-y-auto p-5 text-xs">
+              {modal === "surcharge" && (
+                <>
+                  <div className="space-y-2">
+                    {surcharges.map((s) => (
+                      <div key={s.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
+                        <div>
+                          <div className="font-bold text-slate-900">{s.name}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {s.ratePct > 0 ? `${s.ratePct}% hóa đơn` : formatVnd(s.fixedAmount)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSurcharges((list) => list.filter((i) => i.id !== s.id))}
+                          className="text-rose-600 hover:underline"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      placeholder="Tên loại phụ thu (VD: Phí phòng lạnh)"
+                      value={newSurchargeName}
+                      onChange={(e) => setNewSurchargeName(e.target.value)}
+                      className="h-9 flex-1 rounded-lg border border-slate-200 px-2.5"
+                    />
+                    <input
+                      type="number"
+                      value={newSurchargeRate}
+                      onChange={(e) => setNewSurchargeRate(Number(e.target.value) || 0)}
+                      className="h-9 w-20 rounded-lg border border-slate-200 px-2 text-center font-bold"
+                      title="% thu thêm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newSurchargeName.trim()) return;
+                        setSurcharges((list) => [
+                          ...list,
+                          {
+                            id: `sc-${Date.now()}`,
+                            name: newSurchargeName.trim(),
+                            ratePct: newSurchargeRate,
+                            fixedAmount: 0,
+                            autoApplyDineIn: false,
+                            enabled: true,
+                          },
+                        ]);
+                        setNewSurchargeName("");
+                      }}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg bg-slate-800 px-3 font-bold text-white"
+                    >
+                      <Plus size={13} /> Thêm
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      await upsertSetting(
+                        "surcharges.config",
+                        "Thuế & Phí",
+                        "Danh sách Phí thu khác (Surcharge)",
+                        JSON.stringify(surcharges),
+                        true,
+                      );
