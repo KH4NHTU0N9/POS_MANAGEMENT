@@ -331,3 +331,31 @@ export function AccountProfileModal({
                               Thiết bị hiện tại
                             </span>
                           )}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Đăng nhập: {new Date(s.createdAt).toLocaleString("vi-VN")} · Hết hạn:{" "}
+                          {new Date(s.expiresAt).toLocaleDateString("vi-VN")}
+                        </div>
+                      </div>
+                      {!s.isCurrent && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRevokeSession(s.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 size={12} />
+                          Đăng xuất
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
