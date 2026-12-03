@@ -1563,6 +1563,17 @@ export default function KdsPage() {
               </button>
             )}
 
+            {/* Kitchen SLA & Display Settings */}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20 transition"
+              title="Cài đặt SLA & cỡ chữ hiển thị bếp"
+            >
+              <Settings size={14} />
+              Cài đặt
+            </button>
+
             <button
               type="button"
               onClick={() => void loadOrders()}
@@ -1633,6 +1644,43 @@ export default function KdsPage() {
               <Layers size={14} />
               Theo món ({batchGroups.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("PRIORITY")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-black transition ${
+                viewMode === "PRIORITY"
+                  ? "bg-rose-600 text-white shadow-xs"
+                  : "text-slate-300 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <AlertTriangle size={14} />
+              Ưu tiên ({priorityItems.length})
+            </button>
+          </div>
+
+          {/* Search & Channel Filter */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="relative">
+              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={kdsSearch}
+                onChange={(e) => setKdsSearch(e.target.value)}
+                placeholder="Tìm món, bàn, ghi chú..."
+                className="h-8 w-44 rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-2.5 text-xs font-semibold text-white placeholder:text-slate-400 focus:border-[#0066cc] focus:outline-none"
+              />
+            </div>
+            <select
+              aria-label="Lọc theo kênh phục vụ"
+              value={channelFilter}
+              onChange={(e) => setChannelFilter(e.target.value as typeof channelFilter)}
+              className="h-8 rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-bold text-slate-200 focus:border-[#0066cc] focus:outline-none"
+            >
+              <option value="ALL">Mọi kênh</option>
+              <option value="DINE_IN">Tại bàn</option>
+              <option value="TAKE_AWAY">Mang đi</option>
+              <option value="DELIVERY">Giao hàng</option>
+            </select>
           </div>
 
           {/* Station Filter */}
