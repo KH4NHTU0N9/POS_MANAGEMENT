@@ -418,3 +418,68 @@ export default function AdminEMenuPage() {
                     onChange={(e) =>
                       setConfig((c) => ({ ...c, showWifiInfo: e.target.checked }))
                     }
+                    className="h-4 w-4 accent-[#0066cc]"
+                  />
+                </label>
+                {config.showWifiInfo && (
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      value={config.wifiName}
+                      onChange={(e) =>
+                        setConfig((c) => ({ ...c, wifiName: e.target.value }))
+                      }
+                      placeholder="Tên Wi-Fi (SSID)"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                    />
+                    <input
+                      value={config.wifiPassword}
+                      onChange={(e) =>
+                        setConfig((c) => ({ ...c, wifiPassword: e.target.value }))
+                      }
+                      placeholder="Mật khẩu Wi-Fi"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+
+          {/* Right: Live Mobile Phone Preview */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-3 text-xs font-black uppercase tracking-wider text-slate-500">
+              Xem trước màn hình khách quét QR
+            </div>
+            <div className="mx-auto max-w-[290px] overflow-hidden rounded-[26px] border-4 border-slate-800 bg-slate-50 shadow-md">
+              <div
+                className="px-4 py-4 text-white"
+                style={{ backgroundColor: config.themeColor || "#0066cc" }}
+              >
+                <div className="text-[10px] font-bold uppercase opacity-80">
+                  {branchName || "Chi nhánh hiện tại"} • Bàn A05
+                </div>
+                <div className="mt-0.5 text-sm font-black">{config.bannerTitle}</div>
+                <p className="mt-1 line-clamp-2 text-[11px] opacity-90">
+                  {config.welcomeText}
+                </p>
+                {config.showWifiInfo && config.wifiName && (
+                  <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                    <Wifi size={10} />
+                    <span>
+                      {config.wifiName}
+                      {config.wifiPassword ? ` / ${config.wifiPassword}` : ""}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 p-3">
+                <div className="flex gap-1.5">
+                  {config.allowCallWaiter && (
+                    <span className="flex-1 rounded-lg border border-blue-200 bg-blue-50 py-1.5 text-center text-[11px] font-bold text-[#0066cc]">
+                      Gọi phục vụ
+                    </span>
+                  )}
+                  {config.allowCallBill && (
+                    <span className="flex-1 rounded-lg border border-emerald-200 bg-emerald-50 py-1.5 text-center text-[11px] font-bold text-emerald-700">
+                      Tính tiền
