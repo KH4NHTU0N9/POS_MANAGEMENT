@@ -133,3 +133,13 @@ export const DEFAULT_PRINT_TEMPLATES: readonly PrintTemplateConfig[] = [
   },
 ];
 
+export function parsePrintTemplatesJson(raw: string | null | undefined): PrintTemplateConfig[] {
+  if (!raw || !raw.trim()) return [...DEFAULT_PRINT_TEMPLATES];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return [...DEFAULT_PRINT_TEMPLATES];
+    return parsed as PrintTemplateConfig[];
+  } catch {
+    return [...DEFAULT_PRINT_TEMPLATES];
+  }
+}
