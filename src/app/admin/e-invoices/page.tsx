@@ -504,10 +504,10 @@ export default function AdminEInvoicesPage() {
 
       {issueOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl text-xs">
+          <div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl text-xs">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="flex items-center gap-2 text-sm font-black text-slate-900">
-                <FileCheck2 size={17} className="text-[#0066cc]" /> Phát hành hóa đơn điện tử
+                <FileCheck2 size={17} className="text-[#0066cc]" /> Phát hành hóa đơn điện tử hàng loạt
               </h3>
               <button type="button" onClick={() => setIssueOpen(false)}>
                 <X size={16} />
@@ -515,29 +515,58 @@ export default function AdminEInvoicesPage() {
             </div>
             <form onSubmit={(e) => void handleIssue(e)} className="mt-3 space-y-3">
               <div>
-                <label className="mb-1 block font-bold text-slate-700">Chọn đơn đã thanh toán</label>
-                <select
-                  required
-                  value={selectedOrderId}
-                  onChange={(e) => {
-                    const ord = eligibleOrders.find((o) => o.id === e.target.value);
-                    setSelectedOrderId(e.target.value);
-                    if (ord) {
-                      setBuyerName(ord.buyerName);
-                      setBuyerTaxCode(ord.buyerTaxCode ?? "");
-                      setBuyerAddress(ord.buyerAddress ?? "");
-                      setBuyerEmail(ord.buyerEmail ?? "");
-                    }
-                  }}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
-                >
-                  <option value="">-- Chọn hóa đơn --</option>
-                  {eligibleOrders.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.orderCode} · {o.buyerName} · {formatVnd(o.totalAmount)}
-                    </option>
-                  ))}
-                </select>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="font-bold text-slate-700">
+                    Chọn đơn đã thanh toán ({selectedOrderIds.length}/{eligibleOrders.length})
+                  </label>
+                  {eligibleOrders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedOrderIds(
+                          selectedOrderIds.length === eligibleOrders.length
+                            ? []
+                            : eligibleOrders.map((o) => o.id),
+                        )
+                      }
+                      className="font-bold text-[#0066cc] hover:underline"
+                    >
+                      {selectedOrderIds.length === eligibleOrders.length
+                        ? "Bỏ chọn tất cả"
+                        : "Chọn tất cả"}
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  {eligibleOrders.length === 0 ? (
+                    <div className="py-4 text-center text-slate-400">
+                      Không còn đơn đã thanh toán nào chờ phát hành HĐĐT.
+                    </div>
+                  ) : (
+                    eligibleOrders.map((o) => {
+                      const checked = selectedOrderIds.includes(o.id);
+                      return (
+                        <label
+                          key={o.id}
+                          className={`flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 transition ${
+                            checked ? "bg-blue-50 text-[#0066cc]" : "bg-white text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleOrderSelection(o.id)}
+                            />
+                            <span className="font-mono">{o.orderCode}</span>
+                            <span className="text-slate-500">· {o.buyerName}</span>
+                          </span>
+                          <span className="font-bold tabular-nums">{formatVnd(o.totalAmount)}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
               </div>
               <div>
                 <label className="mb-1 block font-bold text-slate-700">Nhà cung cấp HĐĐT</label>
