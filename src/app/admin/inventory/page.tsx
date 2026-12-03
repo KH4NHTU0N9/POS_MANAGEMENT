@@ -1060,61 +1060,164 @@ export default function AdminInventoryPage() {
 
         {/* ==================== TAB 2: FEFO STOCK BATCHES ==================== */}
         {activeTab === "fefo" && (
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-200 p-4">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div className="relative flex-1 max-w-md">
-                  <Search
-                    size={16}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
-                  />
-                  <input
-                    type="search"
-                    value={fefoSearch}
-                    onChange={(e) => setFefoSearch(e.target.value)}
-                    placeholder="Tìm tên nguyên liệu, mã lô..."
-                    aria-label="Tìm kiếm lô hàng FEFO"
-                    className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: "all", label: `Tất cả (${fefoRows.length})` },
-                      {
-                        id: "expired",
-                        label: `Đã hết hạn (${fefoRows.filter((r) => r.status === "expired").length})`,
-                      },
-                      {
-                        id: "near",
-                        label: `Sắp hết hạn ≤ 14 ngày (${fefoRows.filter((r) => r.status === "near").length})`,
-                      },
-                      {
-                        id: "safe",
-                        label: `An toàn (${fefoRows.filter((r) => r.status === "safe").length})`,
-                      },
-                    ] as const
-                  ).map((pill) => (
-                    <button
-                      key={pill.id}
-                      type="button"
-                      onClick={() => setFefoStatusFilter(pill.id)}
-                      className={`h-9 rounded-lg px-3 text-xs font-bold transition ${
-                        fefoStatusFilter === pill.id
-                          ? pill.id === "expired"
-                            ? "bg-rose-600 text-white"
-                            : pill.id === "near"
-                              ? "bg-amber-600 text-white"
-                              : pill.id === "safe"
-                                ? "bg-emerald-600 text-white"
-                                : "bg-[#0066cc] text-white"
-                          : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      {pill.label}
-                    </button>
-                  ))}
-                </div>
+          <KiotWorkspaceLayout<FlattenedFefoRow>
+            storageKey="admin_inventory_fefo"
+            defaultDensity="compact"
+            summaryStrip={
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
+                <span>
+                  <span className="text-slate-500">Tổng số lô tồn:</span>{" "}
+                  <strong className="text-slate-900">{fefoRows.length}</strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">Đã hết hạn:</span>{" "}
+                  <strong className="text-rose-700">
+                    {fefoRows.filter((r) => r.status === "expired").length}
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">Sắp hết hạn &le; 14 ngày:</span>{" "}
+                  <strong className="text-amber-700">
+                    {fefoRows.filter((r) => r.status === "near").length}
+                  </strong>
+                </span>
+              </div>
+            }
+            filters={
+              <div className="space-y-1.5">
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Trạng thái hạn sử dụng
+                </label>
+                {(
+                  [
+                    { id: "all", label: `Tất cả (${fefoRows.length})` },
+                    {
+                      id: "expired",
+                      label: `Đã hết hạn (${fefoRows.filter((r) => r.status === "expired").length})`,
+                    },
+                    {
+                      id: "near",
+                      label: `Sắp hết hạn ≤ 14n (${fefoRows.filter((r) => r.status === "near").length})`,
+                    },
+                    {
+                      id: "safe",
+                      label: `An toàn (${fefoRows.filter((r) => r.status === "safe").length})`,
+                    },
+                  ] as const
+                ).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setFefoStatusFilter(pill.id)}
+                    className={`block w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-bold transition ${
+                      fefoStatusFilter === pill.id
+                        ? "bg-[#0066cc] text-white"
+                        : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            }
+            activeFilterCount={fefoStatusFilter !== "all" ? 1 : 0}
+            onResetFilters={() => {
+              setFefoStatusFilter("all");
+              setFefoSearch("");
+            }}
+            searchValue={fefoSearch}
+            onSearchChange={setFefoSearch}
+            searchPlaceholder="Tìm tên nguyên liệu, mã lô..."
+            onRefresh={() => void handleRefresh()}
+            refreshing={refreshing}
+            onExportCsv={exportCsv}
+            columns={fefoColumns}
+            rows={filteredFefoRows}
+            rowKey={(r) => r.batchId}
+            loading={loading}
+            emptyMessage="Không có lô hàng nào khớp bộ lọc."
+          />
+        )}
+      </div>
+
+      {createModalOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creating) setCreateModalOpen(false);
+          }}
+        >
+          <form
+            onSubmit={(event) => void handleCreate(event)}
+            noValidate
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl text-xs space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-black text-slate-900">Thêm / Cập nhật nguyên liệu</h2>
+                <p className="text-[11px] text-slate-500">
+                  Đồng bộ <strong>StockBatch</strong> và ghi sổ <strong>ADJUSTMENT</strong>.
+                </p>
+              </div>
+              <button type="button" onClick={() => setCreateModalOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            {createError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-800"
+              >
+                <AlertCircle size={15} className="shrink-0" />
+                <span>{createError}</span>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="inv-name" className="block font-bold uppercase text-slate-700">
+                Tên nguyên liệu <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="inv-name"
+                required
+                value={ingredient}
+                onChange={(event) => setIngredient(event.target.value)}
+                placeholder="VD: Cà phê hạt Arabica"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="inv-qty" className="block font-bold uppercase text-slate-700">
+                  Tồn kho <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="inv-qty"
+                  type="number"
+                  min={0}
+                  step="any"
+                  required
+                  value={stockQuantity}
+                  onChange={(event) => setStockQuantity(event.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-unit" className="block font-bold uppercase text-slate-700">
+                  Đơn vị <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="inv-unit"
+                  required
+                  value={unit}
+                  onChange={(event) => setUnit(event.target.value)}
+                  placeholder="g, ml, cái"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
               </div>
             </div>
 
