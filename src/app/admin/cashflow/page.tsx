@@ -911,50 +911,45 @@ export default function CashflowPage() {
               />
             </div>
 
-              <div>
-                <label htmlFor="cash-partner" className="block text-xs font-bold uppercase text-slate-700">
-                  Đối tượng <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  id="cash-partner"
-                  required
-                  value={draft.partner}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, partner: event.target.value }))}
-                  placeholder="VD: Ca sáng / Nhà cung cấp"
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                />
-              </div>
+            <div>
+              <label htmlFor="cash-amount" className="block font-bold uppercase text-slate-700">
+                Số tiền (VND) <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="cash-amount"
+                type="number"
+                min={1}
+                step={1000}
+                required
+                value={draft.amount}
+                onChange={(event) => setDraft((prev) => ({ ...prev, amount: event.target.value }))}
+                placeholder="500000"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              />
+            </div>
 
-              <div>
-                <label htmlFor="cash-amount" className="block text-xs font-bold uppercase text-slate-700">
-                  Số tiền (VND) <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  id="cash-amount"
-                  type="number"
-                  min={1}
-                  step={1000}
-                  required
-                  value={draft.amount}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, amount: event.target.value }))}
-                  placeholder="500000"
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                />
-              </div>
+            <div>
+              <label htmlFor="cash-note" className="block font-bold uppercase text-slate-700">
+                Ghi chú
+              </label>
+              <textarea
+                id="cash-note"
+                rows={2}
+                value={draft.note}
+                onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
+                placeholder="Diễn giải chi tiết..."
+                className="mt-1 w-full resize-none rounded-lg border border-slate-300 p-2.5 text-sm font-medium text-slate-800 outline-none focus:border-[#0066cc]"
+              />
+            </div>
 
-              <div>
-                <label htmlFor="cash-note" className="block text-xs font-bold uppercase text-slate-700">
-                  Ghi chú
-                </label>
-                <textarea
-                  id="cash-note"
-                  value={draft.note}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
-                  placeholder="Diễn giải chi tiết..."
-                  className="mt-1 h-20 w-full resize-none rounded-lg border border-slate-300 p-3 text-sm font-medium text-slate-800 outline-none focus:border-[#0066cc]"
-                />
-              </div>
-
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="h-9 rounded-lg border border-slate-300 px-4 font-bold text-slate-700"
+              >
+                Hủy
+              </button>
               <button
                 type="submit"
                 disabled={submitting}
