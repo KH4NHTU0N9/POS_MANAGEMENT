@@ -1221,135 +1221,48 @@ export default function AdminInventoryPage() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
-                  <tr>
-                    <th className="whitespace-nowrap px-4 py-3 font-black">Nguyên liệu</th>
-                    <th className="whitespace-nowrap px-4 py-3 font-black">Mã lô</th>
-                    <th className="whitespace-nowrap px-4 py-3 font-black">Ngày nhập</th>
-                    <th className="whitespace-nowrap px-4 py-3 font-black">Hạn sử dụng (FEFO)</th>
-                    <th className="whitespace-nowrap px-4 py-3 text-right font-black">
-                      Còn lại / Ban đầu
-                    </th>
-                    <th className="whitespace-nowrap px-4 py-3 text-right font-black">Đơn giá</th>
-                    <th className="whitespace-nowrap px-4 py-3 text-right font-black">
-                      Giá trị tồn
-                    </th>
-                    <th className="whitespace-nowrap px-4 py-3 font-black">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {loading ? (
-                    <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-slate-600">
-                        <span className="inline-flex items-center gap-2 font-semibold">
-                          <Loader2 size={18} className="animate-spin text-[#0066cc]" />
-                          Đang tải danh sách lô hàng FEFO...
-                        </span>
-                      </td>
-                    </tr>
-                  ) : filteredFefoRows.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={8}
-                        className="px-4 py-12 text-center text-sm font-semibold text-slate-600"
-                      >
-                        Không có lô hàng nào khớp bộ lọc.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredFefoRows.map((row) => {
-                      const ratioPct =
-                        row.initialQty > 0
-                          ? Math.min(100, Math.round((row.remainingQty / row.initialQty) * 100))
-                          : 0;
-                      const value = row.remainingQty * row.unitCost;
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="inv-min" className="block font-bold uppercase text-slate-700">
+                  Ngưỡng tối thiểu
+                </label>
+                <input
+                  id="inv-min"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={minThreshold}
+                  onChange={(event) => setMinThreshold(event.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-cost" className="block font-bold uppercase text-slate-700">
+                  Đơn giá (VND)
+                </label>
+                <input
+                  id="inv-cost"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={unitCost}
+                  onChange={(event) => setUnitCost(event.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+            </div>
 
-                      return (
-                        <tr
-                          key={row.batchId}
-                          className={
-                            row.status === "expired"
-                              ? "bg-rose-50/70"
-                              : row.status === "near"
-                                ? "bg-amber-50/70"
-                                : "hover:bg-emerald-50/30"
-                          }
-                        >
-                          <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-900">
-                            {row.ingredient}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-slate-600">
-                            {row.batchId.slice(0, 8).toUpperCase()}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-slate-600">
-                            {formatDateShort(row.receivedDate)}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-900">
-                            {formatDateShort(row.expiryDate)}
-                            {row.daysLeft !== null && (
-                              <span
-                                className={`ml-1.5 text-xs font-semibold ${
-                                  row.status === "expired"
-                                    ? "text-rose-700"
-                                    : row.status === "near"
-                                      ? "text-amber-700"
-                                      : "text-emerald-700"
-                                }`}
-                              >
-                                ({row.daysLeft < 0 ? `quá ${Math.abs(row.daysLeft)} ngày` : `còn ${row.daysLeft} ngày`})
-                              </span>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-right">
-                            <div className="font-bold tabular-nums text-slate-900">
-                              {row.remainingQty.toLocaleString("vi-VN")} /{" "}
-                              {row.initialQty.toLocaleString("vi-VN")} {row.unit}
-                            </div>
-                            <div className="mt-1 h-1.5 w-28 ml-auto overflow-hidden rounded-full bg-slate-200">
-                              <div
-                                className={`h-full rounded-full ${
-                                  row.status === "expired"
-                                    ? "bg-rose-600"
-                                    : row.status === "near"
-                                      ? "bg-amber-500"
-                                      : "bg-emerald-600"
-                                }`}
-                                style={{ width: `${ratioPct}%` }}
-                              />
-                            </div>
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-slate-700">
-                            {formatVnd(row.unitCost)}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3 text-right font-bold tabular-nums text-[#0066cc]">
-                            {formatVnd(value)}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3">
-                            {row.status === "expired" ? (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-xs font-bold text-white">
-                                <AlertTriangle size={12} />
-                                Đã hết hạn
-                              </span>
-                            ) : row.status === "near" ? (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">
-                                <CalendarClock size={12} />
-                                Sắp hết hạn &le; 14 ngày
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                                <CheckCircle2 size={12} />
-                                An toàn
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+            <div>
+              <label htmlFor="inv-expiry" className="block font-bold uppercase text-slate-700">
+                Hạn sử dụng lô mới (tùy chọn)
+              </label>
+              <input
+                id="inv-expiry"
+                type="date"
+                value={expiryDate}
+                onChange={(event) => setExpiryDate(event.target.value)}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              />
             </div>
           </div>
         )}
