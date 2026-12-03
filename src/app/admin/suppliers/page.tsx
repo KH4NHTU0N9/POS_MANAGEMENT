@@ -805,8 +805,151 @@ export default function AdminSuppliersPage() {
               className="flex items-center justify-end gap-1"
               onClick={(e) => e.stopPropagation()}
             >
-              <X size={16} />
-            </button>
+              <button
+                type="button"
+                disabled={s.debt <= 0}
+                onClick={() => openPayModal(s)}
+                title={
+                  s.debt > 0 ? "Lập phiếu chi trả nợ NCC" : "Nhà cung cấp không có công nợ"
+                }
+                className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+              >
+                <Banknote size={12} /> Trả nợ
+              </button>
+              <button
+                type="button"
+                disabled={!canEditOrDelete}
+                onClick={() => openEditModal(s)}
+                title={
+                  canEditOrDelete
+                    ? "Sửa thông tin NCC"
+                    : "Chỉ Quản trị HQ mới được sửa NCC toàn hệ thống"
+                }
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-40"
+              >
+                <Pencil size={12} />
+              </button>
+              <button
+                type="button"
+                disabled={!canEditOrDelete}
+                onClick={() => setDeleteTarget(s)}
+                title={
+                  canEditOrDelete
+                    ? "Xóa hoặc ngừng giao dịch NCC"
+                    : "Chỉ Quản trị HQ mới được xóa NCC toàn hệ thống"
+                }
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50 disabled:opacity-40"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          );
+        }}
+        detailItem={selectedSupplier}
+        onCloseDetail={() => setSelectedSupplier(null)}
+        detailTitle={selectedSupplier ? selectedSupplier.name : ""}
+        detailSubtitle={
+          selectedSupplier
+            ? `${selectedSupplier.code} · ${selectedSupplier.isActive ? "Đang hoạt động" : "Ngừng giao dịch"}`
+            : ""
+        }
+        renderDetail={(s) => {
+          const payments = s.cashEntries ?? s.recentPayments ?? [];
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div>
+                  <div className="text-slate-500">Tổng giá trị nhập</div>
+                  <div className="font-bold text-slate-900">{formatVnd(s.totalPurchased)}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Công nợ hiện tại (TK 331)</div>
+                  <div className="font-black text-rose-700">{formatVnd(s.debt)}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Đã trả / Trả hàng</div>
+                  <div className="font-semibold text-emerald-700">
+                    {formatVnd(s.totalPaid)} · Trả: {formatVnd(s.totalReturned)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Mã số thuế / Chứng từ</div>
+                  <div className="font-semibold text-slate-800">
+                    {s.taxCode || "—"} · {s.documentCount} phiếu
+                  </div>
+                </div>
+                <div className="col-span-2">
+                  <div className="text-slate-500">Liên hệ &amp; Địa chỉ</div>
+                  <div className="font-semibold text-slate-800">
+                    {[s.phone, s.email, s.address].filter(Boolean).join(" · ") || "—"}
+                  </div>
+                </div>
+                {s.note && (
+                  <div className="col-span-2">
+                    <div className="text-slate-500">Ghi chú</div>
+                    <div className="font-medium text-slate-800">{s.note}</div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <h4 className="mb-2 flex items-center gap-1.5 font-bold text-slate-800">
+                  <Receipt size={13} className="text-[#0066cc]" />
+                  Lịch sử phiếu chi trả nợ gần đây ({payments.length})
+                </h4>
+                {payments.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-slate-400">
+                    Chưa phát sinh phiếu chi thanh toán nào cho nhà cung cấp này.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                    {payments.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold text-slate-800">
+                            {entry.code}{" "}
+                            <span className="font-sans font-normal text-slate-500">
+                              · {entry.createdDate}
+                            </span>
+                          </div>
+                          {entry.note && (
+                            <div className="truncate text-[11px] text-slate-500">{entry.note}</div>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-black tabular-nums text-emerald-700">
+                          -{formatVnd(entry.amount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        }}
+        detailActions={(s) => (
+          <div className="flex flex-wrap gap-2">
+            {s.debt > 0 && (
+              <button
+                type="button"
+                onClick={() => openPayModal(s)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white"
+              >
+                <Banknote size={13} /> Trả nợ NCC
+              </button>
+            )}
+            {(isHqAdmin || s.branchId !== null) && (
+              <button
+                type="button"
+                onClick={() => openEditModal(s)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+              >
+                <Pencil size={13} /> Chỉnh sửa NCC
+              </button>
+            )}
           </div>
         )}
 
