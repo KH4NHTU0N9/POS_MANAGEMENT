@@ -266,3 +266,68 @@ export function AccountProfileModal({
                 <label className="mb-1 block text-xs font-bold text-slate-700">
                   Mật khẩu hiện tại
                 </label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#0066cc] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Mật khẩu mới (tối thiểu 8 ký tự)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#0066cc] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Xác nhận mật khẩu mới
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#0066cc] focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end pt-2 border-t border-slate-100">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {busy && <Loader2 size={14} className="animate-spin" />}
+                  Đổi mật khẩu
+                </button>
+              </div>
+            </form>
+          )}
+
+          {tab === "devices" && (
+            <div className="space-y-2.5">
+              {loadingSessions ? (
+                <div className="py-6 text-center text-xs text-slate-500">Đang tải danh sách thiết bị...</div>
+              ) : sessions.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-500">Không có phiên đăng nhập nào.</div>
+              ) : (
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200">
+                  {sessions.map((s) => (
+                    <div key={s.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-800">
+                          Kênh {s.channel}{" "}
+                          {s.isCurrent && (
+                            <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Thiết bị hiện tại
+                            </span>
+                          )}
