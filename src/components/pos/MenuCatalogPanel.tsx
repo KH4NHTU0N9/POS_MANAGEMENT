@@ -95,34 +95,73 @@ export function MenuCatalogPanel({
         visible ? "flex" : "hidden xl:flex"
       }`}
     >
-      {/* Search + 1-tap 86 Toggle Row */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-2">
-        <div className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-slate-300 bg-white px-2.5 focus-within:border-[#0066cc] focus-within:ring-2 focus-within:ring-blue-100 transition">
-          <Search size={15} className="shrink-0 text-slate-400" />
-          <input
-            ref={searchInputRef}
-            value={searchQuery}
-            onChange={(e) => onSearchQueryChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && searchQuery.trim().length > 0) {
-                e.preventDefault();
-                onSkuEnterAdd(searchQuery.trim());
-              }
-            }}
-            placeholder="Tìm món, quét barcode / nhập SKU rồi Enter (F3)"
-            aria-label="Tìm kiếm thực đơn hoặc quét mã vạch"
-            className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchQueryChange("")}
-              aria-label="Xóa từ khóa tìm kiếm"
-              className="text-slate-400 hover:text-slate-700"
-            >
-              <X size={14} />
-            </button>
-          )}
+      {/* Search + Sort + Grid/List + 1-tap 86 Toggle Row */}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/70 px-3 py-2">
+        {!hideSearch && (
+          <div className="flex h-9 min-w-[180px] flex-1 items-center rounded-lg border border-slate-300 bg-white px-2.5 focus-within:border-[#0066cc] focus-within:ring-2 focus-within:ring-blue-100 transition">
+            <Search size={15} className="shrink-0 text-slate-400" />
+            <input
+              ref={searchInputRef}
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && searchQuery.trim().length > 0) {
+                  e.preventDefault();
+                  onSkuEnterAdd(searchQuery.trim());
+                }
+              }}
+              placeholder="Tìm món, quét barcode / SKU (F3)"
+              aria-label="Tìm kiếm thực đơn hoặc quét mã vạch"
+              className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchQueryChange("")}
+                aria-label="Xóa từ khóa tìm kiếm"
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
+
+        <select
+          aria-label="Sắp xếp thực đơn"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700"
+        >
+          <option value="default">Mặc định</option>
+          <option value="alpha">Tên A → Z</option>
+          <option value="price_asc">Giá tăng</option>
+          <option value="price_desc">Giá giảm</option>
+        </select>
+
+        <div className="flex items-center rounded-lg border border-slate-300 bg-white p-0.5">
+          <button
+            type="button"
+            onClick={() => (onChangeMenuViewMode ? onChangeMenuViewMode("grid") : setLocalViewMode("grid"))}
+            title="Dạng lưới thẻ"
+            aria-label="Dạng lưới"
+            className={`flex h-7 w-7 items-center justify-center rounded-md ${
+              viewMode === "grid" ? "bg-[#0066cc] text-white" : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            <LayoutGrid size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => (onChangeMenuViewMode ? onChangeMenuViewMode("list") : setLocalViewMode("list"))}
+            title="Dạng danh sách gọn"
+            aria-label="Dạng danh sách"
+            className={`flex h-7 w-7 items-center justify-center rounded-md ${
+              viewMode === "list" ? "bg-[#0066cc] text-white" : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            <List size={13} />
+          </button>
         </div>
 
         {canManage86 && (
