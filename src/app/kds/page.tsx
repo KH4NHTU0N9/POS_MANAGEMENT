@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   Snowflake,
   Store,
   Volume2,
@@ -39,7 +40,7 @@ type Station = "HOT" | "COLD" | "BAR";
 type ItemStatus = "PENDING" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
 type OrderStatus = "PENDING" | "PREPARING" | "SERVED" | "COMPLETED" | "CANCELLED";
 type HoldState = "NONE" | "HELD" | "FIRED";
-type ViewMode = "EXPO" | "BATCH";
+type ViewMode = "EXPO" | "BATCH" | "PRIORITY";
 type SlaTier = "OK" | "WARN" | "OVERDUE";
 
 type KdsProduct = {
@@ -331,9 +332,9 @@ function computeWaitMinutes(createdMs: number, nowMs: number | null): number {
   return Math.max(0, Math.floor((nowMs - createdMs) / 60_000));
 }
 
-function getSlaTier(waitMinutes: number): SlaTier {
-  if (waitMinutes > 20) return "OVERDUE";
-  if (waitMinutes >= 10) return "WARN";
+function getSlaTier(waitMinutes: number, warnMin = 10, overdueMin = 20): SlaTier {
+  if (waitMinutes > overdueMin) return "OVERDUE";
+  if (waitMinutes >= warnMin) return "WARN";
   return "OK";
 }
 
@@ -428,6 +429,12 @@ export default function KdsPage() {
   const [viewMode, setViewMode] = useState<ViewMode>("EXPO");
   const [stationFilter, setStationFilter] = useState<"ALL" | Station>("ALL");
   const [slaFilter, setSlaFilter] = useState<"ALL" | "WARN" | "OVERDUE">("ALL");
+  const [kdsSearch, setKdsSearch] = useState("");
+  const [channelFilter, setChannelFilter] = useState<"ALL" | "DINE_IN" | "TAKE_AWAY" | "DELIVERY">("ALL");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [warnMinutes, setWarnMinutes] = useState(10);
+  const [overdueMinutes, setOverdueMinutes] = useState(20);
+  const [largeCards, setLargeCards] = useState(false);
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [socketConnected, setSocketConnected] = useState(false);
@@ -956,7 +963,7 @@ export default function KdsPage() {
         const meta = getItemProduct(item);
         const createdMs = computeCreatedMs(item.createdAt, order.createdAt);
         const waitMinutes = computeWaitMinutes(createdMs, nowMs);
-        const slaTier = getSlaTier(waitMinutes);
+        const slaTier = getSlaTier(waitMinutes, warnMinutes, overdueMinutes);
         const modifierTags = extractModifierTags(item);
         const canonicalModifiersKey = buildCanonicalModifiersKey(item);
         const normalizedNote = normalizeNoteForBatch(item.note);
@@ -981,7 +988,7 @@ export default function KdsPage() {
       }
     }
     return items.sort((a, b) => a.createdMs - b.createdMs);
-  }, [orders, nowMs]);
+  }, [orders, nowMs, warnMinutes, overdueMinutes]);
 
   // Station badge counts (before station filter, after SLA filter)
   const stationCounts = useMemo(() => {
@@ -998,15 +1005,32 @@ export default function KdsPage() {
     [allActiveItems],
   );
 
-  // Filtered active items by station + SLA
+  // Filtered active items by station + SLA + Search + Channel
   const filteredActiveItems = useMemo(() => {
+    const q = normalizeSearchText(kdsSearch);
     return allActiveItems.filter((entry) => {
       if (stationFilter !== "ALL" && entry.station !== stationFilter) return false;
-      if (slaFilter === "WARN" && entry.waitMinutes < 10) return false;
-      if (slaFilter === "OVERDUE" && entry.waitMinutes <= 20) return false;
+      if (slaFilter === "WARN" && entry.waitMinutes < warnMinutes) return false;
+      if (slaFilter === "OVERDUE" && entry.waitMinutes <= overdueMinutes) return false;
+      if (channelFilter !== "ALL" && entry.order.channel !== channelFilter) return false;
+      if (q) {
+        const hay = normalizeSearchText(
+          `${entry.productName} ${entry.variantName ?? ""} ${getOrderLocation(entry.order)} ${entry.item.note ?? ""}`,
+        );
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [allActiveItems, stationFilter, slaFilter]);
+  }, [allActiveItems, channelFilter, kdsSearch, overdueMinutes, slaFilter, stationFilter, warnMinutes]);
+
+  const priorityItems = useMemo(() => {
+    return [...filteredActiveItems].sort((a, b) => {
+      const rank = (t: SlaTier) => (t === "OVERDUE" ? 2 : t === "WARN" ? 1 : 0);
+      const rd = rank(b.slaTier) - rank(a.slaTier);
+      if (rd !== 0) return rd;
+      return b.waitMinutes - a.waitMinutes || a.createdMs - b.createdMs;
+    });
+  }, [filteredActiveItems]);
 
   // View 1: Expo / Table grouped orders
   const expoOrders = useMemo(() => {
