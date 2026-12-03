@@ -202,3 +202,86 @@ export default function AdminOrdersPage() {
       },
       {
         key: "channel",
+        label: "Kênh đặt hàng",
+        render: (r) => (
+          <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#0066cc]">
+            {r.channel}
+          </span>
+        ),
+      },
+      {
+        key: "totalAmount",
+        label: "Giá trị / Tiền cọc",
+        align: "right",
+        render: (r) => <span className="font-bold tabular-nums">{formatVnd(r.totalAmount)}</span>,
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (r) => (
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+            {r.status}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  return (
+    <AppShell
+      title="Đơn Đặt hàng & Đặt trước"
+      subtitle="Theo dõi đơn đặt món giao hàng, mang về, đặt món trước kèm lịch hẹn bàn và đồng bộ xử lý xuống Thu ngân POS."
+    >
+      <KiotWorkspaceLayout<CustomerOrderRow>
+        storageKey="admin_orders"
+        defaultDensity="compact"
+        summaryStrip={
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <span>
+                <span className="text-slate-500">Tổng đơn đặt:</span>{" "}
+                <strong className="text-slate-900">{filtered.length}</strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Đặt trước / Lễ tân:</span>{" "}
+                <strong className="text-[#0066cc]">
+                  {filtered.filter((r) => r.source === "PRE_ORDER").length}
+                </strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Giao hàng &amp; Mang đi:</span>{" "}
+                <strong className="text-emerald-700">
+                  {filtered.filter((r) => r.source === "ORDER").length}
+                </strong>
+              </span>
+            </div>
+            <Link href="/reception" className="inline-flex items-center gap-1 font-bold text-[#0066cc] hover:underline">
+              Mở màn hình Lễ tân / Đặt bàn <ExternalLink size={12} />
+            </Link>
+          </div>
+        }
+        alerts={
+          <>
+            {error && (
+              <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800">
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle size={15} /> {error}
+                </span>
+                <button type="button" onClick={() => setError(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 size={15} /> {notice}
+                </span>
+                <button type="button" onClick={() => setNotice(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+          </>
+        }
