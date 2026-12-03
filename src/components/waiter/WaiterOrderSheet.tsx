@@ -250,11 +250,11 @@ export function WaiterOrderSheet({
                           if (next <= (isDecimal ? 0.04 : 0)) onRemoveDraftLine(line.lineKey);
                           else onUpdateDraftQty(line.lineKey, next);
                         }}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 active:scale-95"
                       >
-                        <Minus size={14} />
+                        <Minus size={16} />
                       </button>
-                      <span className="min-w-6 text-center text-xs font-black tabular-nums">
+                      <span className="min-w-7 text-center text-sm font-black tabular-nums">
                         {formatQty(line.quantity)}
                       </span>
                       <button
@@ -266,9 +266,9 @@ export function WaiterOrderSheet({
                             Number((line.quantity + step).toFixed(3)),
                           );
                         }}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0066cc] text-white"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0066cc] text-white active:scale-95"
                       >
-                        <Plus size={14} />
+                        <Plus size={16} />
                       </button>
                       <button
                         type="button"
@@ -277,9 +277,9 @@ export function WaiterOrderSheet({
                           onRemoveDraftLine(line.lineKey);
                         }}
                         aria-label="Xóa món nháp"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl text-rose-600 hover:bg-rose-50 active:scale-95"
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
                   </div>
@@ -361,9 +361,9 @@ export function WaiterOrderSheet({
                           type="button"
                           disabled={firingItemId === item.id}
                           onClick={() => onFireHeldItem(item)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-orange-600 px-2.5 text-[11px] font-black text-white"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-orange-600 px-3 text-xs font-black text-white active:scale-95"
                         >
-                          <Flame size={12} />
+                          <Flame size={14} />
                           <span>Ra món</span>
                         </button>
                       )}
