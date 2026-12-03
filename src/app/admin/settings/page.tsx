@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
+import { PosParameterStudio } from "@/components/admin/PosParameterStudio";
 import { buildCsv } from "@/lib/csv";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
 import { DEFAULT_LOYALTY_TIER_RULES, parseLoyaltyTierThresholds } from "@/lib/pos/loyalty";
@@ -116,7 +117,7 @@ const SETTING_HINTS: Record<string, SettingHintMeta> = {
   },
 };
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 200;
 
 const ADMIN_ONLY_EXACT = new Set([
   "inventory.allow_negative",
@@ -281,6 +282,7 @@ export default function AdminSettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [viewMode, setViewMode] = useState<"grouped" | "raw">("grouped");
   const [groupFilter, setGroupFilter] = useState<string>("Tất cả");
   const [statusFilter, setStatusFilter] = useState<"Tất cả" | "Bật" | "Tắt">("Tất cả");
 
@@ -704,6 +706,54 @@ export default function AdminSettingsPage() {
             </button>
           </div>
         )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("grouped")}
+              className={`h-9 rounded-lg px-3.5 text-xs font-bold transition ${
+                viewMode === "grouped"
+                  ? "bg-[#0066cc] text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Thiết lập cửa hàng (6 nhóm)
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("raw")}
+              className={`h-9 rounded-lg px-3.5 text-xs font-bold transition ${
+                viewMode === "raw"
+                  ? "bg-[#0066cc] text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              Bảng tham số kỹ thuật (Key/Value · {total})
+            </button>
+          </div>
+          <Link
+            href="/admin/settings/print-templates"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <Printer size={14} /> Mẫu in K80 / A4
+          </Link>
+        </div>
+
+        {viewMode === "grouped" ? (
+          <PosParameterStudio
+            settingsRows={rows}
+            isAdmin={isAdmin}
+            withBranchParam={withBranchParam}
+            onSaved={async (msg) => {
+              const result = await fetchSettings(page);
+              setRows(result.rows);
+              setTotal(result.total);
+              setNotice(msg);
+            }}
+          />
+        ) : (
+        <>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
