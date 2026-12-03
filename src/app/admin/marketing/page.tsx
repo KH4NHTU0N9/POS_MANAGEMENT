@@ -1,13 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
+  Globe,
   Mail,
   MessageSquare,
   Plus,
+  Save,
   Send,
+  Share2,
+  Smartphone,
   Sparkles,
   X,
 } from "lucide-react";
@@ -39,6 +44,84 @@ type CampaignDto = {
   failedCount: number;
   sentAt: string | null;
   logs: DeliveryLogDto[];
+};
+
+type MarketingTab = "campaigns" | "zma" | "website" | "facebook";
+
+type ZnsQuickTemplate = {
+  id: string;
+  label: string;
+  segment: string;
+  name: string;
+  templateContent: string;
+};
+
+const ZNS_QUICK_TEMPLATES: ZnsQuickTemplate[] = [
+  {
+    id: "thanks",
+    label: "1. Cảm ơn thanh toán",
+    segment: "ALL_CUSTOMERS",
+    name: "ZNS Cảm ơn khách thanh toán tại quán",
+    templateContent:
+      "Cảm ơn {{customerName}} đã dùng bữa tại {{branchName}}! Điểm tích lũy hiện tại: {{points}}. Hẹn gặp lại quý khách!",
+  },
+  {
+    id: "loyalty",
+    label: "2. Tích điểm & Hạng thẻ",
+    segment: "EXPIRING_POINTS",
+    name: "ZNS Thông báo tích điểm & ưu đãi thành viên",
+    templateContent:
+      "Chào {{customerName}}, bạn đang có {{points}} điểm tại {{branchName}}. Dùng mã {{voucherCode}} cho đơn tiếp theo nhé!",
+  },
+  {
+    id: "birthday",
+    label: "3. Chúc mừng sinh nhật",
+    segment: "BIRTHDAY",
+    name: "ZNS Chúc mừng sinh nhật tặng Voucher",
+    templateContent:
+      "Chúc mừng sinh nhật {{customerName}}! {{branchName}} gửi tặng mã ưu đãi {{voucherCode}} nhân dịp đặc biệt của bạn.",
+  },
+  {
+    id: "booking",
+    label: "4. Xác nhận đặt bàn",
+    segment: "ALL_CUSTOMERS",
+    name: "ZNS Xác nhận lịch đặt bàn trước",
+    templateContent:
+      "Chào {{customerName}}, {{branchName}} đã ghi nhận đặt bàn của quý khách. Vui lòng xuất trình SĐT khi tới quán!",
+  },
+  {
+    id: "delivery",
+    label: "5. Cập nhật đơn giao hàng",
+    segment: "ALL_CUSTOMERS",
+    name: "ZNS Xác nhận đơn giao hàng",
+    templateContent:
+      "Đơn hàng của {{customerName}} tại {{branchName}} đang được giao. Cảm ơn quý khách (Điểm TV: {{points}}).",
+  },
+  {
+    id: "winback",
+    label: "6. Chăm sóc khách > 30 ngày",
+    segment: "INACTIVE_30D",
+    name: "ZNS Mời khách quay lại sau 30 ngày",
+    templateContent:
+      "Lâu rồi chưa gặp {{customerName}}! Ghé {{branchName}} tuần này và nhập mã {{voucherCode}} để nhận ưu đãi riêng nhé.",
+  },
+];
+
+type ChannelChannelConfig = {
+  zma: { enabled: boolean; appId: string; oaId: string; welcomeVoucher: string };
+  website: { enabled: boolean; storeSlug: string; customDomain: string; autoConfirmOrder: boolean };
+  facebook: { enabled: boolean; pageId: string; pageName: string; autoReply: string };
+};
+
+const DEFAULT_CHANNEL_CONFIG: ChannelChannelConfig = {
+  zma: { enabled: false, appId: "", oaId: "", welcomeVoucher: "" },
+  website: { enabled: true, storeSlug: "", customDomain: "", autoConfirmOrder: false },
+  facebook: {
+    enabled: false,
+    pageId: "",
+    pageName: "",
+    autoReply: "Cảm ơn bạn đã nhắn tin! Vui lòng để lại SĐT để nhân viên hỗ trợ đặt bàn / đặt món.",
+  },
 };
 
 const SEGMENT_LABELS: Record<string, string> = {
