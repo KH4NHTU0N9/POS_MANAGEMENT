@@ -726,6 +726,11 @@ export default function AdminInternalUsePage() {
         onResetFilters={() => {
           setStatusFilter("ALL");
           setPurposeFilter("ALL");
+          setCreatorFilter("ALL");
+          setRecipientFilter("");
+          setFromDate("");
+          setToDate("");
+          setShowAllTime(false);
           setSearch("");
         }}
         searchValue={search}
