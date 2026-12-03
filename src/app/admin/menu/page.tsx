@@ -2992,38 +2992,225 @@ export default function EnterpriseMenuPage() {
                       setStatusFilter(event.target.value as "" | "active" | "inactive");
                       setPage(1);
                     }}
-                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
                   >
                     <option value="">Tất cả trạng thái</option>
                     <option value="active">Đang kinh doanh</option>
                     <option value="inactive">Tạm dừng</option>
                   </select>
+                </div>
+              </div>
+            }
+            activeFilterCount={activeProductFilterCount}
+            onResetFilters={() => {
+              setCategoryFilter("");
+              setStatusFilter("");
+              setProductTypeFilter("");
+              setStationFilter("");
+              setStock86Filter("");
+              setSkuAdvFilter("");
+              setSearchInput("");
+              setAppliedSearch("");
+              setPage(1);
+            }}
+            searchValue={searchInput}
+            onSearchChange={(val) => {
+              setSearchInput(val);
+              setAppliedSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Tìm theo tên món, SKU, biến thể, nhóm hàng..."
+            advancedSearch={
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                    Tìm theo SKU / ĐVT / Size
+                  </label>
+                  <input
+                    value={skuAdvFilter}
+                    onChange={(e) => setSkuAdvFilter(e.target.value)}
+                    placeholder="VD: Size L, PHO, Ly, Kg..."
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                  />
+                </div>
+                <div className="flex items-end">
                   <button
-                    type="submit"
-                    className="h-10 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3]"
+                    type="button"
+                    onClick={() => {
+                      setPage(1);
+                      setAppliedSearch(searchInput.trim());
+                    }}
+                    className="h-8 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
                   >
-                    Tìm kiếm
+                    Áp dụng tìm kiếm
                   </button>
                 </div>
               </div>
-            </form>
+            }
+            columns={productColumns}
+            rows={filteredProducts}
+            rowKey={(p) => p.id}
+            loading={productsLoading}
+            emptyMessage="Không có sản phẩm nào phù hợp điều kiện lọc."
+            onRowClick={(p) => {
+              setSelectedProductId(p.id);
+              setDrawerTab("info");
+              setAddingVariantProductId(null);
+            }}
+            renderActions={(product) => (
+              <div
+                className="flex items-center justify-end gap-1"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {isHqAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openEditProductModal(product)}
+                      title="Sửa sản phẩm"
+                      aria-label={`Sửa ${product.name}`}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingProduct(product)}
+                      title="Xóa sản phẩm"
+                      aria-label={`Xóa ${product.name}`}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            extraActions={
+              <select
+                aria-label="Số sản phẩm mỗi trang"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700"
+              >
+                <option value={20}>20 / trang</option>
+                <option value={50}>50 / trang</option>
+                <option value={100}>100 / trang</option>
+              </select>
+            }
+            pagination={{
+              page,
+              totalPages,
+              total: totalProducts,
+              onPageChange: (next) => setPage(next),
+            }}
+            detailItem={selectedProduct}
+            onCloseDetail={() => setSelectedProductId(null)}
+            detailTitle={selectedProduct ? selectedProduct.name : ""}
+            detailSubtitle={
+              selectedProduct
+                ? `${selectedProduct.category.name} · ${STATION_LABELS[selectedProduct.kitchenStation] ?? selectedProduct.kitchenStation}`
+                : ""
+            }
+            renderDetail={(product) => (
+              <div className="space-y-4 text-xs">
+                <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+                  {[
+                    { id: "info" as const, label: "Thông tin" },
+                    { id: "variants" as const, label: `Biến thể (${product.variants.length})` },
+                    {
+                      id: "bom" as const,
+                      label: `BOM & Topping (${product.modifierGroups.length})`,
+                    },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setDrawerTab(tab.id)}
+                      className={`flex-1 rounded-md px-2.5 py-1.5 font-bold transition ${
+                        drawerTab === tab.id
+                          ? "bg-white text-[#0066cc] shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
 
-            {productsLoading ? (
-              <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-slate-600 shadow-sm">
-                <span className="inline-flex items-center gap-2 font-semibold">
-                  <Loader2 size={18} className="animate-spin text-[#0066cc]" />
-                  Đang tải danh mục sản phẩm & biến thể...
-                </span>
-              </div>
-            ) : products.length === 0 ? (
-              <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-sm font-semibold text-slate-600 shadow-sm">
-                Không có sản phẩm nào phù hợp điều kiện lọc.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {products.map((product) => {
-                  const isCollapsed = Boolean(collapsedProductIds[product.id]);
-                  const isAddingVar = addingVariantProductId === product.id;
+                {drawerTab === "info" && (
+                  <div className="space-y-3">
+                    <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                        {product.imageUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={product.imageUrl}
+                            alt={product.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-slate-400">
+                            <ImagePlus size={20} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="text-sm font-black text-slate-900">{product.name}</div>
+                        <div className="text-slate-600">
+                          ĐVT: <b>{product.unit || "Phần"}</b> · Thuế: <b>{product.taxCategory.name}</b>
+                        </div>
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {product.allowDecimalQty && (
+                            <span className="inline-flex items-center gap-1 rounded bg-cyan-100 px-1.5 py-0.5 text-[10px] font-bold text-cyan-900">
+                              <Scale size={10} /> Bán theo cân
+                            </span>
+                          )}
+                          {product.isOpenPrice && (
+                            <span className="inline-flex items-center gap-1 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800">
+                              <Sparkles size={10} /> Thời giá
+                            </span>
+                          )}
+                          {product.productType === "TIMED_SERVICE" && (
+                            <span className="inline-flex items-center gap-1 rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-900">
+                              <Clock3 size={10} /> {formatVnd(product.hourlyRate ?? 0)}/giờ · Block{" "}
+                              {product.billingUnitMinutes ?? 15}p
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {product.description && (
+                      <div className="rounded-xl border border-slate-200 p-3 text-slate-700">
+                        <div className="mb-1 text-[11px] font-bold uppercase text-slate-400">
+                          Mô tả món
+                        </div>
+                        {product.description}
+                      </div>
+                    )}
+                    {isHqAdmin && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditProductModal(product)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3 font-bold text-white"
+                        >
+                          <Pencil size={13} /> Chỉnh sửa thông tin
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingProduct(product)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 font-bold text-rose-700"
+                        >
+                          <Trash2 size={13} /> Xóa / Ngừng bán
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                   return (
                     <div
