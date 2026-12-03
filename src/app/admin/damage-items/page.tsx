@@ -577,3 +577,49 @@ export default function AdminDamageItemsPage() {
                   </button>
                 </div>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  const m = materials[0];
+                  if (!m) return;
+                  setLines((prev) => [
+                    ...prev,
+                    { key: `w-${Date.now()}-${prev.length}`, materialId: m.id, quantity: "1", unitCost: String(m.unitCost) },
+                  ]);
+                }}
+                className="font-bold text-[#0066cc] hover:underline"
+              >
+                + Thêm dòng nguyên liệu
+              </button>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="h-9 rounded-lg border border-slate-200 px-4 font-bold"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitDoc("DRAFT")}
+                className="h-9 rounded-lg border border-blue-200 bg-blue-50 px-4 font-bold text-[#0066cc]"
+              >
+                Lưu tạm
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitDoc("COMPLETED")}
+                className="inline-flex h-9 items-center gap-1 rounded-lg bg-rose-600 px-4 font-bold text-white"
+              >
+                <Save size={13} /> Hoàn thành xuất hủy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
