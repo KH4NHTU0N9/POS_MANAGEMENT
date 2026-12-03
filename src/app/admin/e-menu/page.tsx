@@ -133,3 +133,68 @@ export default function AdminEMenuPage() {
     return () => clearTimeout(id);
   }, [loadAll]);
 
+  async function handleSave() {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const requests: Array<Promise<Response>> = [
+        fetch(withBranchParam("/api/admin/settings"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            upsert: true,
+            group: "QR Order",
+            key: "emenu.config",
+            name: "Cấu hình giao diện & tiện ích E-Menu QR tại bàn",
+            value: JSON.stringify(config),
+            enabled: true,
+          }),
+        }),
+      ];
+
+      if (isAdmin) {
+        requests.push(
+          fetch(withBranchParam("/api/admin/settings"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              upsert: true,
+              group: "QR Order",
+              key: "qr.require_staff_approval",
+              name: "Yêu cầu thu ngân/phục vụ duyệt đơn QR trước khi gửi bếp",
+              value: requireStaffApproval ? "true" : "false",
+              enabled: true,
+            }),
+          }),
+        );
+      }
+
+      const responses = await Promise.all(requests);
+      for (const res of responses) {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error || `Không thể lưu thiết lập (${res.status})`);
+        }
+      }
+      setNotice(
+        isAdmin
+          ? "Đã lưu toàn bộ cấu hình E-Menu & quy trình duyệt đơn QR."
+          : "Đã lưu cấu hình giao diện E-Menu. (Quy tắc duyệt đơn QR chỉ Quản trị viên HQ thay đổi).",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi lưu cấu hình E-Menu.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const publicStorePath = branchSlug ? `/store/${branchSlug}` : "/store";
+
+  return (
+    <AppShell
+      title="Gọi món qua mã QR (E-Menu)"
+      subtitle="Thiết lập quy trình xác nhận đơn QR tại bàn, nút gọi phục vụ/thanh toán, Wi-Fi khách và giao diện thực đơn điện tử."
+      right={
+        <div className="flex items-center gap-2">
+          <Link
