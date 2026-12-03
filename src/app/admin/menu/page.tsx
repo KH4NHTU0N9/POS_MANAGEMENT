@@ -2886,52 +2886,32 @@ export default function EnterpriseMenuPage() {
                     </strong>
                   </span>
                 </div>
-                <div className="mt-2 text-2xl font-black text-slate-900">{totalProducts}</div>
+                {isHqAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryModalOpen(true)}
+                    className="inline-flex items-center gap-1 font-bold text-[#0066cc] hover:underline"
+                  >
+                    <FolderPlus size={13} /> Tạo nhóm món
+                  </button>
+                )}
               </div>
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Biến thể trên trang này
-                </div>
-                <div className="mt-2 text-2xl font-black text-[#0066cc]">{totalVariantsOnPage}</div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Đang báo hết (86)
-                </div>
-                <div
-                  className={`mt-2 text-2xl font-black ${
-                    unavailableCountOnPage > 0 ? "text-rose-700" : "text-emerald-700"
-                  }`}
-                >
-                  {unavailableCountOnPage}
-                </div>
-              </div>
-            </div>
-
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                setPage(1);
-                setAppliedSearch(searchInput.trim());
-              }}
-              className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-                <div className="relative flex-1">
-                  <Search
-                    size={17}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
-                  />
-                  <input
-                    type="search"
-                    value={searchInput}
-                    onChange={(event) => setSearchInput(event.target.value)}
-                    placeholder="Tìm theo tên món, SKU, biến thể, nhóm hàng..."
-                    aria-label="Tìm kiếm sản phẩm"
-                    className="h-10 w-full rounded-lg border border-slate-300 pl-10 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
+            }
+            filters={
+              <div className="space-y-3">
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-700">Nhóm hàng</label>
+                    {isHqAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setCategoryModalOpen(true)}
+                        className="text-[11px] font-bold text-[#0066cc] hover:underline"
+                      >
+                        + Nhóm
+                      </button>
+                    )}
+                  </div>
                   <select
                     value={categoryFilter}
                     aria-label="Lọc nhóm hàng"
@@ -2939,15 +2919,72 @@ export default function EnterpriseMenuPage() {
                       setCategoryFilter(event.target.value);
                       setPage(1);
                     }}
-                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
                   >
                     <option value="">Tất cả nhóm hàng</option>
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
+                    {categories.map((cat) => {
+                      const parentName = categoryTree[cat.id]
+                        ? categories.find((c) => c.id === categoryTree[cat.id])?.name
+                        : null;
+                      return (
+                        <option key={cat.id} value={cat.id}>
+                          {parentName ? `↳ ${cat.name} (${parentName})` : cat.name}
+                        </option>
+                      );
+                    })}
                   </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Loại thực đơn</label>
+                  <select
+                    value={productTypeFilter}
+                    onChange={(e) =>
+                      setProductTypeFilter(
+                        e.target.value as "" | "STANDARD" | "COMBO" | "TIMED_SERVICE" | "PROCESSED",
+                      )
+                    }
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả loại món</option>
+                    <option value="STANDARD">Hàng hóa (Món thường)</option>
+                    <option value="PROCESSED">Món chế biến (có BOM)</option>
+                    <option value="COMBO">Combo / Đóng gói</option>
+                    <option value="TIMED_SERVICE">Dịch vụ tính giờ</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Trạm chế biến</label>
+                  <select
+                    value={stationFilter}
+                    onChange={(e) => setStationFilter(e.target.value as "" | KitchenStation)}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả bếp / bar</option>
+                    <option value="HOT">Bếp nóng</option>
+                    <option value="COLD">Bếp lạnh</option>
+                    <option value="BAR">Quầy bar</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Tình trạng (86)</label>
+                  <select
+                    value={stock86Filter}
+                    onChange={(e) =>
+                      setStock86Filter(e.target.value as "" | "available" | "out86")
+                    }
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+                  >
+                    <option value="">Tất cả</option>
+                    <option value="available">Còn hàng trên POS</option>
+                    <option value="out86">Đang báo hết (86)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Kinh doanh</label>
                   <select
                     value={statusFilter}
                     aria-label="Lọc trạng thái kinh doanh"
