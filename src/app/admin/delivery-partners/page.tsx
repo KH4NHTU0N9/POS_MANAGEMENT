@@ -53,6 +53,8 @@ export default function AdminDeliveryPartnersPage() {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [minDebtFilter, setMinDebtFilter] = useState("");
+  const [maxDebtFilter, setMaxDebtFilter] = useState("");
   const [selectedRow, setSelectedRow] = useState<PartnerRow | null>(null);
 
   // Create modal
@@ -103,13 +105,17 @@ export default function AdminDeliveryPartnersPage() {
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const minD = minDebtFilter.trim() ? Number(minDebtFilter) : null;
+    const maxD = maxDebtFilter.trim() ? Number(maxDebtFilter) : null;
     return rows.filter((r) => {
       if (statusFilter === "ACTIVE" && !r.isActive) return false;
       if (statusFilter === "INACTIVE" && r.isActive) return false;
+      if (minD !== null && Number.isFinite(minD) && r.debt < minD) return false;
+      if (maxD !== null && Number.isFinite(maxD) && r.debt > maxD) return false;
       if (!q) return true;
       return r.code.toLowerCase().includes(q) || r.name.toLowerCase().includes(q);
     });
-  }, [rows, search, statusFilter]);
+  }, [maxDebtFilter, minDebtFilter, rows, search, statusFilter]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -306,16 +312,37 @@ export default function AdminDeliveryPartnersPage() {
         }
         filters={
           <div className="space-y-3">
-            <label className="block text-xs font-bold text-slate-700">Trạng thái kết nối</label>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
-            >
-              <option value="ALL">Tất cả</option>
-              <option value="ACTIVE">Đang kết nối</option>
-              <option value="INACTIVE">Tạm tắt</option>
-            </select>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái kết nối</label>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              >
+                <option value="ALL">Tất cả</option>
+                <option value="ACTIVE">Đang kết nối</option>
+                <option value="INACTIVE">Tạm tắt</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Nợ hiện tại (VNĐ)</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="number"
+                  placeholder="Từ"
+                  value={minDebtFilter}
+                  onChange={(e) => setMinDebtFilter(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-2 text-xs"
+                />
+                <input
+                  type="number"
+                  placeholder="Tới"
+                  value={maxDebtFilter}
+                  onChange={(e) => setMaxDebtFilter(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-2 text-xs"
+                />
+              </div>
+            </div>
           </div>
         }
         activeFilterCount={statusFilter !== "ALL" ? 1 : 0}
