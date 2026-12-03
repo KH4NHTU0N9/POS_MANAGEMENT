@@ -809,3 +809,104 @@ export function PosParameterStudio({
                         <button
                           type="button"
                           onClick={() => setCancelReasons((l) => l.filter((_, i) => i !== idx))}
+                          className="text-rose-600"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      placeholder="Nhập lý do hủy món..."
+                      value={newReasonText}
+                      onChange={(e) => setNewReasonText(e.target.value)}
+                      className="h-9 flex-1 rounded-lg border border-slate-200 px-2.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newReasonText.trim()) return;
+                        setCancelReasons((l) => [...l, newReasonText.trim()]);
+                        setNewReasonText("");
+                      }}
+                      className="h-9 rounded-lg bg-slate-800 px-3 font-bold text-white"
+                    >
+                      Thêm
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      await upsertSetting(
+                        "pos.cancel_dish_reasons",
+                        "Bán hàng",
+                        "Lý do hủy món trên POS/Waiter",
+                        JSON.stringify(cancelReasons),
+                        true,
+                      );
+                      setModal(null);
+                    }}
+                    className="h-9 w-full rounded-lg bg-[#0066cc] font-bold text-white"
+                  >
+                    Lưu lý do hủy món
+                  </button>
+                </>
+              )}
+
+              {modal === "processing_sectors" && (
+                <>
+                  <div className="space-y-1.5">
+                    {sectors.map((s, idx) => (
+                      <div key={s + idx} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 font-bold text-slate-800">
+                        <span>{s}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSectors((l) => l.filter((_, i) => i !== idx))}
+                          className="text-rose-600"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      placeholder="Tên trạm chế biến (VD: Bếp Nướng)"
+                      value={newSectorText}
+                      onChange={(e) => setNewSectorText(e.target.value)}
+                      className="h-9 flex-1 rounded-lg border border-slate-200 px-2.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newSectorText.trim()) return;
+                        setSectors((l) => [...l, newSectorText.trim()]);
+                        setNewSectorText("");
+                      }}
+                      className="h-9 rounded-lg bg-slate-800 px-3 font-bold text-white"
+                    >
+                      Thêm
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      await upsertSetting(
+                        "kds.processing_sectors",
+                        "Bếp",
+                        "Khu vực chế biến bếp",
+                        JSON.stringify(sectors),
+                        true,
+                      );
+                      setModal(null);
+                    }}
+                    className="h-9 w-full rounded-lg bg-[#0066cc] font-bold text-white"
+                  >
+                    Lưu khu vực chế biến
+                  </button>
+                </>
+              )}
+
