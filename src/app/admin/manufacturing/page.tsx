@@ -807,3 +807,60 @@ export default function AdminManufacturingPage() {
                           ),
                         )
                       }
+                      className="col-span-2 h-8 rounded border border-slate-200 px-2 text-right text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={line.unitCost}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((row, rIdx) =>
+                            rIdx === idx ? { ...row, unitCost: e.target.value } : row,
+                          ),
+                        )
+                      }
+                      className="col-span-3 h-8 rounded border border-slate-200 px-2 text-right text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setLines((prev) => prev.filter((_, rIdx) => rIdx !== idx))}
+                      className="col-span-1 flex justify-center text-rose-500"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-4 font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveProductionDoc("DRAFT")}
+                className="h-9 rounded-lg border border-blue-200 bg-blue-50 px-4 font-bold text-[#0066cc]"
+              >
+                Lưu nháp
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveProductionDoc("COMPLETED")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 font-bold text-white"
+              >
+                {saving && <Loader2 size={13} className="animate-spin" />} Hoàn thành &amp; Trừ kho
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
