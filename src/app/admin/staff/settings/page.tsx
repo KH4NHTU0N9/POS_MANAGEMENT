@@ -715,3 +715,98 @@ export default function AdminStaffSettingsPage() {
                   onChange={(e) =>
                     setPayrollCfg((p) => ({ ...p, standardHoursPerDay: Number(e.target.value) }))
                   }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Hệ số OT ngày thường
+                </label>
+                <input
+                  type="number"
+                  step={0.1}
+                  value={payrollCfg.overtimeMultiplierWeekday}
+                  onChange={(e) =>
+                    setPayrollCfg((p) => ({
+                      ...p,
+                      overtimeMultiplierWeekday: Number(e.target.value),
+                    }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Hệ số OT cuối tuần
+                </label>
+                <input
+                  type="number"
+                  step={0.1}
+                  value={payrollCfg.overtimeMultiplierWeekend}
+                  onChange={(e) =>
+                    setPayrollCfg((p) => ({
+                      ...p,
+                      overtimeMultiplierWeekend: Number(e.target.value),
+                    }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Hệ số OT Lễ/Tết
+                </label>
+                <input
+                  type="number"
+                  step={0.1}
+                  value={payrollCfg.overtimeMultiplierHoliday}
+                  onChange={(e) =>
+                    setPayrollCfg((p) => ({
+                      ...p,
+                      overtimeMultiplierHoliday: Number(e.target.value),
+                    }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+            </div>
+            <label className="mt-4 flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-slate-800">
+              <span>Tự động tạo phiếu chi Sổ quỹ (TK 334) khi thanh toán bảng lương</span>
+              <input
+                type="checkbox"
+                checked={payrollCfg.autoCreateCashEntry}
+                onChange={(e) =>
+                  setPayrollCfg((p) => ({ ...p, autoCreateCashEntry: e.target.checked }))
+                }
+                className="h-4 w-4 accent-[#0066cc]"
+              />
+            </label>
+          </div>
+        )}
+
+        {tab === "commission" && (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-black text-slate-900">Quy tắc tính hoa hồng nhân viên</h2>
+                <p className="text-xs text-slate-500">
+                  Quản lý công thức tính doanh thu nền để ghi nhận thưởng/hoa hồng món.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/admin/staff/commissions"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:text-[#0066cc]"
+                >
+                  Bảng định mức hoa hồng
+                </Link>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void saveHrSetting(
+                      "hr.commission_config",
+                      "Cấu hình quy tắc hoa hồng",
+                      commissionCfg,
+                    )
+                  }
+                  disabled={saving}
