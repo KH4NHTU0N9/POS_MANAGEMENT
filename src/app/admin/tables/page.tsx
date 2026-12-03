@@ -1094,47 +1094,25 @@ export default function AdminTablesPage() {
     <AppShell
       title="Phòng/Bàn"
       subtitle="Điều phối bàn theo khu vực, trạng thái phục vụ, mã QR 128-bit đặt món tại bàn và in standee QR."
-      right={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void exportTablesExcel()}
-            disabled={tables.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          >
-            <Download size={15} />
-            Xuất Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
-          >
-            <Upload size={15} />
-            Nhập Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-            title="Làm mới danh sách bàn"
-            aria-label="Làm mới danh sách phòng/bàn"
-          >
-            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
-          </button>
-        </div>
-      }
     >
-      <div className="space-y-4">
-        {error && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle size={18} className="shrink-0" />
-              <span>{error}</span>
+      <KiotWorkspaceLayout<TableRecord>
+        storageKey="admin_tables"
+        defaultDensity="compact"
+        summaryStrip={
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <span>
+                <span className="text-slate-500">Tổng phòng/bàn:</span>{" "}
+                <strong className="text-slate-900">{summary.all}</strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Bàn trống:</span>{" "}
+                <strong className="text-emerald-700">{summary.available}</strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Đang phục vụ:</span>{" "}
+                <strong className="text-amber-700">{summary.occupied}</strong>
+              </span>
             </div>
             <button
               type="button"
