@@ -279,3 +279,68 @@ export default function AdminTaxDeclarationPage() {
           </div>
         )}
 
+        {/* KPI Strip */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-[11px] font-bold uppercase text-slate-500">
+              Doanh thu chịu thuế
+            </div>
+            <div className="mt-1.5 text-xl font-black text-slate-900">{formatVnd(revenue)}</div>
+            <div className="mt-0.5 text-[11px] text-slate-500">{invoices.length} hóa đơn</div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-[11px] font-bold uppercase text-slate-500">
+              Thuế GTGT dự kiến ({profile.declarationMethod === "HKD_TT40" ? `${profile.vatRatePct}% trực tiếp` : "Theo hóa đơn"})
+            </div>
+            <div className="mt-1.5 text-xl font-black text-[#0066cc]">
+              {formatVnd(metrics.estimatedVat)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              Đã thu trên bill: {formatVnd(collectedVat)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-[11px] font-bold uppercase text-slate-500">
+              Thuế TNCN HKD ({profile.pitRatePct}%)
+            </div>
+            <div className="mt-1.5 text-xl font-black text-amber-700">
+              {formatVnd(metrics.estimatedPit)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              Tổng thuế phải nộp: {formatVnd(metrics.totalTaxPayable)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-[11px] font-bold uppercase text-slate-500">
+              HĐĐT kết nối CQT
+            </div>
+            <div className="mt-1.5 text-xl font-black text-emerald-700">
+              {metrics.issuedCount} đã ký
+            </div>
+            <Link
+              href="/admin/e-invoices"
+              className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold text-[#0066cc] hover:underline"
+            >
+              <span>{metrics.draftCount} chưa phát hành →</span>
+              <ExternalLink size={11} />
+            </Link>
+          </div>
+        </div>
+
+        {/* Profile + Invoice Table */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h2 className="text-sm font-black text-slate-900">Hồ sơ người nộp thuế</h2>
+              <FileSpreadsheet size={16} className="text-[#0066cc]" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-600">
+                Tên HKD / Doanh nghiệp
+              </label>
+              <input
+                value={profile.taxpayerName}
+                onChange={(e) => setProfile((p) => ({ ...p, taxpayerName: e.target.value }))}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-semibold"
+              />
+            </div>
