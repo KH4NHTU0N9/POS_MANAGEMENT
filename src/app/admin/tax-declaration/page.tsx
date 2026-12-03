@@ -418,3 +418,77 @@ export default function AdminTaxDeclarationPage() {
                   onChange={(e) =>
                     setProfile((p) => ({ ...p, pitRatePct: Number(e.target.value) }))
                   }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSaveProfile()}
+              disabled={saving || !isAdmin}
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0066cc] text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+            >
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              <span>Lưu hồ sơ kê khai</span>
+            </button>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-black text-slate-900">
+                Bảng kê hóa đơn bán ra ({invoices.length})
+              </h2>
+              <Link
+                href="/admin/purchase-invoices"
+                className="text-xs font-bold text-[#0066cc] hover:underline"
+              >
+                Đối chiếu VAT đầu vào →
+              </Link>
+            </div>
+            {invoices.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-200 p-8 text-center text-xs font-semibold text-slate-500">
+                Không có hóa đơn phát sinh trong khoảng thời gian đã chọn.
+              </div>
+            ) : (
+              <div className="max-h-[380px] overflow-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                    <tr>
+                      <th className="px-2.5 py-2">Mã HĐ</th>
+                      <th className="px-2.5 py-2">Ngày</th>
+                      <th className="px-2.5 py-2">Khách hàng</th>
+                      <th className="px-2.5 py-2 text-right">Doanh thu</th>
+                      <th className="px-2.5 py-2 text-right">Thuế VAT</th>
+                      <th className="px-2.5 py-2 text-right">Tổng tiền</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {invoices.slice(0, 50).map((inv) => (
+                      <tr key={inv.id} className="hover:bg-slate-50/60">
+                        <td className="px-2.5 py-2 font-mono font-bold text-[#0066cc]">
+                          {inv.code}
+                        </td>
+                        <td className="px-2.5 py-2 text-slate-600">{inv.createdAt.slice(0, 10)}</td>
+                        <td className="px-2.5 py-2 font-semibold text-slate-800">
+                          {inv.customerName || "Khách lẻ"}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-semibold">
+                          {formatVnd(inv.subtotal)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-semibold text-slate-600">
+                          {formatVnd(inv.taxAmount)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-black text-slate-900">
+                          {formatVnd(inv.totalAmount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </AppShell>
+  );
