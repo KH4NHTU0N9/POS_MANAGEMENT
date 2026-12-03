@@ -1264,9 +1264,27 @@ export default function AdminInventoryPage() {
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
               />
             </div>
-          </div>
-        )}
-      </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreateModalOpen(false)}
+                className="h-9 rounded-lg border border-slate-300 px-4 font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+              >
+                {creating ? <Loader2 size={14} className="animate-spin" /> : <PackagePlus size={14} />}
+                {creating ? "Đang lưu..." : "Lưu nguyên liệu"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* ==================== MODAL: STOCK ADJUSTMENT ==================== */}
       {editing && (
