@@ -392,3 +392,117 @@ export default function AdminManufacturingPage() {
     anchor.click();
     URL.revokeObjectURL(url);
   }
+
+  async function handleExportExcel() {
+    const cols: readonly ExcelColumnDef<ProductionDoc>[] = [
+      { key: "code", header: "Mã phiếu", width: 16 },
+      { key: "createdDate", header: "Ngày tạo", width: 14 },
+      { key: "warehouse", header: "Khu chế biến", width: 18 },
+      { key: "reason", header: "Thành phẩm / Diễn giải", width: 28 },
+      { key: "totalAmount", header: "Giá trị NVL (VNĐ)", type: "number", width: 18 },
+      { key: "status", header: "Trạng thái", width: 16 },
+    ];
+    const bytes = await exportWorkbookBuffer({
+      sheetName: "Sản xuất",
+      columns: cols,
+      rows: filteredDocs,
+    });
+    downloadWorkbookBuffer(`san-xuat-${getVnDateKey()}.xlsx`, bytes);
+  }
+
+  const columns: KiotColumnDef<ProductionDoc>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã sản xuất",
+        hideable: false,
+        render: (d) => <span className="font-mono font-bold text-[#0066cc]">{d.code}</span>,
+      },
+      {
+        key: "createdDate",
+        label: "Thời gian",
+        render: (d) => <span>{d.createdDate}</span>,
+      },
+      {
+        key: "target",
+        label: "Thành phẩm / Mẻ chế biến",
+        render: (d) => (
+          <div>
+            <div className="font-bold text-slate-900">
+              {d.metadata?.targetProductName || d.reason || "Mẻ chế biến nội bộ"}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {d.metadata?.targetQuantity ? `SL dự kiến: ${d.metadata.targetQuantity} · ` : ""}
+              {d.lines.length} thành phần NVL
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "warehouse",
+        label: "Kho / Bếp",
+        render: (d) => <span className="text-slate-700">{d.warehouse || "Bếp chế biến"}</span>,
+      },
+      {
+        key: "totalAmount",
+        label: "Tổng vốn NVL",
+        align: "right",
+        render: (d) => (
+          <span className="font-black tabular-nums text-slate-900">{formatVnd(d.totalAmount)}</span>
+        ),
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (d) => (
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+              d.rawStatus === "COMPLETED"
+                ? "bg-emerald-100 text-emerald-800"
+                : d.rawStatus === "CANCELLED"
+                  ? "bg-rose-100 text-rose-700"
+                  : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            {d.status}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const totalCost = useMemo(
+    () =>
+      filteredDocs
+        .filter((d) => d.rawStatus === "COMPLETED")
+        .reduce((s, d) => s + d.totalAmount, 0),
+    [filteredDocs],
+  );
+
+  return (
+    <AppShell
+      title="Sản xuất / Chế biến mẻ lớn"
+      subtitle="Lập lệnh sơ chế, nấu nước dùng hoặc đóng gói sẵn theo công thức BOM và trừ tồn kho nguyên liệu FEFO."
+    >
+      <KiotWorkspaceLayout<ProductionDoc>
+        storageKey="admin_manufacturing"
+        defaultDensity="compact"
+        summaryStrip={
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
+            <span>
+              <span className="text-slate-500">Tổng lệnh sản xuất:</span>{" "}
+              <strong className="text-slate-900">{filteredDocs.length}</strong>
+            </span>
+            <span>
+              <span className="text-slate-500">Đã hoàn thành:</span>{" "}
+              <strong className="text-emerald-700">
+                {filteredDocs.filter((d) => d.rawStatus === "COMPLETED").length}
+              </strong>
+            </span>
+            <span>
+              <span className="text-slate-500">Tổng giá vốn NVL tiêu hao:</span>{" "}
+              <strong className="text-[#0066cc]">{formatVnd(totalCost)}</strong>
+            </span>
+          </div>
+        }
