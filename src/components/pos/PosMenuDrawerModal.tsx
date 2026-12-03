@@ -144,3 +144,74 @@ export function PosMenuDrawerModal({
           reason: receiptReason.trim() || (receiptType === "PAY_IN" ? "Thu tiền két POS" : "Chi tiền mặt quầy"),
         }),
       });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Không thể lập phiếu (${res.status})`);
+      }
+      onSuccessToast(
+        `Đã lập phiếu ${receiptType === "PAY_IN" ? "thu" : "chi"} ${formatVnd(amount)} vào két ca.`,
+      );
+      await onRefreshPos();
+      onClose();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Lỗi lập phiếu thu/chi.");
+    } finally {
+      setSubmittingReceipt(false);
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setLocalError(null);
+    if (newPassword.length < 6) {
+      setLocalError("Mật khẩu mới cần tối thiểu 6 ký tự.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setLocalError("Xác nhận mật khẩu không khớp.");
+      return;
+    }
+    setChangingPwd(true);
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          action: "change_password",
+          currentPassword,
+          newPassword,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || "Không thể đổi mật khẩu.");
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      onSuccessToast("Đã đổi mật khẩu tài khoản thành công.");
+      onClose();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Lỗi đổi mật khẩu.";
+      setLocalError(msg);
+      onErrorToast(msg);
+    } finally {
+      setChangingPwd(false);
+    }
+  }
+
+  const activeOrderItems = orders
+    .filter((o) => o.status !== "CANCELLED" && o.status !== "COMPLETED")
+    .flatMap((o) =>
+      (o.items ?? [])
+        .filter((it) => it.status !== "CANCELLED")
+        .map((it) => ({
+          id: it.id,
+          tableName: o.table?.name || (o.channel === "DELIVERY" ? "Giao hàng" : "Mang đi"),
+          name: it.variant?.product?.name || "Món",
+          variantName: it.variant?.name,
+          qty: it.quantity,
+          status: it.status,
+        })),
+    );
