@@ -115,6 +115,11 @@ export default function AdminInternalUsePage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [purposeFilter, setPurposeFilter] = useState<"ALL" | InternalUsePurpose>("ALL");
+  const [creatorFilter, setCreatorFilter] = useState("ALL");
+  const [recipientFilter, setRecipientFilter] = useState("");
+  const [showAllTime, setShowAllTime] = useState(false);
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [selectedDoc, setSelectedDoc] = useState<InternalUseDoc | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -156,22 +161,27 @@ export default function AdminInternalUsePage() {
 
       if (invRes.ok) {
         const invData = (await invRes.json()) as {
-          materials?: Array<{
+          items?: Array<{
             id: string;
-            name: string;
+            ingredient: string;
             unit: string;
-            quantity?: number;
-            latestUnitCost?: number;
+            stockQuantity?: number;
+            stockBatches?: Array<{ unitCost?: number; remainingQty?: number }>;
           }>;
         };
         setMaterials(
-          (invData.materials ?? []).map((m) => ({
-            id: m.id,
-            name: m.name,
-            unit: m.unit,
-            systemQty: toNumber(m.quantity, 0),
-            latestUnitCost: toNumber(m.latestUnitCost, 0),
-          })),
+          (invData.items ?? []).map((m) => {
+            const firstCost = m.stockBatches?.find((b) => toNumber(b.remainingQty, 0) > 0)?.unitCost
+              ?? m.stockBatches?.[0]?.unitCost
+              ?? 0;
+            return {
+              id: m.id,
+              name: m.ingredient,
+              unit: m.unit,
+              systemQty: toNumber(m.stockQuantity, 0),
+              latestUnitCost: toNumber(firstCost, 0),
+            };
+          }),
         );
       }
     },
@@ -202,6 +212,14 @@ export default function AdminInternalUsePage() {
       controller.abort();
     };
   }, [effectiveBranchId, loadData]);
+
+  const creatorOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const d of docs) {
+      if (d.auditor && d.auditor.trim()) unique.add(d.auditor.trim());
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [docs]);
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
