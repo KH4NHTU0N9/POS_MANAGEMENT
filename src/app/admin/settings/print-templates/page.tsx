@@ -405,3 +405,46 @@ export default function PrintTemplatesPage() {
                 <select
                   value={newGroup}
                   onChange={(e) => setNewGroup(e.target.value as PrintTemplateGroup)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm bg-white"
+                >
+                  {GROUP_ORDER.map((g) => (
+                    <option key={g} value={g}>
+                      {GROUP_LABELS[g]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Khổ giấy</label>
+                <select
+                  value={newPaper}
+                  onChange={(e) => setNewPaper(e.target.value as PrintPaperSize)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm bg-white"
+                >
+                  <option value="K80">K80</option>
+                  <option value="K58">K58</option>
+                  <option value="A4">A4</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="h-9 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="h-9 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white"
+              >
+                Tạo & Lưu
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </AppShell>
+  );
+}
