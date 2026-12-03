@@ -571,12 +571,27 @@ export default function EnterpriseDashboard() {
       subtitle="Theo dõi KPI doanh thu, hiệu quả thực đơn, hủy món, nhân sự trong ca và cảnh báo thông minh."
       right={
         <div className="flex flex-wrap items-center gap-2">
+          {user?.role === "ADMIN" && !user?.branchId && branches.length > 0 && (
+            <select
+              aria-label="Lọc theo chi nhánh"
+              value={activeBranchId ?? "ALL"}
+              onChange={(e) => setActiveBranchId(e.target.value === "ALL" ? null : e.target.value)}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700"
+            >
+              <option value="ALL">Tất cả chi nhánh ({branches.length})</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
           {RANGE_OPTIONS.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => handleSelectRange(item.key)}
-              className={`h-10 rounded-lg px-3.5 text-xs font-black transition-colors ${
+              className={`h-9 rounded-lg px-3 text-xs font-black transition-colors ${
                 range === item.key
                   ? "bg-[#0066cc] text-white"
                   : "border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
@@ -589,11 +604,11 @@ export default function EnterpriseDashboard() {
             type="button"
             onClick={() => void handleManualRefresh()}
             disabled={refreshing}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
             title="Làm mới"
             aria-label="Làm mới dữ liệu"
           >
-            <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
+            <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
             <span className="hidden sm:inline">Làm mới</span>
           </button>
         </div>
@@ -720,6 +735,17 @@ export default function EnterpriseDashboard() {
                     }`}
                   >
                     Lượt đơn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartMode("guests")}
+                    className={`h-8 rounded-lg px-2.5 text-xs font-black transition-colors ${
+                      chartMode === "guests"
+                        ? "bg-[#0066cc] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    Lượng khách
                   </button>
                 </div>
               </div>
