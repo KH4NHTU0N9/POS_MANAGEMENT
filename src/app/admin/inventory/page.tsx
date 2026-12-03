@@ -783,20 +783,20 @@ export default function AdminInventoryPage() {
         <div
           role="tablist"
           aria-label="Chế độ xem kho nguyên liệu"
-          className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm"
+          className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "balances"}
             onClick={() => setActiveTab("balances")}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-bold transition ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
               activeTab === "balances"
-                ? "bg-[#0066cc] text-white shadow-sm"
+                ? "bg-[#0066cc] text-white shadow-2xs"
                 : "text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <Boxes size={16} />
+            <Boxes size={15} />
             Tồn kho nguyên liệu ({items.length})
           </button>
           <button
@@ -804,32 +804,62 @@ export default function AdminInventoryPage() {
             role="tab"
             aria-selected={activeTab === "fefo"}
             onClick={() => setActiveTab("fefo")}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-bold transition ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
               activeTab === "fefo"
-                ? "bg-[#0066cc] text-white shadow-sm"
+                ? "bg-[#0066cc] text-white shadow-2xs"
                 : "text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <CalendarClock size={16} />
-            Lô hàng & Hạn sử dụng (FEFO) ({fefoRows.length})
+            <CalendarClock size={15} />
+            Lô hàng &amp; Hạn sử dụng FEFO ({fefoRows.length})
           </button>
         </div>
 
         {/* ==================== TAB 1: BALANCES ==================== */}
         {activeTab === "balances" && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[350px_1fr]">
-            <form
-              onSubmit={(event) => void handleCreate(event)}
-              noValidate
-              className="h-fit rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
-            >
-              <h2 className="text-base font-black text-slate-900">Thêm / Cập nhật nguyên liệu</h2>
-              <p className="mt-1 text-xs font-medium text-slate-600">
-                Mọi điều chỉnh tự động đồng bộ lô <strong>StockBatch</strong> và ghi sổ{" "}
-                <strong>ADJUSTMENT</strong>.
-              </p>
-              <div className="mt-4 space-y-3.5">
-                {createError && (
+          <KiotWorkspaceLayout<InventoryItem>
+            storageKey="admin_inventory_balances"
+            defaultDensity="compact"
+            summaryStrip={
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <span>
+                    <span className="text-slate-500">Tổng nguyên liệu:</span>{" "}
+                    <strong className="text-slate-900">{items.length}</strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">Dưới ngưỡng / Hết:</span>{" "}
+                    <strong className={lowStockCount > 0 ? "text-rose-700" : "text-emerald-700"}>
+                      {lowStockCount}
+                    </strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">Lô sắp hết hạn (&le; 14n):</span>{" "}
+                    <strong
+                      className={
+                        totalNearExpiryBatches > 0 ? "text-amber-700" : "text-emerald-700"
+                      }
+                    >
+                      {totalNearExpiryBatches}
+                    </strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">Lô đã hết hạn:</span>{" "}
+                    <strong
+                      className={totalExpiredBatches > 0 ? "text-rose-700" : "text-emerald-700"}
+                    >
+                      {totalExpiredBatches}
+                    </strong>
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-500">
+                  Mọi điều chỉnh tự động đồng bộ StockBatch
+                </span>
+              </div>
+            }
+            alerts={
+              <>
+                {error && (
                   <div
                     role="alert"
                     className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
