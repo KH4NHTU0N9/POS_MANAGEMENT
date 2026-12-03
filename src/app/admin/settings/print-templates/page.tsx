@@ -275,3 +275,68 @@ export default function PrintTemplatesPage() {
               />
             </div>
 
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                Ghi chú đầu phiếu (Header Note)
+              </label>
+              <input
+                value={activeTemplate.headerNote}
+                onChange={(e) => updateActive({ headerNote: e.target.value })}
+                className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                Lời cảm ơn / Chân phiếu (Footer Note)
+              </label>
+              <textarea
+                rows={3}
+                value={activeTemplate.footerNote}
+                onChange={(e) => updateActive({ footerNote: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 p-2.5 text-sm"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-4 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activeTemplate.showQrPayment}
+                  onChange={(e) => updateActive({ showQrPayment: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0066cc]"
+                />
+                In mã VietQR thanh toán
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activeTemplate.showCashierName}
+                  onChange={(e) => updateActive({ showCashierName: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0066cc]"
+                />
+                Hiển thị nhân viên lập phiếu
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activeTemplate.showCustomerInfo}
+                  onChange={(e) => updateActive({ showCustomerInfo: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0066cc]"
+                />
+                Hiển thị tên/SĐT khách hàng
+              </label>
+            </div>
+          </section>
+
+          {/* Right Live Preview */}
+          <aside className="rounded-xl border border-slate-200 bg-slate-100 p-4 flex flex-col items-center">
+            <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Xem trước bản in ({activeTemplate.paperSize})
+            </div>
+            <div
+              className={`bg-white border border-slate-200 p-4 font-mono text-[11px] text-slate-900 shadow-xs space-y-2 ${
+                activeTemplate.paperSize === "K58"
+                  ? "w-56"
+                  : activeTemplate.paperSize === "K80"
+                    ? "w-72"
