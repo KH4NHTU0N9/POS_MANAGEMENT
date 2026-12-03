@@ -77,3 +77,70 @@ export function PosMenuDrawerModal({
   const [receiptReason, setReceiptReason] = useState("");
   const [submittingReceipt, setSubmittingReceipt] = useState(false);
 
+  const [paidOrders, setPaidOrders] = useState<PosOrder[]>([]);
+  const [loadingPaid, setLoadingPaid] = useState(false);
+  const [returnSearch, setReturnSearch] = useState("");
+
+  const [dishSearch, setDishSearch] = useState("");
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [changingPwd, setChangingPwd] = useState(false);
+
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (modal !== "return_invoice") return;
+    let alive = true;
+    const timer = window.setTimeout(async () => {
+      setLoadingPaid(true);
+      try {
+        const res = await fetch(
+          `/api/orders?branchId=${encodeURIComponent(branchId)}&limit=50`,
+          { credentials: "include", cache: "no-store" },
+        );
+        if (!alive || !res.ok) return;
+        const data = (await res.json()) as { orders?: PosOrder[] };
+        const paid = (data.orders ?? []).filter(
+          (o) => o.paymentStatus === "PAID" || o.status === "COMPLETED",
+        );
+        setPaidOrders(paid);
+      } finally {
+        if (alive) setLoadingPaid(false);
+      }
+    }, 0);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [branchId, modal]);
+
+  if (!modal) return null;
+
+  async function handleSubmitReceipt(e: React.FormEvent) {
+    e.preventDefault();
+    setLocalError(null);
+    const amount = Number(receiptAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setLocalError("Số tiền thu/chi phải lớn hơn 0.");
+      return;
+    }
+    if (!activeShift) {
+      setLocalError("Vui lòng mở ca thu ngân (F7) trước khi lập phiếu thu/chi két tiền.");
+      return;
+    }
+    setSubmittingReceipt(true);
+    try {
+      const res = await fetch("/api/pos/shifts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          action: "DRAWER_EVENT",
+          type: receiptType,
+          shiftId: activeShift.id,
+          amount: Math.round(amount),
+          reason: receiptReason.trim() || (receiptType === "PAY_IN" ? "Thu tiền két POS" : "Chi tiền mặt quầy"),
+        }),
+      });
