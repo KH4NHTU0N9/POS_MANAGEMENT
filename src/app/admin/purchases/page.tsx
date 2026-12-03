@@ -273,10 +273,10 @@ export default function PurchasesPage() {
     };
   }
 
-  function openCreateModal() {
+  function openCreateModal(defaultType: InboundDocType = "PO") {
     setEditingDoc(null);
-    setDocType("PO");
-    setCode(generateDocCode("PO"));
+    setDocType(defaultType);
+    setCode(generateDocCode(defaultType));
     setSupplierId("");
     setSupplier("");
     setWarehouse("Kho trung tâm");
@@ -593,7 +593,15 @@ export default function PurchasesPage() {
           </button>
           <button
             type="button"
-            onClick={openCreateModal}
+            onClick={() => openCreateModal("GRN")}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+          >
+            <PackageCheck size={16} />
+            Nhập hàng ngay
+          </button>
+          <button
+            type="button"
+            onClick={() => openCreateModal("PO")}
             className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3]"
           >
             <Plus size={18} />
