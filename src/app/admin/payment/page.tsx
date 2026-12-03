@@ -413,3 +413,27 @@ export default function AdminPaymentPage() {
               />
             </div>
 
+            {previewUrl ? (
+              <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={previewUrl}
+                  alt="VietQR Preview"
+                  className="h-auto w-full max-w-[240px] rounded-lg border border-slate-200 bg-white object-contain"
+                />
+                <div className="mt-2.5 text-center text-[11px] font-semibold text-slate-600">
+                  <div>STK: {vietQr.accountNo}</div>
+                  <div className="font-bold text-slate-900">{vietQr.accountName}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs font-semibold text-slate-500">
+                Nhập đủ BIN ngân hàng & Số tài khoản để xem trước VietQR động.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
