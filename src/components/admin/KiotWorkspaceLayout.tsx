@@ -376,10 +376,11 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
         )}
 
         {/* Main Workspace Panel */}
-        <div className="min-w-0 flex-1 w-full space-y-3">
+        <div className="min-w-0 flex-1 w-full space-y-2.5">
           {/* Action Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+          <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3 shadow-2xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
               {hasFilters && !sidebarOpen && (
                 <button
                   type="button"
@@ -425,10 +426,33 @@ export function KiotWorkspaceLayout<T = Record<string, unknown>>({
                 </div>
               )}
 
+              {advancedSearch && (
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen((prev) => !prev)}
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
+                    advancedOpen
+                      ? "border-[#0066cc] bg-blue-50 text-[#0066cc]"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-blue-300"
+                  }`}
+                >
+                  <SlidersHorizontal size={13} />
+                  Tìm nâng cao
+                </button>
+              )}
+
               {toolbarLeft}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDensity((prev) => (prev === "compact" ? "comfortable" : "compact"))}
+                title={density === "compact" ? "Chế độ bảng rộng" : "Chế độ bảng gọn"}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-600 hover:border-blue-300 hover:text-[#0066cc]"
+              >
+                {density === "compact" ? "Gọn" : "Rộng"}
+              </button>
               {onRefresh && (
                 <button
                   type="button"
