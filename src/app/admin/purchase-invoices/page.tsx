@@ -67,3 +67,79 @@ export default function AdminPurchaseInvoicesPage() {
       if (!poRes.ok || !grnRes.ok) {
         throw new Error("Không thể tải danh sách chứng từ nhập hàng đầu vào");
       }
+      const poData = (await poRes.json()) as { rows?: PurchaseInvoiceDoc[] };
+      const grnData = (await grnRes.json()) as { rows?: PurchaseInvoiceDoc[] };
+      const merged = [...(grnData.rows ?? []), ...(poData.rows ?? [])].sort((a, b) =>
+        b.createdDate.localeCompare(a.createdDate),
+      );
+      setDocs(merged);
+    },
+    [withBranchParam],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+    void Promise.resolve().then(async () => {
+      if (!alive) return;
+      setLoading(true);
+      try {
+        await loadData(controller.signal);
+        if (alive) setError(null);
+      } catch (err) {
+        if (alive && !controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Lỗi tải hóa đơn đầu vào");
+        }
+      } finally {
+        if (alive) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [effectiveBranchId, loadData]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return docs.filter((d) => {
+      const isFiled = Boolean(d.metadata?.vatFiled || d.metadata?.invoiceNo);
+      if (vatFilter === "FILED" && !isFiled) return false;
+      if (vatFilter === "PENDING" && isFiled) return false;
+      if (!q) return true;
+      return `${d.code} ${d.supplier} ${d.metadata?.invoiceNo ?? ""} ${d.metadata?.invoiceSerial ?? ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [docs, search, vatFilter]);
+
+  function openVatEditor(doc: PurchaseInvoiceDoc) {
+    setEditing(doc);
+    setInvoiceSerial(doc.metadata?.invoiceSerial ?? "1C26TYY");
+    setInvoiceNo(doc.metadata?.invoiceNo ?? "");
+    setVatRate(String(doc.metadata?.vatRate ?? 8));
+    setVatFiled(Boolean(doc.metadata?.vatFiled));
+  }
+
+  async function handleSaveVatMeta(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing || savingVat) return;
+    setSavingVat(true);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/documents"), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editing.id,
+          type: editing.type,
+          metadata: {
+            invoiceSerial: invoiceSerial.trim(),
+            invoiceNo: invoiceNo.trim(),
+            vatRate: Math.max(0, Math.min(20, toNumber(vatRate, 8))),
+            vatFiled,
+          },
+        }),
+      });
