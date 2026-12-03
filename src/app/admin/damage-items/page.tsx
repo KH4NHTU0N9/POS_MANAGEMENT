@@ -512,3 +512,68 @@ export default function AdminDamageItemsPage() {
               <input
                 type="date"
                 value={createdDate}
+                onChange={(e) => setCreatedDate(e.target.value)}
+                className="h-9 rounded-lg border border-slate-200 px-2"
+              />
+            </div>
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Lý do xuất hủy..."
+              className="h-9 w-full rounded-lg border border-slate-200 px-3"
+            />
+            <div className="space-y-1.5 max-h-48 overflow-y-auto">
+              {lines.map((line, idx) => (
+                <div key={line.key} className="grid grid-cols-12 gap-2 items-center">
+                  <select
+                    value={line.materialId}
+                    onChange={(e) => {
+                      const m = materials.find((it) => it.id === e.target.value);
+                      setLines((prev) =>
+                        prev.map((r, rIdx) =>
+                          rIdx === idx
+                            ? { ...r, materialId: e.target.value, unitCost: String(m?.unitCost ?? 0) }
+                            : r,
+                        ),
+                      );
+                    }}
+                    className="col-span-6 h-8 rounded border border-slate-200 bg-white px-2"
+                  >
+                    {materials.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} (Tồn {m.stockQty} {m.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={line.quantity}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((r, rIdx) => (rIdx === idx ? { ...r, quantity: e.target.value } : r)),
+                      )
+                    }
+                    className="col-span-2 h-8 rounded border border-slate-200 px-2 text-right"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={line.unitCost}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((r, rIdx) => (rIdx === idx ? { ...r, unitCost: e.target.value } : r)),
+                      )
+                    }
+                    className="col-span-3 h-8 rounded border border-slate-200 px-2 text-right"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLines((prev) => prev.filter((_, rIdx) => rIdx !== idx))}
+                    className="col-span-1 text-rose-500"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
