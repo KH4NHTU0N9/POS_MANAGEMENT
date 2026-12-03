@@ -523,6 +523,127 @@ export default function CashflowPage() {
                 Đối soát đảo: <strong>{reversalAuditCount}</strong> phiếu
               </span>
             </div>
+            <span className="text-[11px] font-semibold text-[#0066cc]">{notice}</span>
+          </div>
+        }
+        alerts={
+          error ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle size={16} className="shrink-0" />
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRefresh()}
+                className="rounded-md bg-rose-700 px-3 py-1 text-xs font-bold text-white hover:bg-rose-800"
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : null
+        }
+        filters={
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Loại chứng từ</label>
+              <select
+                value={typeFilter}
+                aria-label="Lọc theo loại phiếu"
+                onChange={(event) => setTypeFilter(event.target.value as typeof typeFilter)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+              >
+                <option value="Tất cả">Tất cả Thu &amp; Chi</option>
+                <option value="Thu">Phiếu thu</option>
+                <option value="Chi">Phiếu chi</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Loại thu / chi</label>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+              >
+                <option value="ALL">Tất cả khoản mục</option>
+                {CATEGORIES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái</label>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+              >
+                <option value="ALL">Tất cả trạng thái</option>
+                <option value="ACTIVE">Hiệu lực</option>
+                <option value="REVERSED">Đã hoàn đảo / Hủy</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Khoảng ngày</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => {
+                    setShowAllTime(false);
+                    setFromDate(e.target.value);
+                  }}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                />
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => {
+                    setShowAllTime(false);
+                    setToDate(e.target.value);
+                  }}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                />
+              </div>
+            </div>
+          </div>
+        }
+        showAllTimeButton
+        onAllTimeFilter={() => {
+          setShowAllTime((p) => !p);
+          setFromDate("");
+          setToDate("");
+        }}
+        activeFilterCount={activeFilterCount}
+        onResetFilters={() => {
+          setTypeFilter("Tất cả");
+          setCategoryFilter("ALL");
+          setStatusFilter("ALL");
+          setFromDate("");
+          setToDate("");
+          setShowAllTime(false);
+          setSearch("");
+        }}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Tìm mã phiếu, đối tượng nộp/nhận, ghi chú..."
+        advancedSearch={
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-semibold text-slate-500">
+              {showAllTime ? "Đang hiển thị toàn thời gian" : "Lọc nhanh theo khoản mục hoặc mã phiếu đảo (REV-)."}
+            </span>
+          </div>
+        }
+        onRefresh={() => void handleRefresh()}
+        refreshing={refreshing}
+        onExportCsv={exportCSV}
+        extraActions={
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleRefresh()}
