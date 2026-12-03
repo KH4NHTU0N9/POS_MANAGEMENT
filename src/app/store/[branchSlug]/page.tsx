@@ -399,17 +399,11 @@ export default function StoreBranchPage({
                   >
                     <div>
                       <div className="mb-2.5 aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-100">
-                        {product.imageUrl ? (
-                          <img
-                            src={product.imageUrl}
-                            alt={product.name}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full items-center justify-center text-slate-300">
-                            <Store size={32} />
-                          </div>
-                        )}
+                        <img
+                          src={product.imageUrl}
+                          alt={product.name}
+                          className="h-full w-full object-cover"
+                        />
                       </div>
                       <div className="text-[11px] font-bold text-[#0066cc]">{product.category}</div>
                       <h3 className="mt-0.5 text-sm font-black text-slate-900">{product.name}</h3>
@@ -440,7 +434,7 @@ export default function StoreBranchPage({
           </div>
 
           {/* Right: Cart & Checkout */}
-          <div className="lg:col-span-4">
+          <div id="store-cart-section" className="pb-16 lg:pb-0 lg:col-span-4">
             <div className="sticky top-20 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2">
@@ -462,7 +456,7 @@ export default function StoreBranchPage({
 
               {cart.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-400">
-                  Chọn món từ thực đơn bên trái để bắt đầu đặt hàng.
+                  Chọn món từ thực đơn để bắt đầu đặt hàng.
                 </div>
               ) : (
                 <form onSubmit={(e) => void handleSubmitOrder(e)} className="mt-3 space-y-3 text-xs">
@@ -792,6 +786,21 @@ export default function StoreBranchPage({
               Theo dõi trạng thái đơn hàng
             </button>
           </div>
+        </div>
+      )}
+      {/* Sticky Mobile Bottom Cart Bar */}
+      {cart.length > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-xs lg:hidden">
+          <a
+            href="#store-cart-section"
+            className="flex h-11 w-full items-center justify-between rounded-xl bg-[#0066cc] px-4 text-xs font-black text-white shadow"
+          >
+            <span className="flex items-center gap-2">
+              <ShoppingCart size={15} />
+              <span>Giỏ hàng ({cart.reduce((s, c) => s + c.quantity, 0)} món)</span>
+            </span>
+            <span>{formatVnd(cartSubtotal + deliveryFee)} · Đặt đơn →</span>
+          </a>
         </div>
       )}
     </div>
