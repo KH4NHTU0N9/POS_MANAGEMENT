@@ -431,3 +431,77 @@ export function PosMenuDrawerModal({
                         )}
                       </div>
                     );
+                  })}
+              </div>
+            </div>
+          )}
+
+          {modal === "general_settings" && (
+            <div className="space-y-3">
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 p-3 font-bold text-slate-800">
+                <span>Tự động mở Thực đơn sau khi chạm chọn bàn (Mobile/Tablet)</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.autoOpenMenuOnTable}
+                  onChange={(e) =>
+                    onUpdatePrefs({ ...prefs, autoOpenMenuOnTable: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#0066cc]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 p-3 font-bold text-slate-800">
+                <span>Thu gọn thanh tìm kiếm thực đơn</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.hideMenuSearch}
+                  onChange={(e) => onUpdatePrefs({ ...prefs, hideMenuSearch: e.target.checked })}
+                  className="h-4 w-4 accent-[#0066cc]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 p-3 font-bold text-slate-800">
+                <span>Hiển thị dòng món giỏ hàng dạng rút gọn 2 dòng</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.compactCartRows}
+                  onChange={(e) => onUpdatePrefs({ ...prefs, compactCartRows: e.target.checked })}
+                  className="h-4 w-4 accent-[#0066cc]"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-600">Kiểu hiển thị Thực đơn</label>
+                  <select
+                    value={prefs.menuViewMode}
+                    onChange={(e) =>
+                      onUpdatePrefs({ ...prefs, menuViewMode: e.target.value as "grid" | "list" })
+                    }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 font-bold"
+                  >
+                    <option value="grid">Lưới thẻ (Grid)</option>
+                    <option value="list">Danh sách gọn (List)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-600">Cỡ chữ thực đơn</label>
+                  <select
+                    value={prefs.menuFontSize}
+                    onChange={(e) =>
+                      onUpdatePrefs({
+                        ...prefs,
+                        menuFontSize: e.target.value as "sm" | "md" | "lg",
+                      })
+                    }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 font-bold"
+                  >
+                    <option value="sm">Nhỏ gọn</option>
+                    <option value="md">Tiêu chuẩn</option>
+                    <option value="lg">Lớn dễ đọc</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
