@@ -87,27 +87,113 @@ Khảo sát trực tiếp DOM trên hệ thống KiotViet FnB thật tại `http
 ### Giai đoạn 1: Chuẩn hóa Shell, Tokens & Thành phần Dùng chung
 Mục tiêu: Giảm 40–50% chiều cao phần rìa trên toàn bộ khu vực Quản trị (`/admin/*`), đồng thời chuẩn hóa điều hướng, thành phần dùng chung và dọn mã thừa so với KiotViet FnB.
 
-### 3.2. Chuẩn hóa Workspace Danh sách kiểu KiotViet (`src/components/admin/KiotWorkspaceLayout.tsx`)
-- Tạo bộ component dùng chung cho các trang quản lý dữ liệu:
-  - **Filter Sidebar bên trái** (thu gọn/mở rộng trên desktop, drawer trên mobile): nhóm filter theo trạng thái, khoảng thời gian, danh mục/nhóm, chi nhánh, mức giá/nợ.
-  - **Action Toolbar trên phải**: nút Tạo mới, Import Excel (`.xlsx`), Xuất Excel/CSV, Chọn cột hiển thị (Column Picker lưu `localStorage`).
-  - **Master-Detail Pattern**: click vào 1 dòng mở bảng chi tiết mở rộng hoặc slide-over drawer (xem lịch sử giao dịch, chứng từ liên quan, nút thao tác nhanh mà không rời trang).
+- **`src/app/globals.css`**:
+  - Chuẩn hóa lớp bảng gọn (`.kv-table-compact`), mật độ padding mặc định hợp lý (`py-2.5 px-3.5` cho dòng dữ liệu quản trị thay vì quá thưa), màu nền phân tách dịu mắt (`#f4f6f9`), và focus ring nhất quán.
+- **`src/components/AppShell.tsx`**:
+  - Thu gọn khu vực Hero Header trang (`header`): đổi từ `py-6 sm:py-8` xuống **`py-3 sm:py-3.5`**, tiêu đề `text-xl sm:text-2xl font-bold tracking-tight`, `subtitle` hiển thị 1 dòng gọn (`truncate`) trên cùng hàng hoặc ẩn gọn dưới tiêu đề nhỏ, giữ khối nút `right` luôn nằm **cùng 1 hàng bên phải** trên desktop (`md:flex-nowrap`).
+  - Tinh gọn thanh thông báo nổi & POS Launcher giữ đúng layout không overlap ở `1280px` và `1440px`.
+  - **Bổ sung điều hướng & launcher còn thiếu** `[Đã có src/components/AppShell.tsx:81-219 — thiếu entry & menu]`:
+    - Thêm launcher **`Lễ tân (/reception)`** vào `POS_LAUNCHERS` (`AppShell.tsx:190-219`, cạnh `/pos`, `/waiter`, `/kds`, `/display`) và cập nhật link menu `"Đặt bàn Lễ tân"` (`AppShell.tsx:126`) phân biệt giữa quản trị `/admin/reservations` và màn vận hành `/reception`.
+    - Gắn **`/docs`** (`src/app/docs/page.tsx`) vào menu Hỗ trợ `?` / nhóm `Khác` (`NAV_GROUPS` hiện bỏ sót `/docs`) kèm nhóm công cụ hỗ trợ (hướng dẫn sử dụng, kết nối phần cứng/Print Bridge).
+    - Bổ sung lộ trình menu trong `NAV_GROUPS` cho các phân hệ KiotViet còn thiếu: **`Sản xuất`** (`/admin/manufacturing`), **`Hóa đơn đầu vào`** (`/admin/purchase-invoices`), **`Phiếu đặt hàng`** (`/admin/orders`), **`Thuế & Kế toán`** (`/admin/tax-declaration`), và nhóm **`Bán Online`** (`Website bán hàng` `/store`, `Zalo Mini App` `/admin/marketing?tab=zma`, `Bán hàng Facebook` `/admin/marketing?tab=facebook`).
+    - Mở rộng Menu Tài khoản (`AppShell.tsx:1063-1133`) thành **`Hồ sơ tài khoản (#/Account)`**: chỉnh sửa thông tin cá nhân, đổi mật khẩu, xác thực 2 lớp và danh sách `Các thiết bị đã đăng nhập`.
+- **Dọn component chết `src/components/KiotModulePage.tsx`**:
+  - `[Component chết tại src/components/KiotModulePage.tsx:308 — 0 imports trong src/]`: Xóa bỏ `src/components/KiotModulePage.tsx` (800–1.185 dòng dư thừa cho `customers`, `purchases`, `purchase-returns`, `stocktakes`, `promotions`, `settings` vì cả 6 phân hệ đã có route trang riêng) sau khi đối chiếu hoàn tất.
+- **`src/components/admin/KiotWorkspaceLayout.tsx`**:
+  - Thêm chế độ **Compact/Comfortable Density** (mặc định `compact` giúp thấy nhiều dòng dữ liệu hơn trong 1 khung hình).
+  - Thu gọn **Filter Sidebar** từ `w-64/72` xuống **`w-56`** với tiêu đề nhóm mảnh, mặc định thu gọn ở màn hình `< 1280px` (nút `Bộ lọc (N)` nổi rõ) để chừa toàn bộ chiều ngang cho bảng.
+  - Bổ sung khe `summaryStrip` mảnh (1 thanh chỉ số ngang cao `36–40px` thay thế cho 4 card KPI khổng lồ ở các trang danh mục).
+  - **Chuẩn hóa công cụ lọc & bảng theo KiotViet** `[Đã có src/components/admin/KiotWorkspaceLayout.tsx:1-751 — thiếu nút Lọc toàn thời gian & Advanced search chuẩn]`:
+    - Chuẩn hóa nút **`Cài đặt cột`** (`usePersistedColumns`: bật/tắt cột, khôi phục mặc định) hiển thị thống nhất trên tất cả bảng danh mục.
+    - Bổ sung nút **`Lọc toàn thời gian`** (1-click reset bộ lọc ngày về toàn bộ lịch sử) và nút **`Advanced search`** (mở thanh/popover tìm kiếm đa điều kiện theo mã, ghi chú, đối tác, khoảng ngày/tiền).
+- **`src/components/PrintBill.tsx` & Hệ thống Quản lý Mẫu in (`#/PrintTemplates`)**:
+  - `[Đã có src/components/PrintBill.tsx:1-1343 — thiếu hệ thống Quản lý mẫu in #/PrintTemplates]`: Kết nối `PrintBill.tsx` với bộ cấu hình **`Quản lý mẫu in`** (`/admin/settings/print-templates` ↔ `#/PrintTemplates`), hỗ trợ cây mẫu in 4 nhóm (`Đơn hàng`: Hóa đơn, Tạm tính, Trả hàng, Phiếu bàn giao ca; `Bar/Bếp`; `Kho hàng`: Nhập hàng, Trả hàng nhập, Chuyển hàng; `Sổ quỹ`: Phiếu thu, Phiếu chi), tab **`Mẫu in K80`** / A4, và nút `Tạo mẫu in` / `Sửa` biến động theo cửa hàng.
 
-### 3.3. Nâng cấp Dashboard Tổng quan (`src/app/admin/page.tsx`)
-- Bố cục lại theo cấu trúc KiotViet FnB + thẻ phân tích nhanh:
-  - Hàng 1: **KPI Vận hành hôm nay** (Doanh thu thuần/VAT, Giảm giá & Trả hàng, Số đơn & Trung bình đơn, Tỷ lệ phủ bàn & Khách đang phục vụ realtime).
-  - Hàng 2: **Biểu đồ Doanh thu / Lượng khách** (`Theo giờ / Theo ngày / Theo thứ`) + **Cơ cấu kênh bán & Phương thức thanh toán**.
-  - Hàng 3: **Hiệu quả thực đơn (Top 10 món bán chạy & biên lợi nhuận)** + **Tình trạng hủy món** (Hủy sau báo bếp / sau tạm tính / kiểm đồ).
-  - Hàng 4: **Theo dõi nhân viên trong ca** (đang chấm công, đi muộn, tổng giờ) + **Cảnh báo thông minh** (tồn kho sắp hết, lô FEFO sắp hết hạn, công nợ đến hạn) + **Hoạt động gần đây**.
+### Giai đoạn 2: Tái thiết kế 6 Màn hình Quản trị Cốt lõi & Bổ sung Toàn bộ Phân hệ Back-Office Thiếu
+Giữ nguyên **100% đường dẫn URL `/admin/*` hiện có, API backend và quyền RBAC**, đồng thời bổ sung các màn hình, sub-tab, bộ lọc, cột, modal và sửa lỗi wiring đối chiếu từ KiotViet FnB.
 
-### 3.4. Nâng cấp POS Thu ngân (`/pos`) & Tách app Phục vụ (`/waiter`)
-- **`/pos` (`src/app/pos/page.tsx`, `src/components/pos/*`)**:
-  - Bổ sung **bảng phím tắt chuẩn** (`F1` Đặt bàn, `F2` Đổi chế độ Tại bàn/Mang đi/Giao hàng, `F3` Tìm món, `F4` Tìm khách, `F9` Thanh toán, `F10` Báo bếp, `?` Bảng phím tắt).
-  - Bổ sung card & điều khiển **Dịch vụ tính giờ** ngay trên danh sách bàn và dòng giỏ hàng (đồng hồ chạy giây realtime, nút Bắt đầu / Tạm dừng / Chốt giờ).
-  - Bổ sung **Chuông yêu cầu thanh toán & gọi phục vụ** dạng popup nổi bật kèm âm thanh Web Audio lặp nhẹ cho đến khi thu ngân xác nhận đã tiếp nhận.
-  - Bổ sung nút chuyển nhanh sang `Lễ tân (/admin/reservations)`, `Nhà bếp (/kds)`, `Phục vụ (/waiter)`.
-- **`/waiter` (Mới — Mobile-first cho nhân viên chạy bàn)**:
-  - Giao diện 1 tay cho điện thoại/tablet: Sơ đồ bàn theo khu vực (màu sắc trực quan trống/có khách/chờ món/yêu cầu thanh toán), chọn món nhanh, QuickNotes/Topping, nút **Gửi bếp**, tab **Món sẵn sàng (`READY`)** để bưng ra bàn (bấm xác nhận `SERVED`), nút **Báo thu ngân tính tiền**, và không chứa thao tác thu tiền/đóng ca nhạy cảm.
+#### A. Bổ sung & Tái thiết kế 6 Màn hình Quản trị Cốt lõi Hiện có
+
+1. **`src/app/admin/menu/page.tsx` (`[Đã có — thiếu dropdown loại món, nhóm cha-con, bộ lọc chi tiết, thư viện ghi chú & hiệu lực bảng giá]`)**:
+   - Gộp **2 hàng tab** (`Thực đơn món ăn | Ghi chú nhanh` + 4 tab con) thành **1 thanh Segmented Tabs duy nhất 5 mục**: `Thực đơn`, `Topping`, `Định lượng (BOM)`, `Bảng giá & Thuế`, `Ghi chú nhanh`.
+   - Bỏ 3 thẻ KPI to và bỏ cấu trúc card lồng bảng biến thể. Thay bằng **`KiotWorkspaceLayout` bảng phẳng 1 tầng**:
+     - Cột hiển thị gọn: `Món ăn / SKU chính` (thumbnail `36×36` + tên + mô tả ngắn 1 dòng), `Nhóm · Trạm bếp`, `Biến thể (VD: 2 size)`, `Giá bán (từ ...đ)`, `Tình trạng (Còn hàng / Hết 86)`, `Thao tác`.
+     - **Click vào 1 món** → mở **Slide-over Drawer bên phải** chứa 3 tab con sạch sẽ: *Thông tin chung*, *Biến thể / Size & Giá*, *Định lượng BOM & Topping* — chỉnh sửa nhanh ngay trong drawer mà không cần bung cả trăm dòng trên bảng chính.
+   - **Bổ sung chi tiết theo KiotViet (`#/Products`, `#/ProductOptions`, `#/PriceBook`)**:
+     - Tab `Thực đơn` (`#/Products`): Nút `Món mới` dạng dropdown 4 loại (**`Món`**, **`Topping`**, **`Dịch vụ`**, **`Combo, Buffet`**), nút **`Tạo nhóm món`** (modal `Tên nhóm *`, `Nhóm cha` phân cấp cha-con); Sidebar lọc bổ sung `Loại thực đơn` (`Đồ ăn`/`Đồ uống`/`Dịch vụ`/`Khác`), `Loại món`, `Tồn kho`, `Cho phép bán` (`Tất cả`/`Có`/`Không`), `Thuộc tính` (`Size`), `Vị trí`, `Trạng thái` (`Đang kinh doanh`/`Ngừng kinh doanh`/`Tất cả`).
+     - Tab `Ghi chú nhanh` (`#/ProductOptions`): Nút **`Nhóm ghi chú`**, **`Chọn từ thư viện`**, **`Remove tag`**; lọc `Chi nhánh`, `Trạng thái áp dụng` (`Đang áp dụng`/`Không áp dụng`/`Tất cả`), `Nhóm ghi chú`; bảng 2 cột `Nhóm ghi chú` / `Ghi chú`.
+     - Tab `Bảng giá & Thuế` (`#/PriceBook`): Nút `Tạo bảng giá`, `Import`, `Tùy chọn`, `Tạo hàng hóa`; Sidebar lọc `Nhóm hàng` & `Giá bán` (`Chọn điều kiện`, `Chọn giá so sánh`); Modal `Tạo bảng giá` có **2 tab (`Thông tin`, `Phạm vi áp dụng`)**, hiệu lực ngày giờ (`dd/MM/yyyy HH:mm` đến `dd/MM/yyyy HH:mm`), trạng thái (`Kích hoạt`/`Chưa áp dụng`), và **`Khung giờ áp dụng`** (chọn giờ, ngày, thứ và tháng áp dụng).
+2. **`src/app/admin/invoices/page.tsx` (`[Đã có — thiếu nút Nhận gọi món, Cài đặt cột, Lọc toàn thời gian, Advanced search & 3 bộ lọc]`)**:
+   - Chuyển sang `KiotWorkspaceLayout`: bỏ 4 thẻ KPI (thay bằng dải tóm tắt số liệu 1 dòng ngay đầu bảng), đưa bộ lọc Thời gian / Kênh bán / Trạng thái thanh toán / Tìm kiếm vào Sidebar lọc trái, click 1 hóa đơn mở Drawer chi tiết (món đã gọi, thanh toán đa phương thức, hoàn trả, xuất HĐĐT).
+   - **Bổ sung theo KiotViet (`#/Invoices`)**: Nút **`Nhận gọi món`**, **`Cài đặt cột`**, **`Lọc toàn thời gian`**, **`Advanced search`**; Sidebar lọc thêm **`Trạng thái giao hàng`**, **`Bảng giá`**, **`Phòng/Bàn`** (`Chọn khu vực`, `Chọn phòng/bàn...`); bảng thêm cột `Thời gian (Giờ đi)`, `Tổng sau giảm giá`.
+3. **`src/app/admin/customers/page.tsx` & `src/app/admin/suppliers/page.tsx` (`[Đã có — thiếu Nhóm KH/NCC CRUD, bộ lọc khoảng tiền/ngày/khu vực & tab Thông tin xuất HĐ]`)**:
+   - Dùng chung `KiotWorkspaceLayout`: lọc theo Hạng khách / Trạng thái công nợ (Quá hạn, Vượt hạn mức) ở Sidebar trái; bảng phẳng 5 cột chính; mở Drawer bên phải để xem lịch sử đơn/phiếu nhập, thu/trả nợ và gửi nhắc nợ.
+   - **Bổ sung cho `/admin/customers` (`#/Customers`)**: **`Nhóm khách hàng`** CRUD (`Tạo mới` + lọc theo nhóm), nút `Advanced search`, Sidebar lọc bổ sung `Ngày tạo`, `Sinh nhật`, `Ngày giao dịch cuối`, `Tổng bán` (`Từ`/`Tới`, `Thời gian`), `Nợ hiện tại` (`Từ`/`Tới`), `Loại khách` (`Tất cả`/`Cá nhân`/`Công ty`), `Giới tính`, `Khu vực` (`Tỉnh/Thành phố`); Modal `Thêm/Sửa khách hàng` tách **2 tab (`Thông tin` & `Thông tin xuất hóa đơn`)** hỗ trợ `Tra cứu mã số thuế`, `CCCD`, `Hộ chiếu`, `Quốc tịch`, `Tên người mua hàng`, `Tên ngân hàng`, `Số tài khoản`, địa chỉ 3 cấp (`Tỉnh/TP`, `Quận/Huyện`, `Phường/Xã`).
+   - **Bổ sung cho `/admin/suppliers` (`#/Suppliers`)**: **`Nhóm NCC`** CRUD (`Tạo mới` + lọc nhóm), Sidebar lọc `Tổng mua` (`Từ`/`Tới`, `Thời gian`), `Nợ hiện tại` (`Từ`/`Tới`), `Trạng thái`; Modal `Thêm nhà cung cấp` bổ sung **`CCCD`**, địa chỉ 3 cấp (`Tỉnh/Thành phố`, `Quận/Huyện`, `Phường/Xã`), và cụm **`Thông tin xuất hóa đơn`** (`Mã số thuế`, `Công ty`).
+4. **`src/app/admin/inventory/page.tsx` (`[Đã có — thiếu phân nhóm NVL/CCDC/Món bán, ImportExcelModal, Tạo nhóm hàng cha-con, Định mức tồn & lọc Thương hiệu/Vị trí]`)**:
+   - Bỏ bớt khung bọc thừa; thống nhất tab `Tồn kho tổng hợp` và `Lô hàng FEFO` trong thanh công cụ gọn; tô màu trực tiếp cột số ngày còn lại (`HSD`) và nút `Điều chỉnh / Nhập thêm` ngay trên dòng hoặc Drawer.
+   - **Bổ sung theo KiotViet (`#/WareHouse`)**: Dropdown `Thêm mới` 4 loại (`Nguyên vật liệu`, `Công cụ dụng cụ`, `Món`, `Topping`), gắn **`ImportExcelModal`** (`src/components/admin/ImportExcelModal.tsx`), Modal **`Tạo nhóm hàng`** cha-con với radio **`Món bán` / `Nguyên vật liệu` / `Công cụ dụng cụ`**, lọc `Nhóm quản lý`, `Thương hiệu`, `Thuộc tính (Size)`, `Vị trí`, cột `Định mức tồn`.
+5. **`src/app/admin/tables/page.tsx` (`[Đã có — thiếu Modal Thêm khu vực CRUD, cột Số thứ tự, Tải tất cả mã QR & onboarding Gọi món qua mã QR]`)**:
+   - Loại bỏ cột form *"Thêm phòng/bàn mới"* chiếm cố định `340px` bên trái màn hình; chuyển thành nút **`+ Thêm bàn`** mở Modal/Drawer để lưới/bảng phòng bàn hiển thị thoáng 100% chiều rộng theo khu vực (`Tầng 1`, `Tầng 2`, `VIP`).
+   - **Bổ sung theo KiotViet (`#/TableAndRoom`, `#/E-Menu`)**: Nút `Tạo khu vực` + **Modal `Thêm khu vực`** CRUD (`Tên khu vực`, `Ghi chú`), cột **`Số thứ tự`**, nút **`Tải tất cả mã QR`** hàng loạt, `Advanced search`, và banner/link dẫn tới trang cấu hình **`Gọi món qua mã QR`** (`/admin/e-menu` ↔ `#/E-Menu`).
+6. **`src/app/admin/page.tsx` & `src/components/DashboardMetrics.tsx` (`[Đã có — thiếu khối Hiệu quả thực đơn, biểu đồ Lượng khách hàng & 3 chip Tình trạng hủy món]`)**:
+   - Hàng 1 giữ **4 KPI cốt lõi** rõ ràng, dễ đọc trong 2 giây (`Doanh thu thuần`, `Giảm giá & Trả hàng`, `Số đơn & TB/đơn`, `Phủ bàn realtime` kèm `Số khách/đơn` và `Khách đang phục vụ`).
+   - Hàng KPI phụ thứ 2 thu gọn thành **1 thanh chỉ số ngang mảnh (Compact Health Strip)** nằm ngay dưới Row 1 thay cho 5 thẻ card to gần bằng hàng chính — giúp Biểu đồ Doanh thu và Top món bán chạy đẩy lên cao hơn, xem được trọn vẹn ngay trên màn hình laptop `1366×768` / `1440×900` không cần cuộn quá sâu.
+   - **Bổ sung theo KiotViet (`#/DashBoard`)**: Bộ lọc chi nhánh ngay đầu trang (`Tất cả chi nhánh`), biểu đồ **`Lượng khách hàng`** (tab `Theo giờ` | `Theo ngày` | `Theo thứ`), khối **`Hiệu quả thực đơn`** (tab `Theo nhóm` | `Theo loại`, chỉ số `Giá trị trung bình/món`, `Giá trị trung bình/đồ ăn`, `Giá trị trung bình/đồ uống`, biểu đồ `Nhóm món`, dropdown `Chi tiết từng nhóm món`), và 3 chip **`Tình trạng hủy món`** (`Hủy sau báo bếp`, `Hủy sau tạm tính`, `Hủy khi kiểm đồ`).
+
+#### B. Bổ sung Các Phân hệ Back-Office Chưa có Route/Component
+
+1. **`Sản xuất hàng hóa` (`/admin/manufacturing` ↔ `#/Manufacturing`) — `[Chưa có route/component]`**:
+   - Dùng `KiotWorkspaceLayout`: nút `Advanced search`, `Sản xuất` (tạo phiếu pha chế/sản xuất từ định lượng BOM trừ NVL, cộng tồn thành phẩm), `Xuất file`, `Lọc toàn thời gian`; Sidebar lọc `Chi nhánh`, `Thời gian`, `Trạng thái` (`Phiếu tạm`, `Hoàn thành`, `Đã hủy`); bảng cột `Mã sản xuất`, `Thời gian`, `Mã hàng`, `Tên hàng`, `Số lượng`, `Trạng thái`.
+2. **`Hóa đơn đầu vào` (`/admin/purchase-invoices` ↔ `#/PurchaseInvoice`) — `[Chưa có route/component]`**:
+   - Màn hình kết nối Cơ quan Thuế đồng bộ hóa đơn đầu vào (`Chưa có kết nối với Cơ quan Thuế`, nút `Kết nối ngay`), danh sách hóa đơn XML đầu vào và nút chuyển nhanh thành Phiếu nhập hàng (`/admin/purchases`).
+3. **`Phiếu đặt hàng` (`/admin/orders` ↔ `#/Orders`, `#/OrdersAsEmail`) — `[Chưa có route/component]`**:
+   - Dùng `KiotWorkspaceLayout`: Sidebar lọc `Theo mã phiếu đặt`, `Theo mã, tên hàng`, `Theo mã, tên, điện thoại KH`, `Mở rộng`, `Thời gian`, `Trạng thái` (`Phiếu tạm`, `Đang giao hàng`, `Hoàn thành`, `Đã hủy`, `Đã thanh toán`), `Thời gian giao`, `Số bản ghi`; bảng 19 cột đầy đủ (mã đặt hàng, thời gian, cập nhật, KH, SĐT, địa chỉ 3 cấp, ngày sinh, chi nhánh, người nhận/tạo, ghi chú, tiền hàng, giảm giá, cần trả/đã trả, giờ giao, trạng thái); Drawer chi tiết có đủ nút **`Cập nhật`**, **`Trả hàng`**, **`In`**, **`Hủy`**, **`Xóa`**, **`Xuất ra file`**.
+4. **`Xuất hủy` tách riêng khỏi Trả hàng nhập (`/admin/damage-items` ↔ `#/DamageItems`) — `[Đã có gộp WASTE trong /admin/purchase-returns — thiếu màn hình tách riêng chuẩn KiotViet]`**:
+   - Tách nghiệp vụ `WASTE` thành route/tab độc lập `/admin/damage-items` với `KiotWorkspaceLayout`: nút `Advanced search`, `Xuất huỷ`, `Xuất file`, `Tùy chọn`, `Lọc toàn thời gian`; lọc `Chi nhánh`, `Thời gian`, `Trạng thái` (`Phiếu tạm`, `Hoàn thành`, `Đã hủy`); bảng 7 cột (`Mã xuất hủy`, `Thời gian`, `Chi nhánh`, `Người tạo`, `Tổng giá trị`, `Ghi chú`, `Trạng thái`).
+5. **`Gọi món qua mã QR` cấu hình (`/admin/e-menu` ↔ `#/E-Menu`) — `[Đã có /order/[qrToken] cho khách — thiếu trang onboarding & cấu hình Back-Office]`**:
+   - Màn hình onboarding 4 lợi ích (`Tiết kiệm nhân sự`, `Phục vụ nhanh`, `Tăng doanh thu`, `Quản lý linh hoạt`) + nút `Thiết lập ngay`, và bảng điều khiển bật/tắt tự động duyệt đơn QR, tùy biến banner/ngôn ngữ hiển thị trên `/order/[qrToken]`.
+6. **`Thiết lập nhân viên` (`/admin/staff/settings` ↔ `#/EmployerSetting`) — `[Chưa có route/component]`**:
+   - Tổ chức 5 tab theo chuẩn KiotViet (`TS-SETTING-MANAGEMENT-1`):
+     - `Khởi tạo`: Checklist 5 bước (`1. Thêm nhân viên`, `2. Thiết lập chế độ chấm công`, `3. Hình thức chấm công`, `4. Thiết lập lương`, `5. Thiết lập bảng lương`).
+     - `Chấm công`: CRUD `Danh sách ca làm việc` (`Thêm ca làm việc`, bảng `STT`, `Ca làm việc`, `Thời gian`, `Tổng giờ làm việc`, `Hoạt động`, `Thao tác`).
+     - `Tính lương`: `Ngày tính lương`, `Cách tính lương theo giờ thực tế / theo ca`, toggle `Tự động tạo / cập nhật bảng tính lương`, `Mẫu lương`, `Danh mục phụ cấp` (`Thêm phụ cấp`), `Danh mục giảm trừ` (`Thêm giảm trừ`), `Thuế TNCN cho nhân viên`, `Bảo hiểm xã hội nhân viên`.
+     - `Ngày làm & Nghỉ`: `Ngày làm việc` theo chi nhánh & `Ngày lễ, tết` (`Thêm kỳ lễ tết`).
+     - `Tiện ích`: `Zalo mini app` & `Cài đặt máy chấm công vân tay` (2 bước tải kết nối & ghép máy).
+7. **`Thuế & Kế toán Hộ Kinh Doanh` (`/admin/tax-declaration` ↔ `#/TaxDeclaration`) — `[Chưa có route/component — /admin/invoices mới có tab Thuế/Kế toán sơ bộ]`**:
+   - Màn hình onboarding & kê khai dành riêng cho Hộ Kinh Doanh (`Sổ kế toán`, `Tờ khai thuế` mẫu 01/CNKD, nút `Tạo hồ sơ kê khai thuế`, xuất sổ doanh thu/chi phí theo thông tư HKD).
+8. **`Kết nối Thanh toán QR đa ngân hàng` (`/admin/payment` ↔ `#/payment`) — `[Chưa có trang kết nối đa ngân hàng — mới có thông tin bank thủ công trong /admin/settings]`**:
+   - Màn hình đăng ký nhận biến động số dư QR tự động cho 8 ngân hàng (`Techcombank`, `VIB`, `BIDV`, `VietinBank`, `Vietcombank`, `MB Bank`, `VPBank`, `Sacombank`), `VietQR Pay`, `VietQR Global`, ví điện tử (`MoMo`, `Zalopay`), kèm nút `Xem hướng dẫn`, `Xem video`, `Đăng ký`, `Kết nối`.
+
+#### C. Sửa lỗi Wiring & Bổ sung Chi tiết Cho Các Trang `/admin/*` Khác
+
+- **`/admin/internal-use` (`[Lỗi wiring tại src/app/admin/internal-use/page.tsx:157-176 & src/app/api/admin/inventory/route.ts:214-223]`)**:
+  - **Sửa lỗi dropdown nguyên liệu bị rỗng**: đổi `internal-use/page.tsx:157-176` từ đọc `invData.materials` sang map đúng response `{ items: [{ id, ingredient, stockQuantity, stockBatches }], summary }` của `/api/admin/inventory`.
+  - Bổ sung bộ lọc `Người tạo`, `Người xuất dùng nội bộ`, `Người nhận`, `Chi nhánh`, cùng nút `Advanced search`, `Tùy chọn`, `Lọc toàn thời gian` và các cột `Người xuất`, `Người tạo`, `Người nhận`.
+- **`/admin/e-invoices` (`[Lỗi wiring tại src/app/admin/e-invoices/page.tsx:130,352-418 & src/app/api/admin/e-invoices/route.ts:77-99]`)**:
+  - **Sửa thiếu UI phát hành hàng loạt & xem trước XML NĐ 123**: nâng cấp UI chọn nhiều đơn `orderIds[]` (tối đa 50 đơn thay cho chỉ 1 `selectedOrderId`), bổ sung trả `payloadXml` (hoặc endpoint chi tiết) để mở modal xem trước XML Chuẩn NĐ 123 / TT 78 trên giao diện.
+  - Bổ sung thanh wizard onboarding 4 bước theo `einvoiceapp` (`1. Khai báo thông tin đơn vị`, `2. Cài đặt chữ ký số`, `3. Lập tờ khai đăng ký sử dụng HĐĐT`, `4. Thiết lập mẫu hóa đơn`).
+- **`/admin/purchases` (`[Đã có src/app/admin/purchases/page.tsx — thiếu Nhập hàng ngay, lọc Chi phí nhập hàng & Advanced search]`)**:
+  - Thêm nút **`Nhập hàng ngay`**, `Advanced search`, và Sidebar lọc **`Chi phí nhập hàng`** (`Chọn loại chi phí nhập hàng...`).
+- **`/admin/purchase-returns` (`[Đã có src/app/admin/purchase-returns/page.tsx — thiếu 4 cột tài chính, Cài đặt cột & Lọc toàn thời gian]`)**:
+  - Bổ sung cột **`VAT hoàn hàng`**, **`Giảm giá`**, **`NCC cần trả`**, **`NCC đã trả`**, cùng `Cài đặt cột`, `Advanced search`, `Lọc toàn thời gian`.
+- **`/admin/stocktakes` (`[Đã có src/app/admin/stocktakes/page.tsx — thiếu 3 cột kiểm đếm & Advanced search]`)**:
+  - Bổ sung cột **`Ngày cân bằng`**, **`SL lệch tăng`**, **`SL lệch giảm`** và nút `Advanced search`.
+- **`/admin/returns` (`[Đã có src/app/admin/returns/page.tsx — thiếu lọc Phòng/Bàn, Lọc toàn thời gian & Advanced search]`)**:
+  - Bổ sung bộ lọc **`Phòng/Bàn`** trong Sidebar trái, cùng nút `Lọc toàn thời gian` và `Advanced search`.
+- **`/admin/delivery-partners` (`[Đã có src/app/admin/delivery-partners/page.tsx — thiếu Nhóm ĐTGH, Import & lọc khoảng tiền]`)**:
+  - Bổ sung **`Nhóm ĐTGH`** (`Tạo mới`), gắn **`ImportExcelModal`**, và bộ lọc khoảng **`Tổng phí giao hàng`** (`Từ`/`Tới`, `Thời gian`) & **`Nợ hiện tại`** (`Từ`/`Tới`).
+- **`/admin/cashflow` (`[Đã có src/app/admin/cashflow/page.tsx — thiếu lọc Quỹ tiền 4 loại, KPI Quỹ đầu kỳ, lọc Hạch toán KQKD & 2 nút Phiếu thu/Phiếu chi]`)**:
+  - Chuyển sang `KiotWorkspaceLayout`: thêm KPI **`Quỹ đầu kỳ`** (đủ 4 chỉ số `Quỹ đầu kỳ`, `Tổng thu`, `Tổng chi`, `Tồn quỹ`), Sidebar lọc **`Quỹ tiền`** 4 loại (`Tổng quỹ`, `Tiền mặt`, `Tài khoản ngân hàng`, `Ví điện tử`), checkbox/radio **`Hạch toán kết quả kinh doanh`** (`Tất cả`, `Có`, `Không`), tách 2 nút **`Phiếu thu`** / **`Phiếu chi`**, `Cài đặt cột`, `Lọc toàn thời gian`, `Advanced search`.
+- **`/admin/settings` & Các trang Cấu hình Quản trị (`[Đã có /admin/settings & /admin/settings/printers — thiếu cấu trúc 6 nhóm #/PosParameter và 6 màn hình/modal cấu hình phụ]`)**:
+  - Tái cấu trúc `/admin/settings` theo **6 nhóm sidebar, 20 mục chuẩn `#/PosParameter`** kèm ô `Tìm kiếm thiết lập`:
+    1. **Quản lý**: `Thực đơn & Kho hàng` (`Thực đơn đa ngôn ngữ`, `Tag món`, `Đơn vị tính`, `Thuộc tính`, `Giá vốn cố định/trung bình`, `Sản xuất hàng hóa`, `Quản lý chi phí nhập hàng` → `#/ExpensesOther`), `Đơn hàng` (`Giao dịch khi hết tồn kho`, `Hết món tạm thời`, `Tạo món nhanh khi bán hàng`, `Thay đổi thời gian giao dịch` cho 9 loại chứng từ, `Làm tròn thời gian dịch vụ tính giờ theo block`, `Số liên in hóa đơn/tạm tính`, `In tạm tính`, `Trả món cho khách`, `Quản lý thu khác` → `#/Surcharge`, `Xuất file VNPT-EINVOICE`), `Bar/Bếp` (`Khu vực chế biến/tem nhãn` → `#/ProcessingSector`, `Quản lý lý do hủy món` → `#/CancelDishReason`), `Đặt bàn` (`Nhắc lịch khách đến trước [X] giờ`), `Khách hàng` (`Tích điểm`, `Khuyến mại`), `Báo cáo` (`Khung giờ tính doanh thu`, `Kết ca`).
+    2. **Thuế & Kế toán**: `Hóa đơn đầu vào` (`Thêm kết nối`), `Hóa đơn điện tử`, `Mẫu in` (`/admin/settings/print-templates` ↔ `#/PrintTemplates`).
+    3. **Tiện ích**: `Thanh toán mã QR` (`Tích hợp VietQR`), `Giao hàng` (`Quản lý giao hàng`), `Gửi Zalo` (`Thiết lập ZNS`).
+    4. **Cửa hàng**: `Thông tin cửa hàng` (`Chỉnh sửa`, ảnh đại diện, địa chỉ 3 cấp, hạn dùng), `Quản lý người dùng` (`/admin/staff` + `/admin/staff/roles` ↔ `#/Users`), `Quản lý chi nhánh` (`/admin/branches` ↔ `#/Branches` 2 tab `Thông tin` | `Người dùng`).
+    5. **Dữ liệu**: **`Khóa sổ theo ngày`** (`#period-lock` — `[Chưa có UI toggle khóa sổ]`), `Lịch sử thao tác` (`/admin/audit` ↔ `#/AuditTrail`), **`Xóa dữ liệu dùng thử`** (`#trial-data-deletion` — `[Chưa có modal xác nhận xóa dữ liệu mẫu]`).
+    6. **Thiết bị**: **`Màn hình phụ`** (`#secondary-display` — upload tối đa 9 ảnh chờ `1280×730px` & 9 ảnh thanh toán `600×680px`), **`Cân điện tử`** (`#electronic-scale` — toggle bật/tắt đọc trọng lượng).
+  - Bổ sung các trang/modal cấu hình phụ: **`Quản lý thu khác`** (`#/Surcharge`), **`Chi phí nhập hàng`** (`#/ExpensesOther`), **`Lý do hủy món`** (`#/CancelDishReason` CRUD + tìm `Theo lý do` + 6 lý do mặc định), **`Khu vực chế biến`** (`#/ProcessingSector` gắn với `/admin/settings/printers`), **`Mẫu in`** (`#/PrintTemplates`), và **`Hồ sơ tài khoản & Thiết bị đăng nhập`** (`#/Account`).
 
 ---
 
