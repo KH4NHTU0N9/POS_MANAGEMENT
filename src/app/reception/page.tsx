@@ -99,3 +99,102 @@ function getStatusMeta(status: ReservationStatus): {
         pillClass: "bg-rose-100 text-rose-700 border-rose-200",
         barClass: "border-rose-400 bg-rose-100 text-rose-900",
       };
+    case "CANCELLED":
+    default:
+      return {
+        label: "Đã hủy",
+        pillClass: "bg-slate-200 text-slate-600 border-slate-300",
+        barClass: "border-slate-300 bg-slate-100 text-slate-500 line-through",
+      };
+  }
+}
+
+export default function ReceptionPage() {
+  const router = useRouter();
+  const [authUser, setAuthUser] = useState<PosAuthUser | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+
+  const [branches, setBranches] = useState<PosBranch[]>([]);
+  const [activeBranchId, setActiveBranchId] = useState("");
+  const [tables, setTables] = useState<PosTable[]>([]);
+  const [products, setProducts] = useState<PosProduct[]>([]);
+  const [customers, setCustomers] = useState<PosCustomer[]>([]);
+  const [reservations, setReservations] = useState<PosReservation[]>([]);
+
+  const [selectedDate, setSelectedDate] = useState<string>(() => getVnDateKey());
+  const [viewMode, setViewMode] = useState<ViewMode>("TIMELINE");
+  const [zoneFilter, setZoneFilter] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [detailRes, setDetailRes] = useState<PosReservation | null>(null);
+  const [lastSeatedTarget, setLastSeatedTarget] = useState<{
+    tableId: string;
+    tableName: string;
+    orderId: string;
+  } | null>(null);
+
+  // Create Booking Modal State (F1)
+  const [createOpen, setCreateOpen] = useState(false);
+  const [custSearch, setCustSearch] = useState("");
+  const [selectedCustId, setSelectedCustId] = useState<string | null>(null);
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [showQuickCust, setShowQuickCust] = useState(false);
+  const [quickCustType, setQuickCustType] = useState<"INDIVIDUAL" | "BUSINESS">("INDIVIDUAL");
+  const [quickCustTaxCode, setQuickCustTaxCode] = useState("");
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
+
+  const [bookingDate, setBookingDate] = useState(() => getVnDateKey());
+  const [bookingTime, setBookingTime] = useState("19:00");
+  const [durationMinutes, setDurationMinutes] = useState(120);
+  const [adultsCount, setAdultsCount] = useState(2);
+  const [childrenCount, setChildrenCount] = useState(0);
+  const [selectedTableId, setSelectedTableId] = useState<string>("");
+  const [checkAvailabilityMode, setCheckAvailabilityMode] = useState(false);
+  const [depositAmount, setDepositAmount] = useState("0");
+  const [depositMethod, setDepositMethod] = useState<PaymentMethod>("CASH");
+  const [bookingNote, setBookingNote] = useState("");
+  const [preOrderSearch, setPreOrderSearch] = useState("");
+  const [preOrderCart, setPreOrderCart] = useState<PreOrderCartItem[]>([]);
+  const [submittingCreate, setSubmittingCreate] = useState(false);
+  const [printTicket, setPrintTicket] = useState<PosReservation | null>(null);
+
+  const effectiveBranchId = activeBranchId || authUser?.branchId || branches[0]?.id || "";
+  const branchParam = effectiveBranchId ? `branchId=${encodeURIComponent(effectiveBranchId)}` : "";
+
+  const loadWorkspace = useCallback(async () => {
+    setError(null);
+    try {
+      const meRes = await fetch("/api/auth/me", { credentials: "include", cache: "no-store" });
+      if (!meRes.ok) {
+        setAuthRequired(true);
+        setLoading(false);
+        return;
+      }
+      const meData = (await meRes.json()) as { user?: PosAuthUser };
+      const me = meData.user ?? null;
+      if (!me) {
+        setAuthRequired(true);
+        setLoading(false);
+        return;
+      }
+      setAuthUser(me);
+      setAuthRequired(false);
+
+      const bRes = await fetch("/api/branches", { credentials: "include" }).catch(() => null);
+      const bData = bRes && bRes.ok ? ((await bRes.json()) as { branches?: PosBranch[] }) : {};
+      const bList = bData.branches ?? [];
+      setBranches(bList);
+
+      const resolvedBranch = activeBranchId || me.branchId || bList[0]?.id || "";
+      if (!activeBranchId && resolvedBranch) setActiveBranchId(resolvedBranch);
+      const bq = resolvedBranch ? `?branchId=${encodeURIComponent(resolvedBranch)}` : "";
+      const resvQ = resolvedBranch
+        ? `?branchId=${encodeURIComponent(resolvedBranch)}&date=${encodeURIComponent(selectedDate)}`
+        : `?date=${encodeURIComponent(selectedDate)}`;
+
