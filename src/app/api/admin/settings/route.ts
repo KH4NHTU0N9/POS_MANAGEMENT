@@ -61,9 +61,10 @@ const CreateSettingSchema = z.object({
   key: z.string().trim().max(80).optional(),
   group: z.string().trim().min(1, "Nhóm thiết lập không được trống").max(60),
   name: z.string().trim().min(1, "Tên thiết lập không được trống").max(120),
-  value: z.string().trim().max(500).optional(),
+  value: z.string().trim().max(20000).optional(),
   enabled: z.boolean().optional(),
   status: z.string().trim().max(30).optional(),
+  upsert: z.boolean().optional(),
 });
 
 const UpdateSettingSchema = z.object({
@@ -72,7 +73,7 @@ const UpdateSettingSchema = z.object({
   key: z.string().trim().min(1).max(80).optional(),
   group: z.string().trim().min(1).max(60).optional(),
   name: z.string().trim().min(1).max(120).optional(),
-  value: z.string().trim().max(500).optional(),
+  value: z.string().trim().max(20000).optional(),
   enabled: z.boolean().optional(),
   status: z.string().trim().max(30).optional(),
 });
@@ -198,6 +199,38 @@ export async function POST(request: Request) {
           403,
           `Thiết lập nhạy cảm "${settingKey}" chỉ được phép cấu hình bởi Quản trị viên HQ (ADMIN)`,
         );
+      }
+
+      const existingByKey = data.upsert
+        ? await tx.branchSetting.findUnique({
+            where: { branchId_key: { branchId: branchScope.branchId, key: settingKey } },
+          })
+        : null;
+
+      if (existingByKey) {
+        const updated = await tx.branchSetting.update({
+          where: { id: existingByKey.id },
+          data: {
+            group: data.group,
+            name: data.name,
+            value: data.value ?? existingByKey.value,
+            enabled,
+          },
+        });
+        const serialized = serializeSetting(updated);
+        await tx.auditLog.create({
+          data: {
+            branchId: branchScope.branchId,
+            userId: auth.userId,
+            action: "settings.upsert",
+            entity: "BranchSetting",
+            entityId: updated.id,
+            oldValue: toAuditJson(serializeSetting(existingByKey)),
+            newValue: toAuditJson(serialized),
+            ipAddress,
+          },
+        });
+        return serialized;
       }
 
       const created = await tx.branchSetting.create({
