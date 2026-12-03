@@ -5,6 +5,9 @@ import {
   AlertCircle,
   Ban,
   CheckCircle2,
+  Copy,
+  Download,
+  FileCode2,
   FileCheck2,
   X,
 } from "lucide-react";
@@ -31,6 +34,7 @@ type EInvoiceRow = {
   subtotalAmount: number;
   taxAmount: number;
   totalAmount: number;
+  payloadXml?: string | null;
   issuedAt: string | null;
   createdAt: string;
 };
@@ -58,10 +62,11 @@ export default function AdminEInvoicesPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [selectedRow, setSelectedRow] = useState<EInvoiceRow | null>(null);
+  const [showXmlPreview, setShowXmlPreview] = useState(false);
 
   // Issue modal
   const [issueOpen, setIssueOpen] = useState(false);
-  const [selectedOrderId, setSelectedOrderId] = useState("");
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [provider, setProvider] = useState<
     "SANDBOX" | "MISA_MEINVOICE" | "VNPT_INVOICE" | "VIETTEL_SINVOICE"
   >("SANDBOX");
@@ -118,16 +123,35 @@ export default function AdminEInvoicesPage() {
     );
   }, [records, search]);
 
+  function toggleOrderSelection(orderId: string) {
+    setSelectedOrderIds((prev) => {
+      const next = prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId];
+      if (next.length === 1) {
+        const ord = eligibleOrders.find((o) => o.id === next[0]);
+        if (ord) {
+          setBuyerName(ord.buyerName);
+          setBuyerTaxCode(ord.buyerTaxCode ?? "");
+          setBuyerAddress(ord.buyerAddress ?? "");
+          setBuyerEmail(ord.buyerEmail ?? "");
+        }
+      }
+      return next;
+    });
+  }
+
   async function handleIssue(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedOrderId) return;
+    if (selectedOrderIds.length === 0) {
+      setError("Vui lòng chọn ít nhất 1 đơn hàng để phát hành HĐĐT.");
+      return;
+    }
     setIssuing(true);
     try {
-      const res = await fetch("/api/admin/e-invoices", {
+      const res = await fetch(withBranchParam("/api/admin/e-invoices"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          orderIds: [selectedOrderId],
+          orderIds: selectedOrderIds,
           provider,
           buyerName: buyerName.trim() || "Khách lẻ",
           buyerTaxCode: buyerTaxCode.trim() || null,
