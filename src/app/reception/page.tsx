@@ -294,3 +294,100 @@ export default function ReceptionPage() {
         const hay = `${r.code} ${r.customerName} ${r.customerPhone} ${r.table?.name ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
+      return true;
+    });
+  }, [reservations, searchQuery, statusFilter]);
+
+  const visibleTables = useMemo(
+    () => tables.filter((t) => zoneFilter === "ALL" || (t.group || "Tầng 1") === zoneFilter),
+    [tables, zoneFilter],
+  );
+
+  const matchingCustomers = useMemo(() => {
+    const q = custSearch.trim().toLowerCase();
+    if (!q) return customers.slice(0, 6);
+    return customers
+      .filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.phone.toLowerCase().includes(q) ||
+          (c.code || "").toLowerCase().includes(q),
+      )
+      .slice(0, 8);
+  }, [custSearch, customers]);
+
+  const productSearchMatches = useMemo(() => {
+    const q = preOrderSearch.trim().toLowerCase();
+    const list = q
+      ? products.filter((p) => p.name.toLowerCase().includes(q))
+      : products;
+    return list.slice(0, 8);
+  }, [preOrderSearch, products]);
+
+  // Conflict calculation for "Xem bàn trống" inside Create Modal
+  const tableAvailabilityMap = useMemo(() => {
+    const map = new Map<string, { free: boolean; conflictLabel?: string }>();
+    const startMs = new Date(`${bookingDate}T${bookingTime}:00+07:00`).getTime();
+    const endMs = startMs + durationMinutes * 60_000;
+    for (const t of tables) {
+      const conflict = reservations.find((r) => {
+        if (r.tableId !== t.id) return false;
+        if (r.status === "CANCELLED" || r.status === "NO_SHOW") return false;
+        const rStart = new Date(r.reservedAt).getTime();
+        const rEnd = new Date(r.endsAt).getTime();
+        return rStart < endMs && rEnd > startMs;
+      });
+      if (conflict) {
+        map.set(t.id, {
+          free: false,
+          conflictLabel: `Trùng ${formatHm(conflict.reservedAt)} (${conflict.customerName})`,
+        });
+      } else {
+        map.set(t.id, { free: true });
+      }
+    }
+    return map;
+  }, [bookingDate, bookingTime, durationMinutes, reservations, tables]);
+
+  async function handleQuickCreateCustomer() {
+    if (!customerName.trim()) {
+      setError("Vui lòng nhập tên khách hàng mới.");
+      return;
+    }
+    setCreatingCustomer(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/pos/customers${branchParam ? `?${branchParam}` : ""}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          name: customerName.trim(),
+          phone: customerPhone.trim(),
+          customerType: quickCustType,
+          taxCode: quickCustType === "BUSINESS" ? quickCustTaxCode.trim() || null : null,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        customer?: PosCustomer;
+        error?: string;
+      };
+      if (!res.ok || !data.customer) {
+        throw new Error(data.error || `Không thể tạo khách hàng (${res.status})`);
+      }
+      setCustomers((prev) => [data.customer!, ...prev]);
+      setSelectedCustId(data.customer.id);
+      setShowQuickCust(false);
+      setNotice(`Đã lưu hồ sơ khách hàng "${data.customer.name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi tạo khách hàng.");
+    } finally {
+      setCreatingCustomer(false);
+    }
+  }
+
+  async function handleCreateBooking(andPrint: boolean) {
+    if (!customerName.trim() || !customerPhone.trim()) {
+      setError("Vui lòng nhập Tên khách hàng và Số điện thoại đặt bàn.");
+      return;
+    }
