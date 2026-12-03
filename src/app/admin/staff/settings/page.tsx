@@ -810,3 +810,89 @@ export default function AdminStaffSettingsPage() {
                     )
                   }
                   disabled={saving}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3.5 text-xs font-bold text-white hover:bg-[#0052a3]"
+                >
+                  <Save size={13} />
+                  <span>Lưu</span>
+                </button>
+              </div>
+            </div>
+            <div className="space-y-2.5">
+              {[
+                { key: "applyAfterDiscount" as const, label: "Tính hoa hồng trên doanh thu thực thu (đã trừ giảm giá/voucher)" },
+                { key: "includeServiceCharge" as const, label: "Cộng phí phục vụ vào doanh thu tính hoa hồng" },
+                { key: "autoCalculateOnPaidOrder" as const, label: "Tự động ghi nhận hoa hồng ngay khi hóa đơn thanh toán" },
+              ].map((item) => (
+                <label
+                  key={item.key}
+                  className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-slate-800"
+                >
+                  <span>{item.label}</span>
+                  <input
+                    type="checkbox"
+                    checked={commissionCfg[item.key]}
+                    onChange={(e) =>
+                      setCommissionCfg((p) => ({ ...p, [item.key]: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[#0066cc]"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "notifications" && (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-black text-slate-900">Thông báo nhân sự & nhắc ca</h2>
+                <p className="text-xs text-slate-500">
+                  Bật/tắt cảnh báo trên AppShell và nhắc lịch qua Zalo OA nội bộ.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  void saveHrSetting(
+                    "hr.notification_config",
+                    "Cấu hình thông báo nhân sự",
+                    notifyCfg,
+                  )
+                }
+                disabled={saving}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3.5 text-xs font-bold text-white hover:bg-[#0052a3]"
+              >
+                <Save size={13} />
+                <span>Lưu thông báo</span>
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {[
+                { key: "notifyScheduleChange" as const, label: "Thông báo cho nhân viên khi Quản lý cập nhật phân ca tuần" },
+                { key: "notifyLateCheckin" as const, label: "Cảnh báo về Dashboard khi nhân viên vào ca muộn quá ngưỡng ân hạn" },
+                { key: "notifyPayslipPublished" as const, label: "Thông báo khi chốt kỳ bảng lương hàng tháng" },
+                { key: "zaloOAReminderEnabled" as const, label: "Gửi tin nhắn Zalo OA nhắc ca trước 30 phút (nếu đã kết nối OA)" },
+              ].map((item) => (
+                <label
+                  key={item.key}
+                  className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-slate-800"
+                >
+                  <span>{item.label}</span>
+                  <input
+                    type="checkbox"
+                    checked={notifyCfg[item.key]}
+                    onChange={(e) =>
+                      setNotifyCfg((p) => ({ ...p, [item.key]: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[#0066cc]"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}
