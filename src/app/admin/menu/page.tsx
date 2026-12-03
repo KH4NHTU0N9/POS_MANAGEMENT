@@ -3400,53 +3400,11 @@ export default function EnterpriseMenuPage() {
                         </div>
                       )}
                     </div>
-                  );
-                })}
+                  </div>
+                )}
               </div>
             )}
-
-            {/* Pagination Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-700 shadow-sm">
-              <div>
-                Trang <span className="text-slate-900">{page}</span> /{" "}
-                <span className="text-slate-900">{totalPages}</span> · Tổng{" "}
-                <span className="text-[#0066cc]">{totalProducts}</span> sản phẩm
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Số sản phẩm mỗi trang"
-                  value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(Number(e.target.value));
-                    setPage(1);
-                  }}
-                  className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-bold"
-                >
-                  <option value={20}>20 / trang</option>
-                  <option value={50}>50 / trang</option>
-                  <option value={100}>100 / trang</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 hover:bg-slate-50 disabled:opacity-40"
-                >
-                  <ChevronLeft size={14} />
-                  Trước
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 hover:bg-slate-50 disabled:opacity-40"
-                >
-                  Sau
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-            </div>
-          </div>
+          />
         )}
 
         {/* ==================== TAB 2: MODIFIERS / TOPPINGS ==================== */}
@@ -5411,6 +5369,73 @@ export default function EnterpriseMenuPage() {
         ]}
         onCommit={handleImportMenuExcel}
       />
+
+      {categoryModalOpen && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h2 className="flex items-center gap-2 text-sm font-black text-slate-900">
+                <FolderPlus size={16} className="text-[#0066cc]" /> Tạo nhóm thực đơn mới
+              </h2>
+              <button
+                type="button"
+                onClick={() => setCategoryModalOpen(false)}
+                className="rounded p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreateCategory(e)} className="space-y-3 p-5 text-xs">
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Tên nhóm hàng / thực đơn</label>
+                <input
+                  required
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="VD: Trà sữa, Món lẩu, Hải sản tươi sống..."
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-[#0066cc]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Nhóm cha (tùy chọn)</label>
+                <select
+                  value={newCatParentId}
+                  onChange={(e) => setNewCatParentId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold"
+                >
+                  <option value="">-- Nhóm cấp 1 (Gốc) --</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCategoryModalOpen(false)}
+                  className="h-9 rounded-lg border border-slate-300 px-4 font-bold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCategory || !newCatName.trim()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {savingCategory ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                  Lưu nhóm món
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
