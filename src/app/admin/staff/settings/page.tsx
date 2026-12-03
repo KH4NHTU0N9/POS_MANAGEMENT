@@ -512,3 +512,103 @@ export default function AdminStaffSettingsPage() {
           </div>
         )}
 
+        {tab === "attendance" && (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-black text-slate-900">Quy tắc chấm công & Kiosk</h2>
+                <p className="text-xs text-slate-500">
+                  Cấu hình hình thức chấm công QR, Kiosk mã PIN, thời gian ân hạn đi muộn/về sớm.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/attendance-kiosk"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:text-[#0066cc]"
+                >
+                  Mở Kiosk chấm công
+                </Link>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void saveHrSetting(
+                      "hr.attendance_config",
+                      "Cấu hình chấm công nhân viên",
+                      attendanceCfg,
+                    )
+                  }
+                  disabled={saving}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3.5 text-xs font-bold text-white hover:bg-[#0052a3]"
+                >
+                  <Save size={13} />
+                  <span>Lưu cấu hình chấm công</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="space-y-2.5">
+                {[
+                  { key: "allowQrCheckin" as const, label: "Cho phép chấm công bằng mã QR động" },
+                  { key: "allowPinKiosk" as const, label: "Cho phép chấm công tại Kiosk bằng mã PIN" },
+                  { key: "requireSelfieOnQr" as const, label: "Yêu cầu chụp ảnh xác thực khi quét QR" },
+                ].map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-slate-800"
+                  >
+                    <span>{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={attendanceCfg[item.key]}
+                      onChange={(e) =>
+                        setAttendanceCfg((p) => ({ ...p, [item.key]: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#0066cc]"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Ân hạn đi muộn (phút)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={attendanceCfg.graceLateMinutes}
+                    onChange={(e) =>
+                      setAttendanceCfg((p) => ({ ...p, graceLateMinutes: Number(e.target.value) }))
+                    }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Ân hạn về sớm (phút)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={attendanceCfg.earlyLeaveMinutes}
+                    onChange={(e) =>
+                      setAttendanceCfg((p) => ({ ...p, earlyLeaveMinutes: Number(e.target.value) }))
+                    }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Tính OT sau tan ca (phút)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={attendanceCfg.overtimeStartAfterMinutes}
+                    onChange={(e) =>
+                      setAttendanceCfg((p) => ({
+                        ...p,
+                        overtimeStartAfterMinutes: Number(e.target.value),
+                      }))
+                    }
