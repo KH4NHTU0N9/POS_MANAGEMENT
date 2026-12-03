@@ -390,6 +390,7 @@ enum TransactionType {
   ADJUSTMENT
   WASTE
   INTERNAL_USE
+  PRODUCTION
 }
 
 model Supplier {
@@ -473,6 +474,7 @@ enum DocumentType {
   STOCKTAKE
   WASTE
   INTERNAL_USE
+  PRODUCTION
 }
 
 enum DocumentStatus {
@@ -525,6 +527,7 @@ model Table {
   capacity     Int           @default(4)
   note         String?
   status       TableStatus   @default(AVAILABLE)
+  sortOrder    Int           @default(0)
   qrToken      String        @unique
   qrVersion    Int           @default(1)
   branch       Branch        @relation(fields: [branchId], references: [id])
@@ -625,6 +628,8 @@ model Reservation {
   customerName    String
   customerPhone   String
   guestCount      Int               @default(2)
+  adultsCount     Int               @default(2)
+  childrenCount   Int               @default(0)
   reservedAt      DateTime
   durationMinutes Int               @default(120)
   tableId         String?
