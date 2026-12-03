@@ -5,18 +5,20 @@ import { useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import {
+  KiotWorkspaceLayout,
+  type KiotColumnDef,
+} from "@/components/admin/KiotWorkspaceLayout";
+import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
   Ban,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   Clock3,
   Download,
   FlaskConical,
+  FolderPlus,
   ImagePlus,
   Layers,
   Loader2,
@@ -49,7 +51,7 @@ import { calculateTimedServiceCharge } from "@/lib/pos/timed-service";
 type KitchenStation = "HOT" | "COLD" | "BAR";
 type ProductType = "STANDARD" | "COMBO" | "TIMED_SERVICE";
 type MenuSection = "menu" | "quick-notes";
-type MenuTab = "products" | "modifiers" | "bom" | "pricing";
+type MenuTab = "products" | "modifiers" | "bom" | "pricing" | "quick-notes";
 
 type QuickNoteDto = {
   id: string;
@@ -267,8 +269,8 @@ function MenuSearchParamsSync({
   useEffect(() => {
     const sec = searchParams?.get("section") ?? null;
     const tab = searchParams?.get("tab") ?? null;
-    if (sec === "quick-notes") {
-      onSync("quick-notes", "products");
+    if (sec === "quick-notes" || tab === "quick-notes") {
+      onSync("quick-notes", "quick-notes");
       return;
     }
     const nextTab: MenuTab =
@@ -286,14 +288,11 @@ export default function EnterpriseMenuPage() {
   const isHqAdmin = user?.role === "ADMIN";
   const isBranchManager = Boolean(user && user.role !== "ADMIN");
 
-  const [menuSection, setMenuSection] = useState<MenuSection>("menu");
   const [activeTab, setActiveTab] = useState<MenuTab>("products");
+  const menuSection: MenuSection = activeTab === "quick-notes" ? "quick-notes" : "menu";
 
   const handleSearchParamsSync = useCallback((section: MenuSection, tab: MenuTab) => {
-    setMenuSection(section);
-    if (section === "menu") {
-      setActiveTab(tab);
-    }
+    setActiveTab(section === "quick-notes" ? "quick-notes" : tab);
   }, []);
   const [notice, setNotice] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -334,7 +333,20 @@ export default function EnterpriseMenuPage() {
   const [totalProducts, setTotalProducts] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
-  const [collapsedProductIds, setCollapsedProductIds] = useState<Record<string, boolean>>({});
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<"info" | "variants" | "bom">("info");
+  const [productTypeFilter, setProductTypeFilter] = useState<
+    "" | "STANDARD" | "COMBO" | "TIMED_SERVICE" | "PROCESSED"
+  >("");
+  const [stationFilter, setStationFilter] = useState<"" | KitchenStation>("");
+  const [stock86Filter, setStock86Filter] = useState<"" | "available" | "out86">("");
+  const [skuAdvFilter, setSkuAdvFilter] = useState("");
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatParentId, setNewCatParentId] = useState("");
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [categoryTree, setCategoryTree] = useState<Record<string, string>>({});
   const [busy86Id, setBusy86Id] = useState<string | null>(null);
 
   // Inline Add Variant form per product
@@ -848,7 +860,8 @@ export default function EnterpriseMenuPage() {
     }
   }
 
-  function openCreateProductModal() {
+  function openCreateProductModal(preset?: { productType?: ProductType }) {
+    setCreateMenuOpen(false);
     setEditingProduct(null);
     setProdName("");
     setProdDesc("");
@@ -857,18 +870,64 @@ export default function EnterpriseMenuPage() {
     setProdNewCategory("");
     setProdTaxCategoryId(taxCategories[0]?.id ?? "");
     setProdStation("HOT");
-    setProdUnit("Phần");
+    setProdUnit(preset?.productType === "TIMED_SERVICE" ? "Giờ" : "Phần");
     setProdAllowDecimalQty(false);
     setProdIsOpenPrice(false);
-    setProdType("STANDARD");
+    setProdType(preset?.productType ?? "STANDARD");
     setProdHourlyRate("100000");
     setProdBillingUnitMinutes("15");
     setProdMinChargeMinutes("0");
     setProdRoundingMinutes("15");
     setProdActive(true);
-    setDraftVariants([{ key: `v-${Date.now()}`, name: "Size M", sku: "", price: "35000" }]);
+    setDraftVariants([{ key: `v-${Date.now()}`, name: "Mặc định", sku: "", price: "35000" }]);
     setProdFormError(null);
     setProductModalMode("create");
+  }
+
+  async function handleCreateCategory(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanName = newCatName.trim();
+    if (!cleanName || savingCategory) return;
+    setSavingCategory(true);
+    setGlobalError(null);
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "create_category", name: cleanName }),
+      });
+      if (!res.ok) {
+        setGlobalError(await extractError(res, "Không thể tạo nhóm hàng mới"));
+        return;
+      }
+      const data = (await res.json()) as { category?: CategoryOption };
+      const createdCat = data.category;
+      if (createdCat && newCatParentId) {
+        const nextTree = { ...categoryTree, [createdCat.id]: newCatParentId };
+        setCategoryTree(nextTree);
+        await fetch(withBranchParam("/api/admin/settings"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            upsert: true,
+            group: "MENU",
+            key: "menu.category_tree",
+            name: "Cây phân cấp nhóm thực đơn",
+            value: JSON.stringify(nextTree),
+            enabled: true,
+          }),
+        }).catch(() => undefined);
+      }
+      setCategoryModalOpen(false);
+      setNewCatName("");
+      setNewCatParentId("");
+      await reloadActiveTab();
+      setNotice(`Đã tạo nhóm món "${cleanName}".`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
+    } finally {
+      setSavingCategory(false);
+    }
   }
 
   function openEditProductModal(product: ProductDto) {
@@ -2103,6 +2162,184 @@ export default function EnterpriseMenuPage() {
   const unavailableCountOnPage = useMemo(
     () => products.reduce((sum, p) => sum + p.variants.filter((v) => !v.isAvailable).length, 0),
     [products],
+  );
+
+  const filteredProducts = useMemo(() => {
+    const skuQ = skuAdvFilter.trim().toLowerCase();
+    return products.filter((p) => {
+      if (stationFilter && p.kitchenStation !== stationFilter) return false;
+      if (productTypeFilter === "PROCESSED") {
+        if (!p.variants.some((v) => (v.bomItems?.length ?? 0) > 0)) return false;
+      } else if (productTypeFilter && (p.productType ?? "STANDARD") !== productTypeFilter) {
+        return false;
+      }
+      if (stock86Filter === "out86" && !p.variants.some((v) => !v.isAvailable)) return false;
+      if (stock86Filter === "available" && p.variants.every((v) => !v.isAvailable)) return false;
+      if (skuQ) {
+        const hit =
+          p.name.toLowerCase().includes(skuQ) ||
+          (p.unit ?? "").toLowerCase().includes(skuQ) ||
+          p.variants.some(
+            (v) =>
+              v.sku.toLowerCase().includes(skuQ) || (v.name ?? "").toLowerCase().includes(skuQ),
+          );
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [productTypeFilter, products, skuAdvFilter, stationFilter, stock86Filter]);
+
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === selectedProductId) ?? null,
+    [products, selectedProductId],
+  );
+
+  const activeProductFilterCount =
+    (categoryFilter ? 1 : 0) +
+    (statusFilter ? 1 : 0) +
+    (productTypeFilter ? 1 : 0) +
+    (stationFilter ? 1 : 0) +
+    (stock86Filter ? 1 : 0) +
+    (skuAdvFilter.trim() ? 1 : 0);
+
+  const productColumns: KiotColumnDef<ProductDto>[] = useMemo(
+    () => [
+      {
+        key: "name",
+        label: "Tên món / Hàng hóa",
+        hideable: false,
+        render: (p) => (
+          <div className="flex items-center gap-2.5 min-w-[200px]">
+            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+              {p.imageUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={p.imageUrl}
+                  alt={p.name}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-slate-400">
+                  <ImagePlus size={14} />
+                </div>
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 truncate">{p.name}</div>
+              <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
+                <span>{p.variants.length} size</span>
+                <span>· {p.unit || "Phần"}</span>
+                {p.productType === "COMBO" && (
+                  <span className="rounded bg-blue-50 px-1 font-bold text-[#0066cc]">Combo</span>
+                )}
+                {p.productType === "TIMED_SERVICE" && (
+                  <span className="rounded bg-teal-50 px-1 font-bold text-teal-800">Tính giờ</span>
+                )}
+                {p.isOpenPrice && (
+                  <span className="rounded bg-purple-50 px-1 font-bold text-purple-700">
+                    Thời giá
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "sku",
+        label: "Mã hàng / SKU",
+        render: (p) => (
+          <div className="font-mono text-xs text-slate-700">
+            {p.variants[0]?.sku ?? "—"}
+            {p.variants.length > 1 && (
+              <span className="ml-1 text-[10px] text-slate-400">+{p.variants.length - 1}</span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "category",
+        label: "Nhóm hàng",
+        render: (p) => (
+          <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#0066cc]">
+            {p.category.name}
+          </span>
+        ),
+      },
+      {
+        key: "kitchenStation",
+        label: "Trạm bếp",
+        render: (p) => (
+          <span className="text-xs font-semibold text-slate-700">
+            {STATION_LABELS[p.kitchenStation] ?? p.kitchenStation}
+          </span>
+        ),
+      },
+      {
+        key: "price",
+        label: "Giá bán",
+        align: "right",
+        render: (p) => {
+          const prices = p.variants.map((v) => v.price);
+          const minPrice = prices.length ? Math.min(...prices) : 0;
+          const maxPrice = prices.length ? Math.max(...prices) : 0;
+          return (
+            <div className="font-bold tabular-nums text-[#0066cc]">
+              {p.productType === "TIMED_SERVICE"
+                ? `${formatVnd(p.hourlyRate ?? minPrice)}/g`
+                : minPrice === maxPrice
+                  ? formatVnd(minPrice)
+                  : `${formatVnd(minPrice)} – ${formatVnd(maxPrice)}`}
+            </div>
+          );
+        },
+      },
+      {
+        key: "availability",
+        label: "Báo hết (86)",
+        render: (p) => {
+          const v0 = p.variants[0];
+          const allOut = p.variants.length > 0 && p.variants.every((v) => !v.isAvailable);
+          const someOut = p.variants.some((v) => !v.isAvailable);
+          return (
+            <button
+              type="button"
+              disabled={!v0 || busy86Id === v0.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!v0) return;
+                void handleToggle86("VARIANT", v0.id, v0.isAvailable, p.name);
+              }}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition ${
+                allOut
+                  ? "bg-rose-600 text-white hover:bg-rose-700"
+                  : someOut
+                    ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                    : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+              }`}
+            >
+              {allOut ? "Hết (86)" : someOut ? "Hết 1 phần" : "Còn hàng"}
+            </button>
+          );
+        },
+      },
+      {
+        key: "isActive",
+        label: "Trạng thái",
+        render: (p) => (
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+              p.isActive ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            {p.isActive ? "Đang bán" : "Tạm dừng"}
+          </span>
+        ),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [busy86Id],
   );
 
   return (
