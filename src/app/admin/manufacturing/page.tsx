@@ -290,3 +290,105 @@ export default function AdminManufacturingPage() {
       setFormError("Vui lòng chọn ít nhất 1 nguyên liệu định lượng > 0.");
       return;
     }
+    setSaving(true);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/documents"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "PRODUCTION",
+          code: code.trim(),
+          warehouse: warehouse.trim() || "Bếp chế biến",
+          auditor: auditor.trim() || null,
+          reason:
+            reason.trim() ||
+            (targetProductName.trim()
+              ? `Sản xuất ${targetQuantity} × ${targetProductName.trim()}`
+              : "Phiếu chế biến / sơ chế nội bộ"),
+          createdDate,
+          status,
+          metadata: {
+            targetVariantId: selectedVariantId || undefined,
+            targetProductName: targetProductName.trim() || undefined,
+            targetQuantity: Math.max(1, Number(targetQuantity) || 1),
+          },
+          lines: preparedLines,
+        }),
+      });
+      if (!res.ok) {
+        const b = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(b.error || "Không thể lưu phiếu sản xuất");
+      }
+      setCreateOpen(false);
+      setNotice(
+        status === "COMPLETED"
+          ? `Đã hoàn thành phiếu sản xuất ${code.trim()} và trừ kho nguyên liệu theo FEFO.`
+          : `Đã lưu phiếu tạm sản xuất ${code.trim()}.`,
+      );
+      await loadData();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Lỗi lưu phiếu.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCompleteDoc(doc: ProductionDoc) {
+    setBusyId(doc.id);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/documents"), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: doc.id, type: "PRODUCTION", status: "COMPLETED" }),
+      });
+      if (!res.ok) {
+        const b = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(b.error || "Không thể duyệt hoàn thành");
+      }
+      setNotice(`Đã duyệt xuất nguyên liệu cho phiếu sản xuất ${doc.code}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi cập nhật.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteDoc(doc: ProductionDoc) {
+    setBusyId(doc.id);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/documents"), {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: doc.id, type: "PRODUCTION" }),
+      });
+      if (!res.ok) throw new Error("Không thể xóa phiếu sản xuất");
+      setNotice(`Đã xóa phiếu sản xuất ${doc.code}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi xóa phiếu.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function handleExportCsv() {
+    const headers = ["Mã phiếu", "Ngày tạo", "Thành phẩm", "SL thành phẩm", "Kho", "Giá trị NVL", "Trạng thái"];
+    const rows = filteredDocs.map((d) => [
+      d.code,
+      d.createdDate,
+      d.metadata?.targetProductName ?? d.reason,
+      d.metadata?.targetQuantity ?? d.itemCount,
+      d.warehouse,
+      d.totalAmount,
+      d.status,
+    ]);
+    const csv = buildCsv(headers, rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `san-xuat-${getVnDateKey()}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
