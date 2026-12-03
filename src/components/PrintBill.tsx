@@ -1239,13 +1239,13 @@ export function PrintBill({
                 <div className="receipt-footer" style={{ textAlign: "center", fontSize: 10, color: "#333" }}>
                   {mode === "BILL" ? (
                     <>
-                      <p>Cảm ơn quý khách đã sử dụng dịch vụ!</p>
+                      <p>{activeTemplate?.footerNote || "Cảm ơn quý khách đã sử dụng dịch vụ!"}</p>
                       <p>Hẹn gặp lại quý khách.</p>
                     </>
                   ) : mode === "TABLE_TRANSFER" ? (
                     <p>Phiếu báo chuyển bàn bếp/phục vụ · POSmangement</p>
                   ) : (
-                    <p>Phiếu nội bộ bếp/bar · POSmangement</p>
+                    <p>{activeTemplate?.footerNote || "Phiếu nội bộ bếp/bar · POSmangement"}</p>
                   )}
                 </div>
               </>
