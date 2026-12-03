@@ -306,3 +306,100 @@ export function PosParameterStudio({
                 </p>
               </div>
 
+              <div className="rounded-lg border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                    <Lock size={15} className="text-amber-600" /> Khóa sổ kế toán theo kỳ
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!isAdmin}
+                    onClick={() => openModal("period_lock")}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Chọn ngày
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Ngày khóa hiện tại:{" "}
+                  <strong className="text-slate-800">
+                    {rowMap.get("accounting.period_lock_date")?.value || "Chưa khóa"}
+                  </strong>
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-rose-200 bg-rose-50/30 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-extrabold text-rose-800">
+                    <AlertTriangle size={15} /> Xóa dữ liệu dùng thử / Ghi nhận reset
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!isAdmin}
+                    onClick={() => openModal("trial_reset")}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-rose-300 bg-white px-2.5 text-[11px] font-bold text-rose-700 disabled:opacity-40"
+                  >
+                    Thao tác
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-rose-700/80">
+                  Chỉ Quản trị viên HQ thực hiện trước khi bàn giao vận hành chính thức.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {activeGroup === "product" && (
+            <div className="space-y-3">
+              {[
+                {
+                  key: "inventory.allow_negative",
+                  group: "Kho",
+                  name: "Cho phép bán hàng / chế biến khi tồn kho bằng 0 (Xuất âm kho)",
+                  desc: "Tắt để chặn thanh toán khi nguyên liệu định lượng đã hết (ADMIN)",
+                  adminOnly: true,
+                },
+                {
+                  key: "pos.merge_same_dish_lines",
+                  group: "Hàng hóa",
+                  name: "Tự động gộp dòng món trùng tên & topping trên hóa đơn POS",
+                  desc: "Gọn danh sách order khi khách gọi thêm cùng một món",
+                  adminOnly: false,
+                },
+                {
+                  key: "inventory.warn_expiry_14d",
+                  group: "Kho",
+                  name: "Cảnh báo lô nguyên liệu FEFO sắp hết hạn trong 14 ngày",
+                  desc: "Hiển thị trên Health Strip Tổng quan & màn hình Tồn kho",
+                  adminOnly: false,
+                },
+              ].map((item) => {
+                const checked = getBool(item.key, item.key === "inventory.warn_expiry_14d");
+                const disabled = (item.adminOnly && !isAdmin) || saving;
+                return (
+                  <label
+                    key={item.key}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 p-3.5 hover:bg-slate-50"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                        {item.name}
+                        {item.adminOnly && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            ADMIN
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{item.desc}</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        void upsertSetting(item.key, item.group, item.name, String(e.target.checked), e.target.checked)
+                      }
+                      className="h-4 w-4 accent-[#0066cc]"
+                    />
+                  </label>
+                );
