@@ -506,3 +506,98 @@ export default function AdminManufacturingPage() {
             </span>
           </div>
         }
+        alerts={
+          <>
+            {error && (
+              <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+                <span className="flex items-center gap-2">
+                  <AlertCircle size={16} /> {error}
+                </span>
+                <button type="button" onClick={() => setError(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800">
+                <span className="flex items-center gap-2">
+                  <CheckCircle2 size={16} /> {notice}
+                </span>
+                <button type="button" onClick={() => setNotice(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+          </>
+        }
+        filters={
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái</label>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              >
+                <option value="ALL">Tất cả trạng thái</option>
+                <option value="DRAFT">Phiếu tạm</option>
+                <option value="COMPLETED">Hoàn thành</option>
+                <option value="CANCELLED">Đã hủy</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Khoảng ngày</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                />
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                />
+              </div>
+            </div>
+          </div>
+        }
+        showAllTimeButton
+        onAllTimeFilter={() => {
+          setFromDate("");
+          setToDate("");
+        }}
+        activeFilterCount={(statusFilter !== "ALL" ? 1 : 0) + (fromDate ? 1 : 0) + (toDate ? 1 : 0)}
+        onResetFilters={() => {
+          setStatusFilter("ALL");
+          setFromDate("");
+          setToDate("");
+          setSearch("");
+        }}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Tìm mã sản xuất, tên món, kho chế biến..."
+        onRefresh={() => {
+          setRefreshing(true);
+          void loadData().finally(() => setRefreshing(false));
+        }}
+        refreshing={refreshing}
+        onCreate={openCreateModal}
+        createLabel="Lập phiếu sản xuất"
+        onExportExcel={() => void handleExportExcel()}
+        onExportCsv={handleExportCsv}
+        columns={columns}
+        rows={filteredDocs}
+        rowKey={(d) => d.id}
+        loading={loading}
+        emptyMessage="Chưa có phiếu sản xuất nào. Nhấn Lập phiếu sản xuất để trừ kho theo BOM."
+        onRowClick={(d) => setSelectedDoc(d)}
+        renderActions={(d) => (
+          <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+            {d.rawStatus !== "COMPLETED" && d.rawStatus !== "CANCELLED" && (
+              <>
+                <button
+                  type="button"
+                  disabled={busyId === d.id}
