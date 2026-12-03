@@ -1045,140 +1045,17 @@ export default function AdminInventoryPage() {
                   )}
                 </div>
               </div>
-
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-600">
-                    <tr>
-                      <th className="whitespace-nowrap px-4 py-3 font-black">Nguyên liệu</th>
-                      <th className="whitespace-nowrap px-4 py-3 text-right font-black">
-                        Tổng tồn
-                      </th>
-                      <th className="whitespace-nowrap px-4 py-3 text-right font-black">
-                        Khả dụng
-                      </th>
-                      <th className="whitespace-nowrap px-4 py-3 text-right font-black">Hết hạn</th>
-                      <th className="whitespace-nowrap px-4 py-3 text-right font-black">
-                        Ngưỡng tối thiểu
-                      </th>
-                      <th className="whitespace-nowrap px-4 py-3 font-black">Cảnh báo</th>
-                      <th className="whitespace-nowrap px-4 py-3 text-right font-black">
-                        Thao tác
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {loading ? (
-                      <tr>
-                        <td colSpan={7} className="px-4 py-12 text-center text-slate-600">
-                          <span className="inline-flex items-center gap-2 font-semibold">
-                            <Loader2 size={18} className="animate-spin text-[#0066cc]" />
-                            Đang tải tồn kho...
-                          </span>
-                        </td>
-                      </tr>
-                    ) : filtered.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={7}
-                          className="px-4 py-12 text-center text-sm font-semibold text-slate-600"
-                        >
-                          Chưa có nguyên liệu phù hợp.
-                        </td>
-                      </tr>
-                    ) : (
-                      filtered.map((item) => {
-                        const outOfStock = item.usableQuantity <= 0;
-                        const belowMin =
-                          !outOfStock &&
-                          item.minThreshold > 0 &&
-                          item.usableQuantity <= item.minThreshold;
-                        const hasExpired = item.expiredQuantity > 0 || item.expiredCount > 0;
-                        const hasNearExpiry = item.nearExpiryCount > 0;
-
-                        return (
-                          <tr
-                            key={item.id}
-                            className={
-                              outOfStock || hasExpired
-                                ? "bg-rose-50/50"
-                                : belowMin || hasNearExpiry
-                                  ? "bg-amber-50/50"
-                                  : "hover:bg-blue-50/40"
-                            }
-                          >
-                            <td className="whitespace-nowrap px-4 py-3.5">
-                              <div className="font-bold text-slate-900">{item.ingredient}</div>
-                              <div className="text-[11px] font-semibold text-slate-500">
-                                {item.stockBatches.length} lô đang còn tồn
-                              </div>
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-slate-900">
-                              {item.stockQuantity.toLocaleString("vi-VN")} {item.unit}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-emerald-700">
-                              {item.usableQuantity.toLocaleString("vi-VN")} {item.unit}
-                            </td>
-                            <td
-                              className={`whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums ${
-                                item.expiredQuantity > 0 ? "text-rose-700" : "text-slate-400"
-                              }`}
-                            >
-                              {item.expiredQuantity.toLocaleString("vi-VN")} {item.unit}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5 text-right font-semibold tabular-nums text-slate-700">
-                              {item.minThreshold.toLocaleString("vi-VN")} {item.unit}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5">
-                              <div className="flex flex-wrap gap-1">
-                                {outOfStock ? (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-800">
-                                    <AlertTriangle size={11} />
-                                    Hết hàng
-                                  </span>
-                                ) : belowMin ? (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
-                                    <AlertTriangle size={11} />
-                                    Dưới ngưỡng
-                                  </span>
-                                ) : null}
-                                {hasExpired && (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-0.5 text-xs font-bold text-white">
-                                    Hết hạn ({item.expiredCount})
-                                  </span>
-                                )}
-                                {!hasExpired && hasNearExpiry && (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">
-                                    Sắp hết hạn ({item.nearExpiryCount})
-                                  </span>
-                                )}
-                                {!outOfStock && !belowMin && !hasExpired && !hasNearExpiry && (
-                                  <span className="inline-flex rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
-                                    Ổn định
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(item)}
-                                title="Điều chỉnh tồn kho"
-                                aria-label={`Điều chỉnh ${item.ingredient}`}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
-                              >
-                                <Pencil size={14} />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
+            )}
+            detailActions={(item) => (
+              <button
+                type="button"
+                onClick={() => openEditModal(item)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+              >
+                <Pencil size={13} /> Điều chỉnh tồn kho / Định mức
+              </button>
+            )}
+          />
         )}
 
         {/* ==================== TAB 2: FEFO STOCK BATCHES ==================== */}
