@@ -1005,3 +1005,115 @@ export default function ReceptionPage() {
         </main>
       </div>
 
+      {/* Reservation Detail Drawer */}
+      {detailRes && (
+        <div
+          className="fixed inset-0 z-[105] flex justify-end bg-slate-900/45"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDetailRes(null);
+          }}
+        >
+          <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <div className="font-mono text-xs font-black text-[#0066cc]">{detailRes.code}</div>
+                <h2 className="text-base font-black text-slate-900">{detailRes.customerName}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailRes(null)}
+                className="rounded-lg bg-slate-100 p-1.5 text-slate-700"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                  <Phone size={13} className="text-[#0066cc]" /> {detailRes.customerPhone}
+                </div>
+                <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                  <Clock3 size={13} className="text-[#0066cc]" /> {formatHm(detailRes.reservedAt)} – {formatHm(detailRes.endsAt)}
+                </div>
+                <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                  <Users size={13} className="text-[#0066cc]" />
+                  {detailRes.adultsCount ?? detailRes.guestCount} Người lớn · {detailRes.childrenCount ?? 0} Trẻ em
+                </div>
+                <div className="font-bold text-emerald-700">
+                  Đặt cọc: {formatVnd(detailRes.depositAmount)}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Phân bổ Phòng / Bàn
+                </label>
+                <select
+                  value={detailRes.tableId ?? ""}
+                  disabled={detailRes.status === "SEATED" || detailRes.status === "CANCELLED" || busyId === detailRes.id}
+                  onChange={(e) => void handleAssignTable(detailRes.id, e.target.value || null)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                >
+                  <option value="">— Chờ xếp bàn —</option>
+                  {tables.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.group} · {t.capacity} chỗ)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {detailRes.note && (
+                <div className="rounded-lg border border-slate-200 bg-white p-3">
+                  <div className="text-[11px] font-bold uppercase text-slate-500">Ghi chú</div>
+                  <p className="mt-0.5 font-semibold text-slate-800">{detailRes.note}</p>
+                </div>
+              )}
+
+              {detailRes.orderId && detailRes.tableId && (
+                <Link
+                  href={`/pos?tableId=${encodeURIComponent(detailRes.tableId)}`}
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0066cc] font-black text-white hover:bg-[#0052a3]"
+                >
+                  <Store size={15} /> Mở bàn tại màn hình Thu ngân POS
+                </Link>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5 text-xs">
+              {detailRes.status === "PENDING" && (
+                <button
+                  type="button"
+                  disabled={busyId === detailRes.id}
+                  onClick={() => void handleUpdateStatus(detailRes.id, "CONFIRMED")}
+                  className="h-9 flex-1 rounded-lg bg-[#0066cc] font-bold text-white hover:bg-[#0052a3]"
+                >
+                  Xác nhận lịch
+                </button>
+              )}
+              {(detailRes.status === "PENDING" || detailRes.status === "CONFIRMED") && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busyId === detailRes.id}
+                    onClick={() => void handleSeatReservation(detailRes)}
+                    className="h-9 flex-1 rounded-lg bg-emerald-600 font-bold text-white hover:bg-emerald-700"
+                  >
+                    Nhận bàn (Check-in)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === detailRes.id}
+                    onClick={() => void handleUpdateStatus(detailRes.id, "NO_SHOW")}
+                    className="h-9 rounded-lg border border-amber-300 bg-amber-50 px-3 font-bold text-amber-800"
+                  >
+                    Không đến
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === detailRes.id}
+                    onClick={() =>
+                      void handleUpdateStatus(detailRes.id, "CANCELLED", detailRes.depositAmount > 0)
+                    }
