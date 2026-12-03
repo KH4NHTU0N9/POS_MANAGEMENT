@@ -657,54 +657,7 @@ export default function AdminSuppliersPage() {
   return (
     <AppShell
       title="Nhà cung cấp & Công nợ"
-      subtitle="Quản lý danh mục nhà cung cấp và công nợ phải trả"
-      right={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void reloadSuppliers()}
-            disabled={refreshing}
-            aria-label="Làm mới danh sách nhà cung cấp"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          >
-            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
-          </button>
-          <button
-            type="button"
-            onClick={exportCsv}
-            disabled={filteredSuppliers.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          >
-            <Download size={15} />
-            Xuất CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => void exportSuppliersExcel()}
-            disabled={filteredSuppliers.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          >
-            <Download size={15} />
-            Xuất Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
-          >
-            <Upload size={15} />
-            Nhập Excel
-          </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3]"
-          >
-            <Plus size={18} />
-            Thêm nhà cung cấp
-          </button>
-        </div>
-      }
+      subtitle="Quản lý danh mục nhà cung cấp, tổng nhập, tổng trả và công nợ phải trả (TK 331)."
     >
       <div className="space-y-4">
         {error && (
