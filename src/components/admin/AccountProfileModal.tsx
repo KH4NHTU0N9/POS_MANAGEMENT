@@ -64,3 +64,69 @@ export function AccountProfileModal({
           if (active) setLoadingSessions(false);
         });
     });
+    return () => {
+      active = false;
+    };
+  }, [open, initialName, initialEmail]);
+
+  if (!open) return null;
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_profile",
+          name: name.trim(),
+          email: email.trim() || null,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        user?: { name: string; email: string | null };
+      };
+      if (!res.ok) throw new Error(body.error || "Không thể cập nhật hồ sơ");
+      setMessage("Đã lưu thông tin hồ sơ tài khoản.");
+      if (body.user) onProfileUpdated?.(body.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi cập nhật hồ sơ");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) {
+      setError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "change_password",
+          currentPassword,
+          newPassword,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error || "Không thể đổi mật khẩu");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMessage("Đã đổi mật khẩu đăng nhập thành công.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi đổi mật khẩu");
+    } finally {
+      setBusy(false);
+    }
