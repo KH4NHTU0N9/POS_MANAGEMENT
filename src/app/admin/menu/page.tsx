@@ -3340,190 +3340,63 @@ export default function EnterpriseMenuPage() {
                           </button>
                         </div>
                       </div>
+                    )}
+                  </div>
+                )}
 
-                      {!isCollapsed && (
-                        <div className="overflow-x-auto">
-                          <table className="min-w-full text-left text-sm">
-                            <thead className="bg-white text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
-                              <tr>
-                                <th className="px-4 py-2 font-black">SKU</th>
-                                <th className="px-4 py-2 font-black">Biến thể / Size</th>
-                                <th className="px-4 py-2 text-right font-black">Giá hiện hành</th>
-                                <th className="px-4 py-2 font-black">Định lượng BOM</th>
-                                <th className="px-4 py-2 font-black">Báo hết món (86)</th>
-                                <th className="px-4 py-2 font-black">Trạng thái</th>
-                                <th className="px-4 py-2 text-right font-black">Thao tác</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {product.variants.map((variant) => {
-                                const bomCount = variant.bomItems?.length ?? 0;
-                                return (
-                                  <tr
-                                    key={variant.id}
-                                    className={
-                                      !variant.isAvailable
-                                        ? "bg-rose-50/40"
-                                        : "hover:bg-blue-50/30"
-                                    }
-                                  >
-                                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold text-slate-700">
-                                      {variant.sku}
-                                    </td>
-                                    <td className="whitespace-nowrap px-4 py-2.5 font-bold text-slate-900">
-                                      {variant.name || "Mặc định"}
-                                    </td>
-                                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-bold tabular-nums text-[#0066cc]">
-                                      {formatVnd(variant.price)}
-                                    </td>
-                                    <td className="whitespace-nowrap px-4 py-2.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSelectedBomVariantId(variant.id);
-                                          setActiveTab("bom");
-                                        }}
-                                        className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
-                                      >
-                                        <Layers size={12} />
-                                        {bomCount} thành phần
-                                      </button>
-                                    </td>
-                                    <td className="whitespace-nowrap px-4 py-2.5">
-                                      <button
-                                        type="button"
-                                        disabled={busy86Id === variant.id}
-                                        onClick={() =>
-                                          void handleToggle86(
-                                            "VARIANT",
-                                            variant.id,
-                                            variant.isAvailable,
-                                            `${product.name}${variant.name ? ` (${variant.name})` : ""}`,
-                                          )
-                                        }
-                                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition disabled:opacity-50 ${
-                                          variant.isAvailable
-                                            ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                                            : "bg-rose-600 text-white hover:bg-rose-700"
-                                        }`}
-                                      >
-                                        {busy86Id === variant.id ? (
-                                          <Loader2 size={12} className="animate-spin" />
-                                        ) : variant.isAvailable ? (
-                                          <CheckCircle2 size={12} />
-                                        ) : (
-                                          <Ban size={12} />
-                                        )}
-                                        {variant.isAvailable ? "Còn hàng" : "Hết món (86)"}
-                                      </button>
-                                    </td>
-                                    <td className="whitespace-nowrap px-4 py-2.5">
-                                      <span
-                                        className={`rounded px-2 py-0.5 text-xs font-bold ${
-                                          variant.isActive
-                                            ? "bg-emerald-50 text-emerald-700"
-                                            : "bg-amber-100 text-amber-800"
-                                        }`}
-                                      >
-                                        {variant.isActive ? "Đang bán" : "Tạm dừng"}
-                                      </span>
-                                    </td>
-                                    <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                                      {isHqAdmin ? (
-                                        <div className="inline-flex items-center gap-1">
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setEditingVariant({
-                                                productName: product.name,
-                                                variant,
-                                              });
-                                              setEditVarName(variant.name ?? "");
-                                              setEditVarSku(variant.sku);
-                                              setEditVarPrice(String(variant.price));
-                                              setEditVarActive(variant.isActive);
-                                            }}
-                                            title="Sửa biến thể"
-                                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
-                                          >
-                                            <Pencil size={13} />
-                                          </button>
-                                          {product.variants.length > 1 && (
-                                            <button
-                                              type="button"
-                                              onClick={() => void handleDeleteVariant(variant)}
-                                              title="Xóa biến thể"
-                                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
-                                            >
-                                              <Trash2 size={13} />
-                                            </button>
-                                          )}
-                                        </div>
-                                      ) : (
-                                        <span className="text-xs font-semibold text-slate-400">
-                                          Chỉ xem
-                                        </span>
-                                      )}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
+                {drawerTab === "bom" && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-slate-200 p-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="font-bold text-slate-800">Định lượng BOM theo biến thể</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (product.variants[0]) {
+                              setSelectedBomVariantId(product.variants[0].id);
+                            }
+                            setActiveTab("bom");
+                          }}
+                          className="font-bold text-[#0066cc] hover:underline"
+                        >
+                          Sửa công thức BOM &rarr;
+                        </button>
+                      </div>
+                      {product.variants.map((v) => (
+                        <div key={v.id} className="flex items-center justify-between py-1 text-slate-600">
+                          <span>{v.name || v.sku}</span>
+                          <span className="font-bold text-slate-900">
+                            {v.bomItems?.length ?? 0} nguyên liệu
+                          </span>
+                        </div>
+                      ))}
+                    </div>
 
-                              {isAddingVar && isHqAdmin && (
-                                <tr className="bg-blue-50/50">
-                                  <td className="px-4 py-2.5">
-                                    <input
-                                      value={newVariantSku}
-                                      onChange={(e) => setNewVariantSku(e.target.value)}
-                                      placeholder="SKU tự sinh nếu trống"
-                                      className="h-8 w-36 rounded border border-slate-300 bg-white px-2 font-mono text-xs font-semibold outline-none focus:border-[#0066cc]"
-                                    />
-                                  </td>
-                                  <td className="px-4 py-2.5">
-                                    <input
-                                      value={newVariantName}
-                                      onChange={(e) => setNewVariantName(e.target.value)}
-                                      placeholder="VD: Size L, Nóng..."
-                                      className="h-8 w-40 rounded border border-slate-300 bg-white px-2 text-xs font-semibold outline-none focus:border-[#0066cc]"
-                                    />
-                                  </td>
-                                  <td className="px-4 py-2.5 text-right">
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      value={newVariantPrice}
-                                      onChange={(e) => setNewVariantPrice(e.target.value)}
-                                      className="h-8 w-28 rounded border border-slate-300 bg-white px-2 text-right text-xs font-semibold outline-none focus:border-[#0066cc]"
-                                    />
-                                  </td>
-                                  <td colSpan={4} className="px-4 py-2.5 text-right">
-                                    <div className="inline-flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        disabled={savingVariant}
-                                        onClick={() => void handleAddVariantSubmit(product.id)}
-                                        className="inline-flex h-8 items-center gap-1 rounded bg-[#0066cc] px-3 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
-                                      >
-                                        {savingVariant ? (
-                                          <Loader2 size={13} className="animate-spin" />
-                                        ) : (
-                                          <Save size={13} />
-                                        )}
-                                        Lưu biến thể
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setAddingVariantProductId(null)}
-                                        className="h-8 rounded border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                                      >
-                                        Hủy
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
+                    <div className="rounded-xl border border-slate-200 p-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="font-bold text-slate-800">
+                          Nhóm Topping / Modifiers ({product.modifierGroups.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModifierProductFilter(product.id);
+                            setActiveTab("modifiers");
+                          }}
+                          className="font-bold text-[#0066cc] hover:underline"
+                        >
+                          Mở cấu hình Topping &rarr;
+                        </button>
+                      </div>
+                      {product.modifierGroups.length === 0 ? (
+                        <div className="text-slate-400">Chưa gắn nhóm topping riêng.</div>
+                      ) : (
+                        <div className="space-y-1">
+                          {product.modifierGroups.map((g) => (
+                            <div key={g.id} className="font-semibold text-slate-700">
+                              • {g.name} ({g.options.length} tùy chọn)
+                            </div>
+                          ))}
                         </div>
                       )}
                     </div>
