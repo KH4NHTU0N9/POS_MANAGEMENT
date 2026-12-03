@@ -104,6 +104,7 @@ type PosSnapshot = {
 export function usePosWorkspace() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const customerSearchInputRef = useRef<HTMLInputElement>(null);
+  const discountInputRef = useRef<HTMLInputElement>(null);
   const draftCounterRef = useRef(1);
   const lastDisplaySigRef = useRef<string>("");
   const displayPaidCooldownUntilRef = useRef<number>(0);
@@ -1056,7 +1057,7 @@ export function usePosWorkspace() {
   }
 
   // Table & Mode switching (CLEARS draft discount/surcharge/promo/customer/note to fix draft leak bug!)
-  function handleSelectTable(tableId: string) {
+  function handleSelectTable(tableId: string, autoOpenMenu = true) {
     const targetOrder =
       orders.find((o) => orderHasTable(o, tableId) && !o.splitParentOrderId && isActiveUnpaidOrder(o)) ??
       orders.find((o) => orderHasTable(o, tableId) && isActiveUnpaidOrder(o)) ??
@@ -1068,7 +1069,7 @@ export function usePosWorkspace() {
       ...extractDraftPricingPatchFromOrder(targetOrder),
     });
     setSelectedLineKey(null);
-    if (mobilePanel === "TABLES") setMobilePanel("MENU");
+    if (autoOpenMenu && mobilePanel === "TABLES") setMobilePanel("MENU");
   }
 
   async function handleOpenCustomerDisplay() {
@@ -2004,14 +2005,28 @@ export function usePosWorkspace() {
           customerSearchInputRef.current?.select();
         }, 0);
         break;
+      case "FOCUS_DISCOUNT":
+        if (mobilePanel !== "CART") setMobilePanel("CART");
+        window.setTimeout(() => {
+          discountInputRef.current?.focus();
+          discountInputRef.current?.select();
+        }, 0);
+        break;
       case "TOGGLE_SHIFT":
         setShiftDrawerOpen((prev) => !prev);
         break;
+      case "FAST_CHECKOUT":
       case "OPEN_CHECKOUT":
         void openCheckout();
         break;
       case "SEND_TO_KITCHEN":
         void sendToKitchen();
+        break;
+      case "NEW_DRAFT_OR_HOME":
+        addDraft();
+        break;
+      case "SWITCH_PANEL_TABLES_MENU":
+        setMobilePanel((prev) => (prev === "TABLES" ? "MENU" : "TABLES"));
         break;
       case "TOGGLE_SHORTCUT_HELP":
         setShortcutHelpOpen((prev) => !prev);
@@ -2042,6 +2057,7 @@ export function usePosWorkspace() {
   return {
     searchInputRef,
     customerSearchInputRef,
+    discountInputRef,
     authUser,
     authRequired,
     staffSwitchOpen,
@@ -2060,6 +2076,7 @@ export function usePosWorkspace() {
     orders,
     setOrders,
     customerList,
+    setCustomerList,
     quickNotes,
     reservations,
     activeReservationCount,
