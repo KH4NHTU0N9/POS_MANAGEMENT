@@ -867,34 +867,119 @@ export default function InvoicesPage() {
                       <Wallet size={12} /> {partial ? "Thu nợ" : "Thu"}
                     </button>
                   )}
-                </select>
-                <select
-                  value={methodFilter}
-                  aria-label="Lọc phương thức thanh toán"
-                  onChange={(event) => setMethodFilter(event.target.value)}
-                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-[#0066cc]"
-                >
-                  <option value="ALL">Mọi phương thức</option>
-                  {Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="date"
-                  aria-label="Từ ngày"
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                  className="h-10 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-800 outline-none focus:border-[#0066cc]"
-                />
-                <input
-                  type="date"
-                  aria-label="Đến ngày"
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                  className="h-10 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-800 outline-none focus:border-[#0066cc]"
-                />
+                  {!cancelled && !posted && (
+                    <button
+                      type="button"
+                      disabled={rowBusy}
+                      onClick={() => void runInvoiceAction(item, "post_ledger")}
+                      title="Ghi nhận bút toán kế toán"
+                      className="inline-flex h-7 items-center gap-1 rounded bg-blue-100 px-2 text-[11px] font-bold text-[#0066cc] hover:bg-blue-200 disabled:opacity-50"
+                    >
+                      <Calculator size={12} />
+                    </button>
+                  )}
+                  {!cancelled && (
+                    <button
+                      type="button"
+                      disabled={rowBusy}
+                      onClick={() => openCancelDialog(item)}
+                      className="inline-flex h-7 items-center rounded bg-rose-100 px-2 text-[11px] font-bold text-rose-800 hover:bg-rose-200 disabled:opacity-50"
+                    >
+                      {paid || partial ? "Hoàn" : "Hủy"}
+                    </button>
+                  )}
+                </div>
+              );
+            }}
+            pagination={{
+              page,
+              totalPages,
+              total,
+              onPageChange: (next) => {
+                setRefreshing(true);
+                setPage(next);
+              },
+            }}
+            detailItem={selectedInvoice}
+            onCloseDetail={() => setSelectedInvoice(null)}
+            detailTitle={selectedInvoice ? `Hóa đơn ${selectedInvoice.code}` : ""}
+            detailSubtitle={
+              selectedInvoice
+                ? `${selectedInvoice.channel} · ${selectedInvoice.tableName || "Khách lẻ"} · ${selectedInvoice.createdDate}`
+                : ""
+            }
+            renderDetail={(inv) => (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div>
+                    <div className="text-slate-500">Khách hàng</div>
+                    <div className="font-bold text-slate-900">
+                      {inv.customer}
+                      {inv.customerPhone ? ` · ${inv.customerPhone}` : ""}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Thanh toán</div>
+                    <div className="font-bold text-slate-900">
+                      {formatPaymentMethod(inv.paymentMethod)} ({inv.status})
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Đã thu / Còn nợ</div>
+                    <div className="font-bold text-emerald-700">
+                      {formatVnd(inv.paidAmount)} /{" "}
+                      <span className={inv.debtAmount > 0 ? "text-amber-700" : "text-slate-500"}>
+                        {formatVnd(inv.debtAmount)}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Thuế VAT / Tổng HĐ</div>
+                    <div className="font-black text-[#0066cc]">
+                      {formatVnd(inv.tax)} · {formatVnd(inv.total)}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <h4 className="mb-2 font-bold text-slate-800">
+                    Chi tiết món ({inv.items.length})
+                  </h4>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                    {inv.items.map((it) => (
+                      <div key={it.id} className="flex items-center justify-between px-3 py-2">
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {it.quantity} × {it.name}
+                          </div>
+                          {it.note && <div className="text-[11px] text-amber-700">{it.note}</div>}
+                        </div>
+                        <div className="font-bold tabular-nums text-slate-800">
+                          {formatVnd(it.lineTotal)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {inv.payments.length > 0 && (
+                  <div>
+                    <h4 className="mb-1.5 font-bold text-slate-800">Lịch sử thanh toán</h4>
+                    <div className="space-y-1">
+                      {inv.payments.map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5"
+                        >
+                          <span className="font-semibold text-slate-700">
+                            {formatPaymentMethod(p.provider)} ({p.status})
+                          </span>
+                          <span className="font-bold text-emerald-700">{formatVnd(p.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
             <div className="overflow-x-auto">
