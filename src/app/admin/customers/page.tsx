@@ -964,55 +964,7 @@ export default function CustomersPage() {
   return (
     <AppShell
       title="Khách hàng"
-      subtitle="Quản lý hồ sơ khách hàng, phân hạng thành viên Loyalty, giá trị điểm quy đổi và thu hồi công nợ có hạch toán sổ quỹ."
-      right={
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-            title="Tải lại"
-            aria-label="Tải lại danh sách khách hàng"
-          >
-            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
-          >
-            <Upload size={15} />
-            <span className="hidden sm:inline">Nhập Excel</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void exportExcel()}
-            disabled={visibleRows.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-          >
-            <FileSpreadsheet size={15} />
-            <span className="hidden sm:inline">Xuất Excel</span>
-          </button>
-          <button
-            type="button"
-            onClick={exportCsv}
-            disabled={visibleRows.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          >
-            <Download size={15} />
-            <span className="hidden sm:inline">Xuất CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3]"
-          >
-            <Plus size={17} />
-            Thêm khách hàng
-          </button>
-        </div>
-      }
+      subtitle="Quản lý hồ sơ khách hàng, phân hạng Loyalty, giá trị quy đổi điểm và thu hồi công nợ có hạch toán sổ quỹ."
     >
       <div className="space-y-5">
         {loadError && (
