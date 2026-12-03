@@ -64,3 +64,73 @@ export default function PrintTemplatesPage() {
           if (active) setLoading(false);
         });
     });
+    return () => {
+      active = false;
+    };
+  }, [effectiveBranchId, loadTemplates]);
+
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.id === selectedId) ?? templates[0]!,
+    [templates, selectedId],
+  );
+
+  function updateActive(patch: Partial<PrintTemplateConfig>) {
+    setTemplates((prev) =>
+      prev.map((t) => (t.id === activeTemplate.id ? { ...t, ...patch } : t)),
+    );
+  }
+
+  async function handleSaveAll(nextTemplates = templates) {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/settings"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: PRINT_TEMPLATE_SETTING_KEY,
+          group: "print_templates",
+          name: "Bộ mẫu in K80 / A4",
+          value: JSON.stringify(nextTemplates),
+          enabled: true,
+          upsert: true,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || "Lưu mẫu in thất bại");
+      }
+      setNotice("Đã lưu cấu hình mẫu in cho chi nhánh.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi lưu mẫu in");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleCreateTemplate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    const id = `tpl-custom-${Date.now().toString(36)}`;
+    const next: PrintTemplateConfig = {
+      id,
+      group: newGroup,
+      code: `CUSTOM_${Date.now().toString(36).toUpperCase()}`,
+      name: newName.trim(),
+      paperSize: newPaper,
+      storeTitle: "POSmangement F&B",
+      headerNote: "Cảm ơn quý khách",
+      footerNote: "Hẹn gặp lại quý khách!",
+      showQrPayment: newGroup === "ORDERS",
+      showCashierName: true,
+      showCustomerInfo: newGroup === "ORDERS" || newGroup === "CASHFLOW",
+      isDefault: false,
+    };
+    const nextList = [...templates, next];
+    setTemplates(nextList);
+    setSelectedId(id);
+    setNewName("");
+    setCreateOpen(false);
+    void handleSaveAll(nextList);
+  }
