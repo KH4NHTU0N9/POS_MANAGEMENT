@@ -493,3 +493,98 @@ export default function ReceptionPage() {
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function handleSeatReservation(resv: PosReservation, fallbackTableId?: string) {
+    const targetTableId = fallbackTableId || resv.tableId || tables.find((t) => t.status === "AVAILABLE")?.id;
+    if (!targetTableId) {
+      setError("Không có bàn trống khả dụng để nhận bàn. Vui lòng chọn bàn.");
+      return;
+    }
+    setBusyId(resv.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/pos/reservations/${encodeURIComponent(resv.id)}/seat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ tableId: targetTableId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        order?: PosOrder;
+        table?: { id: string; name: string };
+      };
+      if (!res.ok || !data.order) {
+        throw new Error(data.error || `Không thể nhận bàn (${res.status})`);
+      }
+      const seatedTableName = data.table?.name ?? resv.table?.name ?? "Bàn";
+      setLastSeatedTarget({
+        tableId: data.table?.id ?? targetTableId,
+        tableName: seatedTableName,
+        orderId: data.order.id,
+      });
+      setDetailRes(null);
+      setNotice(`Khách ${resv.customerName} đã nhận ${seatedTableName}!`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi check-in nhận bàn.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const todayKey = getVnDateKey();
+  const canAccessAdmin = authUser?.role === "ADMIN" || authUser?.role === "MANAGER";
+
+  return (
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#f4f6f9] text-slate-900">
+      {/* Top Bar (56px+ Brand Blue, wraps cleanly on small viewports) */}
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 bg-[#0066cc] px-3 py-1.5 text-white shadow-md lg:flex-nowrap lg:py-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Link
+            href="/pos"
+            aria-label="Thu ngân POS"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-white/15 px-2.5 text-xs font-black text-white hover:bg-white/25"
+          >
+            <Store size={14} />
+            <span className="hidden sm:inline">Thu ngân POS</span>
+          </Link>
+          <div className="flex items-center gap-1.5 font-black text-sm min-w-0">
+            <CalendarClock size={17} className="shrink-0" />
+            <span className="truncate">
+              Lễ tân<span className="hidden sm:inline"> — Đặt bàn</span>
+            </span>
+          </div>
+          {canAccessAdmin && (
+            <Link
+              href="/admin/reservations"
+              className="hidden md:inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2.5 text-xs font-bold text-white hover:bg-white/25"
+            >
+              <LayoutDashboard size={13} />
+              <span>Quản trị</span>
+            </Link>
+          )}
+        </div>
+
+        {/* Center Date Navigation */}
+        <div className="flex items-center gap-1.5">
+          <div className="hidden md:flex items-center rounded-lg bg-white/15 p-0.5 text-[11px] font-bold">
+            {[
+              { label: "Hôm qua", key: shiftDateKey(todayKey, -1) },
+              { label: "Hôm nay", key: todayKey },
+              { label: "Ngày mai", key: shiftDateKey(todayKey, 1) },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => setSelectedDate(item.key)}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  selectedDate === item.key ? "bg-white text-[#0066cc]" : "text-white/90 hover:bg-white/10"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <input
