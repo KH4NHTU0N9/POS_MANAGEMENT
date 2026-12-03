@@ -2536,44 +2536,6 @@ export default function EnterpriseMenuPage() {
           })}
         </div>
 
-        {/* 4-Tab Navigation Bar (visible on Thực đơn món ăn section) */}
-        {menuSection === "menu" && (
-          <div
-            role="tablist"
-            aria-label="Phân hệ dữ liệu gốc thực đơn"
-            className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm"
-          >
-            {(
-              [
-                { id: "products", label: "Sản phẩm & Biến thể", icon: Package },
-                { id: "modifiers", label: "Nhóm Topping / Modifiers", icon: SlidersHorizontal },
-                { id: "bom", label: "Định lượng NVL (BOM)", icon: FlaskConical },
-                { id: "pricing", label: "Bảng giá & Thuế", icon: Tag },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-2 rounded-md px-4 py-2.5 text-sm font-bold transition ${
-                    active
-                      ? "bg-[#0066cc] text-white shadow-sm"
-                      : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
-                  }`}
-                >
-                  <Icon size={16} />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {/* Single-Branch Manager Read-Only Notice */}
         {menuSection === "menu" && isBranchManager && activeTab !== "pricing" && (
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
@@ -2634,31 +2596,59 @@ export default function EnterpriseMenuPage() {
 
         {/* ==================== SECTION 2: QUICK NOTES (G8) ==================== */}
         {menuSection === "quick-notes" && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Tổng ghi chú nhanh
-                </div>
-                <div className="mt-2 text-2xl font-black tabular-nums text-slate-900">
-                  {quickNotes.length}
-                </div>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-2xs">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <span>
+                  <span className="text-slate-500">Tổng ghi chú:</span>{" "}
+                  <strong className="text-slate-900">{quickNotes.length}</strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">Đang hiển thị POS &amp; QR:</span>{" "}
+                  <strong className="text-emerald-700">
+                    {quickNotes.filter((n) => n.isActive).length}
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-slate-500">Dùng chung mọi nhóm:</span>{" "}
+                  <strong className="text-[#0066cc]">
+                    {quickNotes.filter((n) => n.categoryId === null).length}
+                  </strong>
+                </span>
               </div>
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                  Đang hiển thị trên POS & QR
-                </div>
-                <div className="mt-2 text-2xl font-black tabular-nums text-emerald-700">
-                  {quickNotes.filter((n) => n.isActive).length}
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Áp dụng mọi danh mục
-                </div>
-                <div className="mt-2 text-2xl font-black tabular-nums text-[#0066cc]">
-                  {quickNotes.filter((n) => n.categoryId === null).length}
-                </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-400">Mẫu nhanh:</span>
+                {["Không hành", "Ít đá", "Ít đường", "Không cay", "Để riêng nước dùng"].map(
+                  (preset) => {
+                    const exists = quickNotes.some(
+                      (n) => n.label.trim().toLowerCase() === preset.toLowerCase(),
+                    );
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={exists}
+                        onClick={() => {
+                          setEditingQuickNote(null);
+                          setQnLabel(preset);
+                          setQnCategoryId("");
+                          setQnSortOrder(String(quickNotes.length + 1));
+                          setQnIsActive(true);
+                          setQnIsGlobalScope(isHqAdmin);
+                          setQnFormError(null);
+                          setQnModalMode("create");
+                        }}
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold transition ${
+                          exists
+                            ? "bg-emerald-50 text-emerald-700 opacity-70"
+                            : "bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                        }`}
+                      >
+                        {exists ? `✓ ${preset}` : `+ ${preset}`}
+                      </button>
+                    );
+                  },
+                )}
               </div>
             </div>
 
@@ -2871,13 +2861,30 @@ export default function EnterpriseMenuPage() {
           </div>
         )}
 
-        {/* ==================== TAB 1: PRODUCTS & VARIANTS ==================== */}
+        {/* ==================== TAB 1: PRODUCTS & VARIANTS (KIOT FLAT WORKSPACE + DRAWER) ==================== */}
         {menuSection === "menu" && activeTab === "products" && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Tổng sản phẩm (khớp bộ lọc)
+          <KiotWorkspaceLayout<ProductDto>
+            storageKey="admin_menu_products"
+            defaultDensity="compact"
+            summaryStrip={
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <span>
+                    <span className="text-slate-500">Tổng mặt hàng:</span>{" "}
+                    <strong className="text-slate-900">{totalProducts}</strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">Biến thể trên trang:</span>{" "}
+                    <strong className="text-[#0066cc]">{totalVariantsOnPage}</strong>
+                  </span>
+                  <span>
+                    <span className="text-slate-500">Đang báo hết (86):</span>{" "}
+                    <strong
+                      className={unavailableCountOnPage > 0 ? "text-rose-700" : "text-emerald-700"}
+                    >
+                      {unavailableCountOnPage}
+                    </strong>
+                  </span>
                 </div>
                 <div className="mt-2 text-2xl font-black text-slate-900">{totalProducts}</div>
               </div>
