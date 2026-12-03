@@ -64,41 +64,28 @@ Khảo sát trực tiếp DOM trên hệ thống KiotViet FnB thật tại `http
 
 ---
 
-## 2. Ma trận Hiện trạng vs Khoảng trống (Gap Matrix)
+## 2. Nguyên tắc Thiết kế UI/UX Vận hành Thực tế Áp dụng
 
-| Nhóm tính năng | Đã có trong `POS_MANAGEMENT` | Còn thiếu / Cần nâng cấp |
-|---|---|---|
-| **1. Điều hướng & UI Shell** | `AppShell.tsx` với 22 link phẳng cuộn ngang; `PosTopBar` | Gom 8 nhóm dropdown kiểu KiotViet; POS Launcher (`Thu ngân / Lễ tân / Bếp / Phục vụ`); Hộp thư thông báo realtime; Sidebar filter chuẩn + Expandable detail drawer |
-| **2. Bán hàng & Phòng/Bàn** | `/pos` 3 cột, multi-tab, chuyển/gộp/tách/ghép bàn, đặt bàn + cọc + pre-order, QuickNotes | Phím tắt bàn phím chuẩn (`F1, F3, F4, F9, F10`); màn hình riêng `/waiter` tối ưu cho nhân viên phục vụ (mobile-first) |
-| **3. Hàng hóa, Bar/Bếp & Dịch vụ** | Size/Modifier/BOM/Combo, KDS 2 chế độ, 86'ing, tách phiếu bếp HOT/COLD/BAR | **Hàng dịch vụ tính giờ** (Bida/Karaoke/VIP room/block giờ); **In bếp đa thiết bị** (PC + Mobile qua Print Bridge ESC/POS + Browser print) |
-| **4. Kho hàng & NCC** | Tồn kho FEFO, Nhập/Trả nhập, Kiểm kho, Chuyển kho 2 bước, Xuất hủy, NCC & Nợ 331 | Tách **Xuất dùng nội bộ (`INTERNAL_USE`)**; **Cảnh báo tồn kho & Dự báo tiêu thụ nguyên liệu**; Import/Export **Excel `.xlsx`** |
-| **5. Thu/Chi, Hóa đơn & Thanh toán** | Multi-tender, VietQR động EMVCo, VAT 8%/10% Inclusive/Exclusive, Phí DV, Sổ quỹ, TT200 | **Tính tiền dịch vụ theo giờ**; **Chuông thông báo yêu cầu thanh toán**; **Hóa đơn điện tử (E-Invoice)**; trang **Trả hàng (`/admin/returns`)** tách riêng |
-| **6. Khách hàng & Khuyến mại** | Hạng (`Thường/Bạc/Vàng/VIP`), tích/đổi điểm, công nợ, mã KM đơn lẻ | **Phát hành Voucher/Coupon hàng loạt**; **Nhắc nợ & Cảnh báo hạn mức công nợ**; Import/Export Excel khách hàng |
-| **7. Đặt hàng Online & Đối tác giao hàng** | QR Ordering tại bàn (`/order/[qrToken]`), kênh `DELIVERY` cơ bản | **Website Đặt hàng & Thực đơn điện tử công khai (`/store/[branchSlug]`)**; **Quản lý Đối tác giao hàng**; **Connector ShopeeFood / GrabFood** |
-| **8. Nhân sự, Chấm công & Lương** | CRUD nhân viên 5 vai trò, PIN/Mật khẩu, mở khóa tài khoản, ca bán thu ngân | **Lịch làm việc theo tuần/ca**; **Chấm công QR/Vân tay + OT + đi muộn/về sớm + nửa ngày**; **Hoa hồng dịch vụ/bán hàng**; **Bảng tính lương tự động** |
-| **9. Phân quyền & Bảo mật** | RBAC DB (`UserRole`, `Permission`), Manager PIN Override, AuditLog chống gian lận | **Bảo mật 2 lớp (2FA TOTP)** cho Admin/Manager; **UI Ma trận phân quyền** chỉnh trực tiếp từng quyền theo vai trò |
-| **10. Báo cáo, Phân tích, Dự báo & Marketing** | Dashboard KPI, Cuối ngày 4 tab, Lợi nhuận món, Tài chính P&L | **Dashboard nâng cao** (Top 10 món, hủy món, nhân viên trong ca, phủ bàn); **Menu Engineering + RFM + Hiệu quả bàn**; **Dự báo doanh thu/tiêu thụ**; **Marketing SMS/Zalo ZNS/Email** |
+1. **Data-First (>= 65% chiều cao màn hình cho nội dung chính)**:
+   - Thanh tiêu đề trang Admin thu gọn về **1 dòng duy nhất (`~52–56px`)**: Tiêu đề gọn bên trái + nút thao tác chính bên phải (`flex-nowrap` trên desktop), không chiếm 2 tầng.
+   - Bỏ toàn bộ thẻ *"Trạng thái xử lý / Thông báo"* khỏi lưới KPI; thông báo đồng bộ chuyển thành status chip nhỏ hoặc toast tự tắt sau 3 giây.
+2. **Progressive Disclosure (Ẩn chi tiết phụ — Chỉ hiện thông tin cần quyết định)**:
+   - Bảng chính tối đa **5–6 cột cốt lõi** (`Mã/Tên`, `Nhóm`, `Số liệu chính`, `Tiền/Tồn`, `Trạng thái`, `Thao tác`).
+   - Toàn bộ chi tiết phụ (danh sách biến thể, định lượng BOM, lịch sử thanh toán, chứng từ liên quan, form chỉnh sửa) mở gọn trong **Slide-over Drawer bên phải** (`max-w-xl`) khi bấm vào dòng — không làm phình bảng chính.
+3. **Kiểm soát Badge & Màu sắc ("1 Trạng thái = 1 Tín hiệu")**:
+   - Giảm nhiễu màu sắc: chỉ dùng badge tô màu cho **trạng thái hành động/cảnh báo** (`Hết món 86`, `Quá hạn nợ`, `Chờ duyệt QR`, `Quá giờ SLA`). Các thuộc tính mô tả tĩnh (`Đơn vị tính`, `Nhóm hàng`, `Thuế`, `Trạm bếp`) hiển thị bằng chữ xám trung tính phân cách bởi dấu `·`.
+   - Thống nhất hệ bo góc & độ nổi: bảng/card dùng `rounded-xl` + `border-slate-200` + `shadow-none`/`shadow-xs`; nút & input dùng `rounded-lg`; chỉ dùng `shadow-xl` cho Modal/Drawer đang nổi.
+4. **Ergonomics Quầy Thu ngân, Phục vụ & Bếp**:
+   - **Thu ngân (`/pos`)**: Chạm tối thiểu `44×44px`; nút **`Thanh toán (F9)`** và **`Báo bếp (F10)`** luôn ghim cố định ở đáy giỏ hàng; các chức năng quản trị/chuyển màn hình ít bấm hơn gom vào menu `"Tiện ích ▾"`.
+   - **Phục vụ (`/waiter`)**: Tối ưu 1 tay trên điện thoại — thanh tìm món dính đầu màn hình, thanh điều hướng đáy cố định (`Bàn`, `Gọi món`, `Ra món READY`), nút bấm rộng dễ chạm khi đang di chuyển.
+   - **Bếp (`/kds`)**: Chữ mã bàn và tên món to rõ (`>= 16–18px`), định danh thời gian SLA 3 mức màu trực diện (`Xanh < 10p`, `Vàng 10–15p`, `Đỏ > 15p`), ẩn bớt control phụ khi vào chế độ nấu.
 
 ---
 
-## 3. Kế hoạch Nâng cấp UI/UX (Design System & Luồng thao tác)
+## 3. Kế hoạch Chỉnh sửa Chi tiết Theo Giai đoạn
 
-### 3.1. Tái cấu trúc `AppShell` (`src/components/AppShell.tsx`)
-- Thay thanh 22 nút cuộn ngang bằng **8 mục cấp 1 gọn gàng**:
-  1. `Tổng quan` (`/admin`)
-  2. `Thực đơn` (dropdown: Hàng hóa & Thực đơn `/admin/menu`, Ghi chú món `/admin/menu?section=quick-notes`, Bảng giá `/admin/menu?tab=pricing`)
-  3. `Kho hàng` (dropdown: Tồn kho FEFO `/admin/inventory`, Kiểm kho `/admin/stocktakes`, Nhập hàng `/admin/purchases`, Trả hàng nhập `/admin/purchase-returns`, Chuyển kho `/admin/transfers`, Xuất dùng nội bộ `/admin/internal-use`, Nhà cung cấp `/admin/suppliers`)
-  4. `Phòng/Bàn` (dropdown: Danh sách phòng/bàn & QR `/admin/tables`, Đặt bàn Lễ tân `/admin/reservations`)
-  5. `Đơn hàng` (dropdown: Hóa đơn `/admin/invoices`, Trả hàng `/admin/returns`, Hóa đơn điện tử `/admin/e-invoices`, Đối tác giao hàng `/admin/delivery-partners`)
-  6. `Khách hàng` (dropdown: Khách hàng & Công nợ `/admin/customers`, Khuyến mại & Voucher `/admin/promotions`, Marketing & CSKH `/admin/marketing`)
-  7. `Nhân viên` (dropdown: Danh sách & Phân quyền `/admin/staff`, Lịch làm việc `/admin/staff/schedule`, Chấm công `/admin/staff/attendance`, Hoa hồng `/admin/staff/commissions`, Bảng lương `/admin/staff/payroll`)
-  8. `Khác` (dropdown: Sổ quỹ `/admin/cashflow`, Báo cáo & Phân tích `/admin/reports`, Dự báo & Cảnh báo `/admin/forecasts`, Website đặt hàng `/store`, Kiểm toán `/admin/audit`, Chi nhánh `/admin/branches`, Thiết lập `/admin/settings`)
-- **Thanh tiện ích góc phải**:
-  - Bộ chọn Chi nhánh / Toàn chuỗi HQ.
-  - **POS Launcher dropdown**: mở nhanh `/pos` (Thu ngân), `/waiter` (Phục vụ), `/kds` (Nhà bếp), `/display` (Màn hình phụ).
-  - **Hộp thư thông báo realtime** (bell icon + badge): gom thông báo QR order mới, yêu cầu thanh toán, đơn đặt bàn sắp đến, tồn kho dưới ngưỡng, lô sắp hết hạn, công nợ quá hạn.
-  - **Menu Tài khoản**: hồ sơ cá nhân, bảo mật **2FA TOTP**, đổi mật khẩu/PIN, đăng xuất.
-- *Lưu ý tương thích*: Giữ nguyên toàn bộ route URL `/admin/*` hiện có để đảm bảo không vỡ link cũ và bộ kiểm thử `npm run test:kiot-parity`.
+### Giai đoạn 1: Chuẩn hóa Shell, Tokens & Thành phần Dùng chung
+Mục tiêu: Giảm 40–50% chiều cao phần rìa trên toàn bộ khu vực Quản trị (`/admin/*`), đồng thời chuẩn hóa điều hướng, thành phần dùng chung và dọn mã thừa so với KiotViet FnB.
 
 ### 3.2. Chuẩn hóa Workspace Danh sách kiểu KiotViet (`src/components/admin/KiotWorkspaceLayout.tsx`)
 - Tạo bộ component dùng chung cho các trang quản lý dữ liệu:
