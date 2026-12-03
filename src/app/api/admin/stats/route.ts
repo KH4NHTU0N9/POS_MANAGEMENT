@@ -44,18 +44,21 @@ type ReturnsAggRow = {
 type DayBucketRow = {
   dateKey: string;
   orders: number;
+  guests: number;
   revenue: number;
 };
 
 type HourBucketRow = {
   hour: number;
   orders: number;
+  guests: number;
   revenue: number;
 };
 
 type WeekdayBucketRow = {
   isoDow: number;
   orders: number;
+  guests: number;
   revenue: number;
 };
 
@@ -80,6 +83,7 @@ type TopProductRow = {
   productId: string;
   name: string;
   categoryName: string;
+  productType: string;
   unit: string;
   qty: number;
   amount: number;
@@ -276,6 +280,7 @@ export async function GET(request: Request) {
         SELECT
           TO_CHAR(o."createdAt" AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS "dateKey",
           COUNT(*)::int AS "orders",
+          COALESCE(SUM(GREATEST(COALESCE(o."guestCount", 1), 1)), 0)::int AS "guests",
           COALESCE(SUM(
             CASE
               WHEN o."paymentStatus" = 'PAID'::"PayStatus" THEN o."totalAmount"
@@ -295,6 +300,7 @@ export async function GET(request: Request) {
         SELECT
           EXTRACT(HOUR FROM (o."createdAt" AT TIME ZONE 'Asia/Ho_Chi_Minh'))::int AS "hour",
           COUNT(*)::int AS "orders",
+          COALESCE(SUM(GREATEST(COALESCE(o."guestCount", 1), 1)), 0)::int AS "guests",
           COALESCE(SUM(
             CASE
               WHEN o."paymentStatus" = 'PAID'::"PayStatus" THEN o."totalAmount"
@@ -314,6 +320,7 @@ export async function GET(request: Request) {
         SELECT
           EXTRACT(ISODOW FROM (o."createdAt" AT TIME ZONE 'Asia/Ho_Chi_Minh'))::int AS "isoDow",
           COUNT(*)::int AS "orders",
+          COALESCE(SUM(GREATEST(COALESCE(o."guestCount", 1), 1)), 0)::int AS "guests",
           COALESCE(SUM(
             CASE
               WHEN o."paymentStatus" = 'PAID'::"PayStatus" THEN o."totalAmount"
@@ -412,6 +419,7 @@ export async function GET(request: Request) {
             p."id" AS "productId",
             p."name" AS "name",
             c."name" AS "categoryName",
+            p."productType"::text AS "productType",
             p."unit" AS "unit",
             COALESCE(SUM(oi."quantity"), 0)::double precision AS "qty",
             COALESCE(SUM(oi."quantity" * oi."unitPrice"), 0)::double precision AS "amount"
@@ -425,7 +433,7 @@ export async function GET(request: Request) {
             AND o."paymentStatus" IN ('PAID'::"PayStatus", 'PARTIAL'::"PayStatus")
             AND oi."status" <> 'CANCELLED'::"ItemStatus"
             ${orderBranchFilter}
-          GROUP BY o."branchId", oi."variantId", p."id", p."name", c."name", p."unit"
+          GROUP BY o."branchId", oi."variantId", p."id", p."name", c."name", p."productType", p."unit"
         ),
         bom_tree AS (
           SELECT
@@ -518,6 +526,7 @@ export async function GET(request: Request) {
           sv."productId" AS "productId",
           sv."name" AS "name",
           sv."categoryName" AS "categoryName",
+          sv."productType" AS "productType",
           sv."unit" AS "unit",
           COALESCE(SUM(sv."qty"), 0)::double precision AS "qty",
           COALESCE(SUM(sv."amount"), 0)::double precision AS "amount",
@@ -525,7 +534,7 @@ export async function GET(request: Request) {
         FROM sold_by_variant sv
         LEFT JOIN variant_unit_cogs vuc
           ON vuc."branchId" = sv."branchId" AND vuc."variantId" = sv."variantId"
-        GROUP BY sv."productId", sv."name", sv."categoryName", sv."unit"
+        GROUP BY sv."productId", sv."name", sv."categoryName", sv."productType", sv."unit"
         ORDER BY "amount" DESC, "qty" DESC
         LIMIT 10
       `),
@@ -798,15 +807,22 @@ export async function GET(request: Request) {
     const occupiedTables = Math.round(toNumber(tableAgg.occupiedTables, 0));
     const occupancyRate = totalTables > 0 ? occupiedTables / totalTables : 0;
 
-    const dayMap = new Map<string, { revenue: number; orders: number }>();
+    const dayMap = new Map<string, { revenue: number; orders: number; guests: number }>();
     for (const row of dayBucketRows) {
       dayMap.set(row.dateKey, {
         revenue: Math.round(toNumber(row.revenue, 0)),
         orders: Math.round(toNumber(row.orders, 0)),
+        guests: Math.round(toNumber(row.guests, 0)),
       });
     }
 
-    const revenueByDay: Array<{ day: string; date: string; revenue: number; orders: number }> = [];
+    const revenueByDay: Array<{
+      day: string;
+      date: string;
+      revenue: number;
+      orders: number;
+      guests: number;
+    }> = [];
     for (let i = chartDays - 1; i >= 0; i -= 1) {
       const dayDate = new Date(todayStart.getTime() - i * MS_PER_DAY);
       const key = getVnDateKey(dayDate);
@@ -829,35 +845,45 @@ export async function GET(request: Request) {
         date: key,
         revenue: bucket?.revenue ?? 0,
         orders: bucket?.orders ?? 0,
+        guests: bucket?.guests ?? 0,
       });
     }
 
-    const hourMap = new Map<number, { revenue: number; orders: number }>();
+    const hourMap = new Map<number, { revenue: number; orders: number; guests: number }>();
     for (const row of hourBucketRows) {
       hourMap.set(Math.round(toNumber(row.hour, 0)), {
         revenue: Math.round(toNumber(row.revenue, 0)),
         orders: Math.round(toNumber(row.orders, 0)),
+        guests: Math.round(toNumber(row.guests, 0)),
       });
     }
 
-    const revenueByHour: Array<{ hour: string; revenue: number; orders: number }> = [];
+    const revenueByHour: Array<{ hour: string; revenue: number; orders: number; guests: number }> = [];
     for (let h = 0; h < 24; h += 1) {
       const bucket = hourMap.get(h);
       revenueByHour.push({
         hour: `${String(h).padStart(2, "0")}:00`,
         revenue: bucket?.revenue ?? 0,
         orders: bucket?.orders ?? 0,
+        guests: bucket?.guests ?? 0,
       });
     }
 
-    const weekdayMap = new Map<number, { revenue: number; orders: number }>();
+    const weekdayMap = new Map<number, { revenue: number; orders: number; guests: number }>();
     for (const row of weekdayBucketRows) {
       weekdayMap.set(Math.round(toNumber(row.isoDow, 1)), {
         revenue: Math.round(toNumber(row.revenue, 0)),
         orders: Math.round(toNumber(row.orders, 0)),
+        guests: Math.round(toNumber(row.guests, 0)),
       });
     }
-    const revenueByWeekday: Array<{ weekday: string; isoDow: number; revenue: number; orders: number }> = [];
+    const revenueByWeekday: Array<{
+      weekday: string;
+      isoDow: number;
+      revenue: number;
+      orders: number;
+      guests: number;
+    }> = [];
     for (let dow = 1; dow <= 7; dow += 1) {
       const bucket = weekdayMap.get(dow);
       revenueByWeekday.push({
