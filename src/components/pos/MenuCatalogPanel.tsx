@@ -306,6 +306,54 @@ export function MenuCatalogPanel({
                 );
               }
 
+              // Compact horizontal row in List Mode OR when product has no image
+              if (viewMode === "list" || !product.imageUrl) {
+                return (
+                  <button
+                    key={product.id}
+                    type="button"
+                    disabled={allSoldOut}
+                    onClick={() => onProductClick(product)}
+                    className={`group relative flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                      allSoldOut
+                        ? "cursor-not-allowed border-slate-200 bg-slate-100/90 opacity-70"
+                        : "border-slate-200 bg-white hover:border-[#0066cc] hover:shadow-sm"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className={`line-clamp-2 font-bold text-slate-900 ${titleSizeCls}`}>
+                        {product.name}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-500">
+                        <span>{firstAvailable?.sku}</span>
+                        {station && <span>· {station}</span>}
+                        {product.productType === "TIMED_SERVICE" && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-teal-100 px-1 text-teal-800">
+                            <Clock3 size={9} /> Tính giờ
+                          </span>
+                        )}
+                        {hasChoices && <span className="text-[#0066cc]">· Size/Topping</span>}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-black text-[#0066cc]">
+                        {unitPriceDisplay}
+                      </span>
+                      {allSoldOut && (
+                        <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-black text-white">
+                          Hết món
+                        </span>
+                      )}
+                    </div>
+                    {qtyInCart > 0 && !allSoldOut && (
+                      <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-black text-white shadow ring-2 ring-white">
+                        {qtyInCart}
+                      </span>
+                    )}
+                  </button>
+                );
+              }
+
               return (
                 <button
                   key={product.id}
