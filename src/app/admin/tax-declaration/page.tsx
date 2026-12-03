@@ -132,3 +132,68 @@ export default function AdminTaxDeclarationPage() {
     return () => clearTimeout(id);
   }, [loadData]);
 
+  const metrics = useMemo(() => {
+    const issuedCount = eInvoices.filter((e) => e.status === "ISSUED").length;
+    const draftCount = eInvoices.filter((e) => e.status !== "ISSUED").length;
+    const estimatedVat =
+      profile.declarationMethod === "HKD_TT40"
+        ? Math.round((revenue * profile.vatRatePct) / 100)
+        : Math.round(collectedVat);
+    const estimatedPit =
+      profile.declarationMethod === "HKD_TT40"
+        ? Math.round((revenue * profile.pitRatePct) / 100)
+        : 0;
+    return {
+      issuedCount,
+      draftCount,
+      estimatedVat,
+      estimatedPit,
+      totalTaxPayable: estimatedVat + estimatedPit,
+    };
+  }, [collectedVat, eInvoices, profile, revenue]);
+
+  async function handleSaveProfile() {
+    if (!isAdmin) {
+      setError("Chỉ Quản trị viên HQ (ADMIN) mới được phép thay đổi hồ sơ thuế (tax.*).");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/settings"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          upsert: true,
+          group: "Thuế",
+          key: "tax.declaration_profile",
+          name: "Hồ sơ kê khai thuế Hộ kinh doanh / DN (TT40 & NĐ70)",
+          value: JSON.stringify(profile),
+          enabled: true,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Không thể lưu hồ sơ thuế (${res.status})`);
+      }
+      setNotice("Đã lưu hồ sơ kê khai thuế.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi lưu hồ sơ thuế.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function exportBangKe01() {
+    const headers = [
+      "STT",
+      "Mã hóa đơn",
+      "Ngày lập",
+      "Khách hàng",
+      "Kênh bán",
+      "Doanh thu trước thuế",
+      "Giảm giá",
+      "VAT thu trên bill",
+      "Tổng thanh toán",
+      "Trạng thái",
