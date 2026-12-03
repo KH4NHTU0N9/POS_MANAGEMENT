@@ -198,3 +198,99 @@ export default function ReceptionPage() {
         ? `?branchId=${encodeURIComponent(resolvedBranch)}&date=${encodeURIComponent(selectedDate)}`
         : `?date=${encodeURIComponent(selectedDate)}`;
 
+      const [tRes, mRes, rRes, cRes] = await Promise.all([
+        fetch(`/api/tables${bq}`, { credentials: "include", cache: "no-store" }),
+        fetch(`/api/menu${bq}`, { credentials: "include", cache: "no-store" }),
+        fetch(`/api/pos/reservations${resvQ}`, { credentials: "include", cache: "no-store" }),
+        fetch(`/api/pos/customers${bq}`, { credentials: "include", cache: "no-store" }).catch(
+          () => null,
+        ),
+      ]);
+
+      if (tRes.ok) {
+        const td = (await tRes.json()) as { tables?: PosTable[] };
+        setTables(td.tables ?? []);
+      }
+      if (mRes.ok) {
+        const md = (await mRes.json()) as { products?: PosProduct[] };
+        setProducts(md.products ?? []);
+      }
+      if (rRes.ok) {
+        const rd = (await rRes.json()) as { reservations?: PosReservation[] };
+        setReservations(rd.reservations ?? []);
+      }
+      if (cRes && cRes.ok) {
+        const cd = (await cRes.json()) as { customers?: PosCustomer[] };
+        setCustomers(cd.customers ?? []);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể tải dữ liệu Lễ tân.");
+    } finally {
+      setLoading(false);
+    }
+  }, [activeBranchId, selectedDate]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadWorkspace();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadWorkspace]);
+
+  const openCreateModal = useCallback(() => {
+    setBookingDate(selectedDate);
+    setSelectedCustId(null);
+    setCustomerName("");
+    setCustomerPhone("");
+    setCustSearch("");
+    setShowQuickCust(false);
+    setAdultsCount(2);
+    setChildrenCount(0);
+    setDurationMinutes(120);
+    setSelectedTableId("");
+    setDepositAmount("0");
+    setBookingNote("");
+    setPreOrderCart([]);
+    setCheckAvailabilityMode(true);
+    setCreateOpen(true);
+  }, [selectedDate]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "F1") {
+        e.preventDefault();
+        openCreateModal();
+      } else if (e.key === "Escape") {
+        if (printTicket) setPrintTicket(null);
+        else if (createOpen && !submittingCreate) setCreateOpen(false);
+        else if (detailRes) setDetailRes(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createOpen, detailRes, openCreateModal, printTicket, submittingCreate]);
+
+  const zones = useMemo(() => {
+    const s = new Set<string>();
+    for (const t of tables) if (t.group) s.add(t.group);
+    return ["ALL", ...Array.from(s)];
+  }, [tables]);
+
+  const unassignedReservations = useMemo(
+    () =>
+      reservations.filter(
+        (r) =>
+          !r.tableId &&
+          (r.status === "PENDING" || r.status === "CONFIRMED"),
+      ),
+    [reservations],
+  );
+
+  const filteredReservations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return reservations.filter((r) => {
+      if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
+      if (q) {
+        const hay = `${r.code} ${r.customerName} ${r.customerPhone} ${r.table?.name ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
