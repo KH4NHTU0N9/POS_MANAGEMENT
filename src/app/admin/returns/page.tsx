@@ -97,6 +97,7 @@ export default function AdminReturnsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [channelFilter, setChannelFilter] = useState("ALL");
+  const [tableFilter, setTableFilter] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [page, setPage] = useState(1);
@@ -198,6 +199,7 @@ export default function AdminReturnsPage() {
     setSearch("");
     setStatusFilter("ALL");
     setChannelFilter("ALL");
+    setTableFilter("");
     setFromDate("");
     setToDate("");
     setPage(1);
@@ -206,8 +208,15 @@ export default function AdminReturnsPage() {
   const activeFilterCount =
     (statusFilter !== "ALL" ? 1 : 0) +
     (channelFilter !== "ALL" ? 1 : 0) +
+    (tableFilter.trim() ? 1 : 0) +
     (fromDate ? 1 : 0) +
     (toDate ? 1 : 0);
+
+  const visibleRows = useMemo(() => {
+    const tf = tableFilter.trim().toLowerCase();
+    if (!tf) return rows;
+    return rows.filter((r) => (r.tableName || "").toLowerCase().includes(tf));
+  }, [rows, tableFilter]);
 
   async function handleCreateReturn(e: React.FormEvent) {
     e.preventDefault();
@@ -496,6 +505,17 @@ export default function AdminReturnsPage() {
             </div>
 
             <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">Phòng / Bàn</label>
+              <input
+                type="text"
+                value={tableFilter}
+                onChange={(e) => setTableFilter(e.target.value)}
+                placeholder="VD: Bàn A01, VIP..."
+                className="h-9 w-full rounded-lg border border-slate-200 px-2.5 text-xs"
+              />
+            </div>
+
+            <div>
               <label className="mb-1.5 block text-xs font-bold text-slate-700">Từ ngày</label>
               <input
                 type="date"
@@ -524,6 +544,12 @@ export default function AdminReturnsPage() {
         }
         activeFilterCount={activeFilterCount}
         onResetFilters={handleResetFilters}
+        showAllTimeButton
+        onAllTimeFilter={() => {
+          setFromDate("");
+          setToDate("");
+          setPage(1);
+        }}
         searchValue={search}
         onSearchChange={(val) => {
           setSearch(val);
@@ -540,7 +566,7 @@ export default function AdminReturnsPage() {
         onExportExcel={() => void handleExportExcel()}
         onExportCsv={handleExportCsv}
         columns={columns}
-        rows={rows}
+        rows={visibleRows}
         rowKey={(r) => r.id}
         loading={loading}
         emptyMessage="Chưa có phiếu trả hàng nào khớp bộ lọc."
