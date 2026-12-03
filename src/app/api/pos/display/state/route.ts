@@ -100,7 +100,8 @@ export async function GET(request: Request) {
       branchId = branchScope.branchId;
     }
 
-    const [branch, storeNameSetting, featuredProducts] = await Promise.all([
+    const now = new Date();
+    const [branch, storeNameSetting, slidesSetting, promotions, featuredProducts] = await Promise.all([
       prisma.branch.findUnique({
         where: { id: branchId },
         select: { id: true, name: true, isActive: true },
@@ -108,6 +109,36 @@ export async function GET(request: Request) {
       prisma.branchSetting.findUnique({
         where: { branchId_key: { branchId, key: "store.name" } },
         select: { value: true, enabled: true },
+      }),
+      prisma.branchSetting.findUnique({
+        where: { branchId_key: { branchId, key: "display.slides" } },
+        select: { value: true, enabled: true },
+      }),
+      prisma.promotion.findMany({
+        where: {
+          status: "Đang chạy",
+          startDate: { lte: now },
+          OR: [{ endDate: null }, { endDate: { gte: now } }],
+          AND: [
+            {
+              OR: [
+                { branchId },
+                { branchId: null },
+                { branches: { some: { branchId } } },
+              ],
+            },
+          ],
+        },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          scope: true,
+          discountType: true,
+          discountValue: true,
+        },
+        orderBy: [{ priority: "desc" }, { startDate: "desc" }],
+        take: 4,
       }),
       loadFeaturedProductsForDisplay(branchId),
     ]);
