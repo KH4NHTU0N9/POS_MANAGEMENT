@@ -2347,24 +2347,24 @@ export default function EnterpriseMenuPage() {
       title="Trung tâm Thực đơn & Master Data"
       subtitle="Quản lý danh mục món ăn đa biến thể, nhóm Topping, định lượng NVL (BOM), bảng giá, biểu thuế và ghi chú nhanh 1 chạm."
       right={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void reloadActiveTab()}
             disabled={refreshing}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
             title="Làm mới dữ liệu"
             aria-label="Làm mới dữ liệu thực đơn"
           >
-            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
+            <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
           </button>
-          {menuSection === "quick-notes" ? (
+          {activeTab === "quick-notes" ? (
             <button
               type="button"
               onClick={openCreateQuickNoteModal}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3]"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#0066cc] px-3.5 text-xs font-bold text-white hover:bg-[#0052a3]"
             >
-              <Plus size={18} />
+              <Plus size={16} />
               Thêm ghi chú nhanh
             </button>
           ) : (
@@ -2374,18 +2374,18 @@ export default function EnterpriseMenuPage() {
                   type="button"
                   onClick={exportProductsCsv}
                   disabled={products.length === 0}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
                 >
-                  <Download size={15} />
+                  <Download size={14} />
                   Xuất CSV
                 </button>
                 <button
                   type="button"
                   onClick={() => void exportProductsExcel()}
                   disabled={products.length === 0}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
                 >
-                  <Download size={15} />
+                  <Download size={14} />
                   Xuất Excel
                 </button>
                 <button
@@ -2397,25 +2397,89 @@ export default function EnterpriseMenuPage() {
                       ? "Nhập danh sách món từ file Excel"
                       : "Chỉ Quản trị HQ (ADMIN) mới được nhập món toàn hệ thống"
                   }
-                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Upload size={15} />
+                  <Upload size={14} />
                   Nhập Excel
                 </button>
-                <button
-                  type="button"
-                  onClick={openCreateProductModal}
-                  disabled={!isHqAdmin}
-                  title={
-                    isHqAdmin
-                      ? "Thêm sản phẩm mới"
-                      : "Chỉ Quản trị HQ (ADMIN) mới được thêm sản phẩm toàn hệ thống"
-                  }
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Plus size={18} />
-                  Thêm sản phẩm
-                </button>
+                {isHqAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryModalOpen(true)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                  >
+                    <FolderPlus size={14} />
+                    Tạo nhóm món
+                  </button>
+                )}
+                <div className="relative">
+                  <div className="inline-flex overflow-hidden rounded-lg bg-[#0066cc] shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => openCreateProductModal({ productType: "STANDARD" })}
+                      disabled={!isHqAdmin}
+                      title={
+                        isHqAdmin
+                          ? "Thêm món mới"
+                          : "Chỉ Quản trị HQ (ADMIN) mới được thêm sản phẩm toàn hệ thống"
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-bold text-white hover:bg-[#0052a3] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Plus size={15} />
+                      Món mới
+                    </button>
+                    {isHqAdmin && (
+                      <button
+                        type="button"
+                        aria-label="Chọn loại món mới"
+                        onClick={() => setCreateMenuOpen((prev) => !prev)}
+                        className="inline-flex h-9 items-center border-l border-white/25 px-2 text-white hover:bg-[#0052a3]"
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                    )}
+                  </div>
+                  {createMenuOpen && (
+                    <div className="absolute right-0 z-40 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white py-1 text-xs shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => openCreateProductModal({ productType: "STANDARD" })}
+                        className="flex w-full items-center justify-between px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                      >
+                        <span>1. Hàng hóa (Món thường)</span>
+                        <Package size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateMenuOpen(false);
+                          openCreateProductModal({ productType: "STANDARD" });
+                          setProdDesc("Món chế biến theo định lượng BOM");
+                        }}
+                        className="flex w-full items-center justify-between px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                      >
+                        <span>2. Món chế biến (BOM)</span>
+                        <FlaskConical size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCreateProductModal({ productType: "COMBO" })}
+                        className="flex w-full items-center justify-between px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                      >
+                        <span>3. Combo / Đóng gói</span>
+                        <Layers size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCreateProductModal({ productType: "TIMED_SERVICE" })}
+                        className="flex w-full items-center justify-between px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                      >
+                        <span>4. Dịch vụ tính giờ</span>
+                        <Clock3 size={13} />
+                      </button>
+                    </div>
+                  )}
+                </div>
               </>
             )
           )}
@@ -2426,53 +2490,50 @@ export default function EnterpriseMenuPage() {
         <MenuSearchParamsSync onSync={handleSearchParamsSync} />
       </Suspense>
       <div className="space-y-4">
-        {/* Top Sub-Tab Toggle: Thực đơn món ăn | Ghi chú nhanh 1 chạm */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Chế độ quản lý thực đơn"
-            className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={menuSection === "menu"}
-              onClick={() => setMenuSection("menu")}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-black transition ${
-                menuSection === "menu"
-                  ? "bg-[#0066cc] text-white shadow-xs"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Package size={16} />
-              Thực đơn món ăn
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={menuSection === "quick-notes"}
-              onClick={() => setMenuSection("quick-notes")}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-black transition ${
-                menuSection === "quick-notes"
-                  ? "bg-[#0066cc] text-white shadow-xs"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <MessageSquareText size={16} />
-              Ghi chú nhanh 1 chạm
-              {quickNotes.length > 0 && (
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
-                    menuSection === "quick-notes"
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-700"
-                  }`}
-                >
-                  {quickNotes.length}
-                </span>
-              )}
-            </button>
-          </div>
+        {/* Unified 5-Tab Bar (KiotViet standard — replaces double menuSection + activeTab switch) */}
+        <div
+          role="tablist"
+          aria-label="Phân hệ dữ liệu gốc thực đơn"
+          className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs"
+        >
+          {(
+            [
+              { id: "products", label: "Thực đơn", icon: Package },
+              { id: "modifiers", label: "Topping / Modifiers", icon: SlidersHorizontal },
+              { id: "bom", label: "Định lượng BOM", icon: FlaskConical },
+              { id: "pricing", label: "Bảng giá & Thuế", icon: Tag },
+              { id: "quick-notes", label: "Ghi chú nhanh", icon: MessageSquareText },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+                  active
+                    ? "bg-[#0066cc] text-white shadow-2xs"
+                    : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <Icon size={15} />
+                {tab.label}
+                {tab.id === "quick-notes" && quickNotes.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                      active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {quickNotes.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {/* 4-Tab Navigation Bar (visible on Thực đơn món ăn section) */}
