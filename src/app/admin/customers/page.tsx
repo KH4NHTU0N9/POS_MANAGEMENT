@@ -6,28 +6,23 @@ import {
   AlertTriangle,
   Award,
   BellRing,
-  ChevronLeft,
-  ChevronRight,
   Crown,
-  Download,
-  FileSpreadsheet,
-  Filter,
   HandCoins,
   Loader2,
   Medal,
   Pencil,
-  Plus,
-  RefreshCw,
   Save,
-  Search,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
 import { ImportExcelModal } from "@/components/admin/ImportExcelModal";
+import {
+  KiotWorkspaceLayout,
+  type KiotColumnDef,
+} from "@/components/admin/KiotWorkspaceLayout";
 import { buildCsv } from "@/lib/csv";
 import {
   downloadWorkbookBuffer,
@@ -221,6 +216,9 @@ export default function CustomersPage() {
   const [tierFilter, setTierFilter] = useState<TierFilter>("Tất cả");
   const [statusFilter, setStatusFilter] = useState("Tất cả");
   const [onlyDebt, setOnlyDebt] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<"ALL" | "INDIVIDUAL" | "COMPANY">("ALL");
+  const [advAddress, setAdvAddress] = useState("");
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerRow | null>(null);
 
   const pageScope = `${effectiveBranchId ?? ""}|${tierFilter}|${statusFilter}|${onlyDebt ? "1" : "0"}|${query.trim()}`;
   const page = pageState.scope === pageScope ? pageState.page : 1;
@@ -849,6 +847,119 @@ export default function CustomersPage() {
   }
 
   const parsedFormPoints = Math.max(0, Math.floor(Number(formPoints) || 0));
+
+  const displayedCustomerRows = useMemo(() => {
+    const addrQ = advAddress.trim().toLowerCase();
+    return visibleRows.filter((row) => {
+      if (typeFilter !== "ALL" && (row.customerType ?? "INDIVIDUAL") !== typeFilter) return false;
+      if (addrQ) {
+        const hay = `${row.email ?? ""} ${row.taxCode ?? ""} ${row.address ?? ""}`.toLowerCase();
+        if (!hay.includes(addrQ)) return false;
+      }
+      return true;
+    });
+  }, [advAddress, typeFilter, visibleRows]);
+
+  const activeFilterCount =
+    (tierFilter !== "Tất cả" ? 1 : 0) +
+    (statusFilter !== "Tất cả" ? 1 : 0) +
+    (onlyDebt ? 1 : 0) +
+    (typeFilter !== "ALL" ? 1 : 0) +
+    (advAddress.trim() ? 1 : 0);
+
+  const customerColumns: KiotColumnDef<CustomerRow>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã KH",
+        hideable: false,
+        render: (row) => <span className="font-mono text-xs font-bold text-slate-800">{row.code}</span>,
+      },
+      {
+        key: "name",
+        label: "Khách hàng",
+        hideable: false,
+        render: (row) => (
+          <div>
+            <div className="font-bold text-slate-900">{row.name}</div>
+            {row.customerType === "COMPANY" && (
+              <div className="text-[10px] font-bold text-[#0066cc]">
+                Công ty{row.taxCode ? ` · MST: ${row.taxCode}` : ""}
+              </div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "phone",
+        label: "Điện thoại",
+        render: (row) => <span className="tabular-nums text-slate-700">{row.phone || "—"}</span>,
+      },
+      {
+        key: "group",
+        label: "Hạng thành viên",
+        render: (row) => {
+          const badge = getTierBadgeMeta(row.group);
+          return (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-black ${badge.className}`}
+            >
+              {badge.icon === "crown" && <Crown size={11} />}
+              {badge.icon === "award" && <Award size={11} />}
+              {badge.icon === "medal" && <Medal size={11} />}
+              <span>{row.group}</span>
+            </span>
+          );
+        },
+      },
+      {
+        key: "points",
+        label: "Điểm tích lũy",
+        align: "right",
+        render: (row) => (
+          <div className="tabular-nums">
+            <div className="font-black text-slate-900">{row.points.toLocaleString("vi-VN")}</div>
+            <div className="text-[10px] font-bold text-emerald-700">
+              &approx; {formatVnd(row.points * redeemRate)}
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "debt",
+        label: "Nợ cần thu",
+        align: "right",
+        render: (row) => (
+          <div className="tabular-nums">
+            <div className={row.debt > 0 ? "font-black text-amber-700" : "font-semibold text-slate-500"}>
+              {formatVnd(row.debt)}
+            </div>
+            {(row.isOverCreditLimit || row.isDebtOverdue) && (
+              <span className="rounded bg-rose-100 px-1 py-0.5 text-[10px] font-bold text-rose-700">
+                {row.isDebtOverdue ? "Quá hạn" : "Vượt HM"}
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (row) => (
+          <span
+            className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-bold ${
+              row.status === "Đang phục vụ"
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-rose-100 text-rose-800"
+            }`}
+          >
+            {row.status}
+          </span>
+        ),
+      },
+    ],
+    [redeemRate],
+  );
 
   return (
     <AppShell
