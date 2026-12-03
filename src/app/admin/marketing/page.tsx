@@ -335,7 +335,7 @@ export default function AdminMarketingPage() {
   async function handleDispatch(campaignId: string) {
     setSending(true);
     try {
-      const res = await fetch("/api/admin/marketing", {
+      const res = await fetch(withBranchParam("/api/admin/marketing"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "send", campaignId }),
@@ -386,13 +386,53 @@ export default function AdminMarketingPage() {
           </div>
         )}
 
-        {/* Segment Audience Cards */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          {Object.entries(SEGMENT_LABELS).map(([key, label]) => (
-            <div key={key} className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-              <div className="text-[11px] font-semibold text-slate-500">{label}</div>
-              <div className="mt-1 text-xl font-black text-[#0066cc]">
-                {segmentCounts[key] ?? 0}
+        {/* 4-Channel Tabs matching AppShell Bán Online */}
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs">
+          {[
+            { id: "campaigns" as const, label: "Zalo OA / ZNS & Email", icon: MessageSquare },
+            { id: "zma" as const, label: "Zalo Mini App (ZMA)", icon: Smartphone },
+            { id: "website" as const, label: "Website Đặt hàng Online", icon: Globe },
+            { id: "facebook" as const, label: "Facebook POS", icon: Share2 },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => switchTab(tab.id)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
+                  active
+                    ? "bg-[#0066cc] text-white shadow-2xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <Icon size={14} /> {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeTab === "campaigns" && (
+          <>
+            {/* 6 ZNS Scenarios Quick Bar */}
+            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-bold text-[#0066cc]">
+                  6 kịch bản Zalo ZNS tự động chuẩn F&B (bấm để tạo nhanh)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                {ZNS_QUICK_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => applyQuickTemplate(tpl)}
+                    className="rounded-lg border border-blue-200 bg-white px-2.5 py-2 text-left text-[11px] font-bold text-slate-700 transition hover:border-[#0066cc] hover:text-[#0066cc]"
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
               </div>
             </div>
           ))}
