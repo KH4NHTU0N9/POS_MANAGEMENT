@@ -765,7 +765,107 @@ export default function InvoicesPage() {
                       <option key={key} value={key}>
                         {label}
                       </option>
-                    ),
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Kênh bán</label>
+                  <select
+                    value={channelFilter}
+                    onChange={(e) => setChannelFilter(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                  >
+                    <option value="ALL">Tất cả kênh</option>
+                    <option value="Tại quán">Tại quán</option>
+                    <option value="Mang đi">Mang đi</option>
+                    <option value="Giao hàng">Giao hàng</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Khoảng ngày</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="date"
+                      aria-label="Từ ngày"
+                      value={fromDate}
+                      onChange={(e) => setFromDate(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                    />
+                    <input
+                      type="date"
+                      aria-label="Đến ngày"
+                      value={toDate}
+                      onChange={(e) => setToDate(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                    />
+                  </div>
+                </div>
+              </div>
+            }
+            showAllTimeButton
+            onAllTimeFilter={() => {
+              setFromDate("");
+              setToDate("");
+              setPage(1);
+            }}
+            activeFilterCount={activeFilterCount}
+            onResetFilters={() => {
+              setStatusFilter("Tất cả");
+              setMethodFilter("ALL");
+              setChannelFilter("ALL");
+              setFromDate("");
+              setToDate("");
+              setSearch("");
+              setPage(1);
+            }}
+            searchValue={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Tìm mã HĐ (HD-...), bàn, tên hoặc SĐT khách..."
+            advancedSearch={
+              <div className="text-xs text-slate-500">
+                Nhập mã hóa đơn <code>HD-...</code>, số điện thoại khách hoặc lọc kết hợp theo kênh bán &amp; phương thức ở thanh bên trái.
+              </div>
+            }
+            onRefresh={() => void handleRefresh()}
+            refreshing={refreshing}
+            onExportCsv={exportInvoicesCsv}
+            columns={columns}
+            rows={displayedInvoices}
+            rowKey={(inv) => inv.id}
+            loading={loading}
+            emptyMessage="Chưa có hóa đơn phù hợp bộ lọc."
+            onRowClick={(inv) => setSelectedInvoice(inv)}
+            renderActions={(item) => {
+              const cancelled = item.status === "Đã hủy";
+              const paid = item.status === "Đã thanh toán";
+              const partial = item.status === "Trả một phần";
+              const posted = isLedgerPosted(item);
+              const rowBusy = busyId === item.id;
+              return (
+                <div
+                  className="flex items-center justify-end gap-1"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPrintingInvoice(item)}
+                    title="In lại hóa đơn"
+                    className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-2 text-[11px] font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                  >
+                    <Printer size={12} /> In
+                  </button>
+                  {!cancelled && !paid && (
+                    <button
+                      type="button"
+                      disabled={rowBusy}
+                      onClick={() => void runInvoiceAction(item, "mark_paid")}
+                      className="inline-flex h-7 items-center gap-1 rounded bg-emerald-100 px-2 text-[11px] font-bold text-emerald-800 hover:bg-emerald-200 disabled:opacity-50"
+                    >
+                      <Wallet size={12} /> {partial ? "Thu nợ" : "Thu"}
+                    </button>
                   )}
                 </select>
                 <select
