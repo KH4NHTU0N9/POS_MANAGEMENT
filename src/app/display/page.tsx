@@ -475,16 +475,33 @@ export default function CustomerFacingDisplayPage() {
                           <Sparkles size={13} />
                           Món ngon đề xuất hôm nay
                         </span>
-                      </div>
+                        <h2 className="text-2xl sm:text-3xl font-black leading-tight">
+                          {spotlightProduct
+                            ? spotlightProduct.name
+                            : "Chào mừng quý khách"}
+                        </h2>
+                        <p className="text-sm font-medium text-blue-100 line-clamp-2">
+                          {spotlightProduct?.description ||
+                            "Hương vị ẩm thực chuẩn vị, nguyên liệu tươi mới mỗi ngày — phục vụ nhanh chóng cùng POSmangement."}
+                        </p>
+                        {spotlightProduct && (
+                          <div className="pt-1">
+                            <span className="inline-block rounded-2xl bg-white px-4 py-2 text-lg font-black text-[#0066cc] shadow-sm">
+                              {formatVnd(spotlightProduct.price)}
+                              {spotlightProduct.unit ? ` / ${spotlightProduct.unit}` : ""}
+                            </span>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
-                  {spotlightProduct?.imageUrl && (
+                  {(slides.length > 0 ? slides[spotlightIndex % slides.length]?.imageUrl : spotlightProduct?.imageUrl) && (
                     <div className="h-44 w-full shrink-0 overflow-hidden rounded-2xl border-2 border-white/25 bg-white/10 shadow-lg sm:h-48 sm:w-52">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={spotlightProduct.imageUrl}
-                        alt={spotlightProduct.name}
+                        src={(slides.length > 0 ? slides[spotlightIndex % slides.length]?.imageUrl : spotlightProduct?.imageUrl) ?? ""}
+                        alt={slides.length > 0 ? (slides[spotlightIndex % slides.length]?.title ?? "Slide") : (spotlightProduct?.name ?? "Món nổi bật")}
                         className="h-full w-full object-cover"
                       />
                     </div>
@@ -499,14 +516,30 @@ export default function CustomerFacingDisplayPage() {
                   <span>Chương trình ưu đãi đang áp dụng</span>
                 </div>
                 <div className="space-y-3">
-                  {PROMO_HIGHLIGHTS.map((promo) => (
-                    <div
-                      key={promo.code}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-blue-100 bg-blue-50/70 px-4 py-3.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-slate-900">{promo.title}</div>
-                        <div className="text-xs font-semibold text-slate-600">{promo.detail}</div>
+                  {promotions.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-blue-200 bg-blue-50/50 px-4 py-5 text-center text-xs font-semibold text-slate-600">
+                      Quý khách hãy đăng ký thành viên bằng số điện thoại để tích điểm đổi quà ngay hôm nay!
+                    </div>
+                  ) : (
+                    promotions.map((promo) => (
+                      <div
+                        key={promo.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-blue-100 bg-blue-50/70 px-4 py-3.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-black text-slate-900">{promo.name}</div>
+                          <div className="text-xs font-semibold text-slate-600">
+                            {promo.scope} ·{" "}
+                            {promo.discountType === "PERCENT"
+                              ? `Giảm ${promo.discountValue}%`
+                              : promo.discountValue > 0
+                                ? `Giảm ${formatVnd(promo.discountValue)}`
+                                : "Ưu đãi đặc biệt"}
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-xl bg-[#0066cc] px-3 py-1.5 font-mono text-sm font-black tracking-wider text-white shadow-xs">
+                          {promo.code}
+                        </span>
                       </div>
                       <span className="shrink-0 rounded-xl bg-[#0066cc] px-3 py-1.5 font-mono text-sm font-black tracking-wider text-white shadow-xs">
                         {promo.code}
