@@ -45,6 +45,7 @@ function serializeBranch(b: {
   id: string;
   regionId: string;
   name: string;
+  slug?: string | null;
   address: string | null;
   timezone: string;
   currency: string;
@@ -61,6 +62,7 @@ function serializeBranch(b: {
     regionId: b.regionId,
     regionName: b.region?.name ?? null,
     name: b.name,
+    slug: b.slug ?? null,
     address: b.address,
     timezone: b.timezone,
     currency: b.currency,
