@@ -500,3 +500,118 @@ export function PosParameterStudio({
                       e.target.checked,
                     )
                   }
+                  className="h-4 w-4 accent-[#0066cc]"
+                />
+              </label>
+            </div>
+          )}
+
+          {activeGroup === "transaction" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-slate-900">Loại thu / Loại chi sổ quỹ</span>
+                  <button
+                    type="button"
+                    onClick={() => openModal("expenses_other")}
+                    className="inline-flex h-7 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-bold text-[#0066cc]"
+                  >
+                    Thiết lập
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Thêm lý do thu/chi phụ ngoài hóa đơn bán hàng (tiền điện, tiếp khách, boa...).
+                </p>
+              </div>
+
+              <Link
+                href="/admin/payment"
+                className="flex items-center justify-between rounded-lg border border-slate-200 p-3.5 hover:bg-slate-50"
+              >
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900">Thanh toán VietQR & Ví điện tử</div>
+                  <div className="text-[11px] text-slate-500">Cài đặt ngân hàng nhận QR động, MoMo, VNPay</div>
+                </div>
+                <ExternalLink size={14} className="text-[#0066cc]" />
+              </Link>
+
+              <Link
+                href="/admin/promotions"
+                className="flex items-center justify-between rounded-lg border border-slate-200 p-3.5 hover:bg-slate-50"
+              >
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900">Khuyến mại & Tích điểm Loyalty</div>
+                  <div className="text-[11px] text-slate-500">Chương trình giảm giá, voucher & hạng thành viên</div>
+                </div>
+                <ExternalLink size={14} className="text-[#0066cc]" />
+              </Link>
+
+              <Link
+                href="/admin/tax-declaration"
+                className="flex items-center justify-between rounded-lg border border-slate-200 p-3.5 hover:bg-slate-50"
+              >
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900">Thuế GTGT & Kế toán HKD</div>
+                  <div className="text-[11px] text-slate-500">Tỷ lệ VAT trực tiếp/khấu trừ & bảng kê 01</div>
+                </div>
+                <ExternalLink size={14} className="text-[#0066cc]" />
+              </Link>
+            </div>
+          )}
+
+          {activeGroup === "partner" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Link
+                href="/admin/delivery-partners"
+                className="flex items-center justify-between rounded-lg border border-slate-200 p-3.5 hover:bg-slate-50"
+              >
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900">Đối tác giao hàng (GrabFood / ShopeeFood)</div>
+                  <div className="text-[11px] text-slate-500">Phí chiết khấu sàn & đồng bộ đơn giao hàng</div>
+                </div>
+                <ExternalLink size={14} className="text-[#0066cc]" />
+              </Link>
+
+              <Link
+                href="/admin/e-menu"
+                className="flex items-center justify-between rounded-lg border border-slate-200 p-3.5 hover:bg-slate-50"
+              >
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900">Gọi món qua mã QR & Website Storefront</div>
+                  <div className="text-[11px] text-slate-500">Kiểm duyệt đơn QR & tùy biến giao diện /store</div>
+                </div>
+                <ExternalLink size={14} className="text-[#0066cc]" />
+              </Link>
+            </div>
+          )}
+
+          {activeGroup === "history" && (
+            <div className="space-y-3">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+                <div className="text-xs font-extrabold text-slate-900">
+                  Nhật ký kiểm toán & Kiểm soát gian lận thu ngân
+                </div>
+                <p className="mt-1 text-xs text-slate-600">
+                  Hệ thống tự động ghi dấu thời gian, tài khoản và IP mọi thao tác nhạy cảm: hủy món sau
+                  khi gửi bếp, mở két tiền không hóa đơn, in tạm tính nhiều lần và thay đổi giá vốn.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link
+                    href="/admin/audit"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+                  >
+                    <History size={14} /> Mở Lịch sử thao tác (/admin/audit)
+                  </Link>
+                  <Link
+                    href="/admin/staff/roles"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+                  >
+                    Ma trận Phân quyền
+                  </Link>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
