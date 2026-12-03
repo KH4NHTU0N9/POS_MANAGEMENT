@@ -311,3 +311,98 @@ export default function AdminStaffSettingsPage() {
                 <span>{t.label}</span>
               </button>
             );
+          })}
+        </div>
+
+        {error && (
+          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+            <AlertCircle size={15} />
+            <span>{error}</span>
+          </div>
+        )}
+        {notice && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 size={15} />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        {tab === "shifts" && (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <form
+              onSubmit={(e) => void handleCreateTemplate(e)}
+              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <h2 className="text-sm font-black text-slate-900">Thêm ca làm việc mẫu</h2>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Tên ca <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  value={newShiftName}
+                  onChange={(e) => setNewShiftName(e.target.value)}
+                  placeholder="VD: Ca Sáng / Ca Gãy Tối"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-semibold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Giờ bắt đầu
+                  </label>
+                  <input
+                    type="time"
+                    value={newStartTime}
+                    onChange={(e) => setNewStartTime(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2 text-xs font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Giờ kết thúc
+                  </label>
+                  <input
+                    type="time"
+                    value={newEndTime}
+                    onChange={(e) => setNewEndTime(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2 text-xs font-semibold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Nghỉ giữa ca (phút)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newBreakMins}
+                    onChange={(e) => setNewBreakMins(Number(e.target.value))}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2 text-xs font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Hệ số công chuẩn
+                  </label>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={0.5}
+                    max={2}
+                    value={newWorkUnits}
+                    onChange={(e) => setNewWorkUnits(Number(e.target.value))}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2 text-xs font-semibold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Cho phép trễ (phút)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newGraceMins}
