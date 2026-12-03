@@ -412,3 +412,54 @@ export default function AdminPurchaseInvoicesPage() {
                   className="h-9 w-full rounded-lg border border-slate-200 px-2.5 font-mono"
                 />
               </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Số hóa đơn</label>
+                <input
+                  value={invoiceNo}
+                  onChange={(e) => setInvoiceNo(e.target.value)}
+                  placeholder="VD: 0001289"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-2.5 font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-slate-700">Thuế suất GTGT (%)</label>
+              <input
+                type="number"
+                min={0}
+                max={20}
+                value={vatRate}
+                onChange={(e) => setVatRate(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
+              />
+            </div>
+            <label className="flex items-center gap-2 font-bold text-slate-700">
+              <input
+                type="checkbox"
+                checked={vatFiled}
+                onChange={(e) => setVatFiled(e.target.checked)}
+              />
+              Đánh dấu đã đối chiếu &amp; kê khai khấu trừ thuế GTGT
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="h-9 rounded-lg border border-slate-200 px-4 font-bold"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingVat}
+                className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#0066cc] px-4 font-bold text-white"
+              >
+                <Save size={13} /> Lưu thông tin VAT
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </AppShell>
+  );
+}
