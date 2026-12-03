@@ -774,7 +774,9 @@ export function WaiterWorkspace() {
             <ConciergeBell size={17} />
           </span>
           <div className="min-w-0">
-            <div className="text-sm font-black leading-tight truncate">Phục vụ (Waiter)</div>
+            <div className="text-sm font-black leading-tight truncate">
+              Phục vụ<span className="hidden sm:inline"> (Waiter)</span>
+            </div>
             <div className="text-[10px] font-semibold text-white/85 truncate">
               {authUser?.name || authUser?.phone || authUser?.email || "Chưa đăng nhập"}
             </div>
@@ -791,7 +793,7 @@ export function WaiterWorkspace() {
                 setSelectedBranchId(e.target.value);
                 void loadData(e.target.value);
               }}
-              className="h-8 max-w-[120px] rounded-lg bg-white/15 px-2 text-xs font-bold text-white focus:outline-none"
+              className="h-8 max-w-[96px] sm:max-w-[140px] rounded-lg bg-white/15 px-2 text-xs font-bold text-white focus:outline-none"
             >
               {branches.map((b) => (
                 <option key={b.id} value={b.id} className="text-slate-900">
