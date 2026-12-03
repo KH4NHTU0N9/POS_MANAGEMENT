@@ -709,3 +709,101 @@ export default function AdminManufacturingPage() {
                 </div>
               </div>
 
+              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 font-bold text-[#0066cc]">
+                  <Layers size={13} /> Nạp định lượng tự động từ BOM món ăn
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.6fr_0.7fr]">
+                  <select
+                    value={selectedVariantId}
+                    onChange={(e) => applyVariantBom(e.target.value, targetQuantity)}
+                    className="h-9 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold"
+                  >
+                    <option value="">-- Chọn món có BOM để tự điền NVL --</option>
+                    {variantChoices.map((v) => (
+                      <option key={v.variantId} value={v.variantId}>
+                        {v.label} ({v.lines.length} NVL)
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    value={targetQuantity}
+                    onChange={(e) => {
+                      setTargetQuantity(e.target.value);
+                      if (selectedVariantId) applyVariantBom(selectedVariantId, e.target.value);
+                    }}
+                    placeholder="Số phần SX"
+                    className="h-9 rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-bold"
+                  />
+                </div>
+                <input
+                  value={targetProductName}
+                  onChange={(e) => setTargetProductName(e.target.value)}
+                  placeholder="Tên thành phẩm / mẻ chế biến (VD: Nồi nước lèo 50 phần)"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">Danh sách nguyên liệu tiêu hao</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const m = materials[0];
+                      if (!m) return;
+                      setLines((prev) => [
+                        ...prev,
+                        {
+                          key: `l-${Date.now()}-${prev.length}`,
+                          materialId: m.id,
+                          quantity: "1",
+                          unitCost: String(m.unitCost),
+                        },
+                      ]);
+                    }}
+                    className="inline-flex items-center gap-1 font-bold text-[#0066cc] hover:underline"
+                  >
+                    <Plus size={13} /> Thêm nguyên liệu
+                  </button>
+                </div>
+                {lines.map((line, idx) => (
+                  <div key={line.key} className="grid grid-cols-12 items-center gap-2">
+                    <select
+                      value={line.materialId}
+                      onChange={(e) => {
+                        const mat = materials.find((m) => m.id === e.target.value);
+                        setLines((prev) =>
+                          prev.map((row, rIdx) =>
+                            rIdx === idx
+                              ? {
+                                  ...row,
+                                  materialId: e.target.value,
+                                  unitCost: String(mat?.unitCost ?? 0),
+                                }
+                              : row,
+                          ),
+                        );
+                      }}
+                      className="col-span-6 h-8 rounded border border-slate-200 bg-white px-2 text-xs"
+                    >
+                      {materials.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.unit}) · Tồn {m.systemQty}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      step="any"
+                      min={0}
+                      value={line.quantity}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((row, rIdx) =>
+                            rIdx === idx ? { ...row, quantity: e.target.value } : row,
+                          ),
+                        )
+                      }
