@@ -154,3 +154,7 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
+  } catch (error) {
+    return handleAdminApiError(error, "pos.customers.POST");
+  }
+}
