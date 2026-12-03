@@ -422,6 +422,7 @@ export default function CashflowPage() {
         note: "",
       });
       setNotice(`Đã ghi nhận phiếu ${code}`);
+      setFormOpen(false);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
     } finally {
@@ -499,39 +500,28 @@ export default function CashflowPage() {
     <AppShell
       title="Sổ quỹ"
       subtitle="Theo dõi thu chi theo ca và đối soát dòng tiền ròng với sổ cái bất biến (append-only reversal)."
-      right={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            aria-label="Làm mới sổ quỹ"
-            title="Làm mới"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-          >
-            <RefreshCw size={17} className={refreshing ? "animate-spin" : ""} />
-          </button>
-          <button
-            type="button"
-            onClick={exportCSV}
-            disabled={filtered.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0066cc] px-4 text-xs font-black text-white hover:bg-[#0052a3] disabled:opacity-50"
-          >
-            <Download size={15} />
-            Xuất sổ quỹ
-          </button>
-        </div>
-      }
     >
-      <div className="space-y-4">
-        {error && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle size={18} className="shrink-0" />
-              <span>{error}</span>
+      <KiotWorkspaceLayout<CashEntry>
+        storageKey="admin_cashflow"
+        defaultDensity="compact"
+        summaryStrip={
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <span>
+                <span className="text-slate-500">Tổng thu (ròng):</span>{" "}
+                <strong className="text-emerald-700">{formatVnd(summary.totalIncome)}</strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Tổng chi (ròng):</span>{" "}
+                <strong className="text-rose-700">{formatVnd(summary.totalExpense)}</strong>
+              </span>
+              <span>
+                <span className="text-slate-500">Tồn quỹ thực tế:</span>{" "}
+                <strong className="text-[#0066cc]">{formatVnd(summary.balance)}</strong>
+              </span>
+              <span className="text-slate-500">
+                Đối soát đảo: <strong>{reversalAuditCount}</strong> phiếu
+              </span>
             </div>
             <button
               type="button"
