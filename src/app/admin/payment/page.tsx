@@ -135,3 +135,68 @@ export default function AdminPaymentPage() {
         addInfo: `${vietQr.defaultNotePrefix || "HD"} TEST`,
         template: vietQr.template,
       });
+    } catch {
+      return null;
+    }
+  }, [testAmount, vietQr]);
+
+  async function handleSave() {
+    if (!vietQr.accountNo.trim()) {
+      setError("Vui lòng nhập số tài khoản ngân hàng nhận VietQR.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const [r1, r2] = await Promise.all([
+        fetch(withBranchParam("/api/admin/settings"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            upsert: true,
+            group: "Thanh toán",
+            key: "payment.vietqr_config",
+            name: "Tài khoản nhận chuyển khoản VietQR chi nhánh",
+            value: JSON.stringify(vietQr),
+            enabled: true,
+          }),
+        }),
+        fetch(withBranchParam("/api/admin/settings"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            upsert: true,
+            group: "Thanh toán",
+            key: "payment.gateways",
+            name: "Cổng thanh toán ví điện tử & thẻ",
+            value: JSON.stringify(gateways),
+            enabled: true,
+          }),
+        }),
+      ]);
+
+      for (const res of [r1, r2]) {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error || `Không thể lưu cài đặt (${res.status})`);
+        }
+      }
+      setNotice("Đã lưu tài khoản VietQR và danh sách cổng thanh toán chi nhánh.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi lưu cấu hình thanh toán.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <AppShell
+      title="Thanh toán & QR Ngân hàng"
+      subtitle="Thiết lập tài khoản VietQR tự động xác nhận chuyển khoản, Apple Pay / Visa / Napas và ví điện tử cho POS & Màn hình phụ."
+      right={
+        <div className="flex items-center gap-2">
+          <Link
+            href="/display"
+            target="_blank"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
