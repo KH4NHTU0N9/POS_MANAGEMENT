@@ -1107,7 +1107,7 @@ export function OrderCartPanel({
               min={0}
               max={activeDraft?.discountType === "PERCENT" ? 100 : undefined}
               value={activeDraft?.discountValue === 0 ? "" : activeDraft?.discountValue ?? ""}
-              placeholder="Giảm giá"
+              placeholder="Giảm giá (F6)"
               onChange={(e) => {
                 const raw = parseNonNegativeNumber(e.target.value);
                 onUpdateDraft({
@@ -1191,25 +1191,8 @@ export function OrderCartPanel({
           </div>
         </div>
 
-        {/* 4-Button Operational Action Bar */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={onOpenSplitMergeTransfer}
-            className="flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800 hover:bg-slate-100 transition"
-          >
-            <ArrowLeftRight size={13} />
-            <span>Chuyển/Gộp/Tách</span>
-          </button>
-          <button
-            type="button"
-            disabled={!activeOrder}
-            onClick={onOpenPreBill}
-            className="flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40 transition"
-          >
-            <Printer size={13} />
-            <span>In tạm tính</span>
-          </button>
+        {/* Sticky 3-Button Operational Action Bar (Báo bếp F10 | Thanh toán F9 | ⋯) */}
+        <div className="relative flex items-center gap-1.5">
           <button
             type="button"
             onClick={onSendToKitchen}
@@ -1218,7 +1201,7 @@ export function OrderCartPanel({
               draftLines.length === 0 ||
               (activeDraft?.mode === "DINE_IN" && !activeDraft?.tableId)
             }
-            className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-amber-500 text-xs font-black text-slate-950 hover:bg-amber-600 disabled:opacity-40 transition"
+            className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 text-xs font-black text-slate-950 hover:bg-amber-600 disabled:opacity-40 transition"
           >
             <Send size={14} />
             <span>{submittingOrder ? "Đang gửi..." : "Báo bếp (F10)"}</span>
@@ -1231,11 +1214,69 @@ export function OrderCartPanel({
               (!activeOrder && draftLines.length === 0) ||
               (activeDraft?.mode === "DINE_IN" && !activeDraft?.tableId && !activeOrder)
             }
-            className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#0066cc] text-xs font-black text-white hover:bg-[#0052a3] disabled:opacity-40 transition shadow-xs"
+            className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0066cc] text-xs font-black text-white hover:bg-[#0052a3] disabled:opacity-40 transition shadow-xs"
           >
             <Calculator size={15} />
             <span>Thanh toán (F9)</span>
           </button>
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setFooterMoreOpen((v) => !v)}
+              aria-label="Thao tác đơn hàng"
+              title="In tạm tính, Chuyển/Gộp/Tách & Thao tác khác"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition"
+            >
+              <MoreHorizontal size={16} />
+            </button>
+            {footerMoreOpen && (
+              <div className="absolute bottom-12 right-0 z-50 w-52 rounded-xl border border-slate-200 bg-white p-1.5 text-xs font-bold shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFooterMoreOpen(false);
+                    onOpenSplitMergeTransfer();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-slate-800 hover:bg-blue-50 hover:text-[#0066cc]"
+                >
+                  <ArrowLeftRight size={14} /> Chuyển / Gộp / Tách bàn
+                </button>
+                <button
+                  type="button"
+                  disabled={!activeOrder}
+                  onClick={() => {
+                    setFooterMoreOpen(false);
+                    onOpenPreBill();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-slate-800 hover:bg-blue-50 hover:text-[#0066cc] disabled:opacity-40"
+                >
+                  <Printer size={14} /> In tạm tính
+                </button>
+                <button
+                  type="button"
+                  disabled={!activeOrder}
+                  onClick={() => {
+                    setFooterMoreOpen(false);
+                    onOpenKitchenDocket();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-slate-800 hover:bg-blue-50 hover:text-[#0066cc] disabled:opacity-40"
+                >
+                  <Printer size={14} /> In phiếu bếp / bar
+                </button>
+                <button
+                  type="button"
+                  disabled={!activeOrder}
+                  onClick={() => {
+                    setFooterMoreOpen(false);
+                    setKitchenHistoryOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-slate-800 hover:bg-blue-50 hover:text-[#0066cc] disabled:opacity-40"
+                >
+                  <History size={14} /> Lịch sử báo bếp
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
