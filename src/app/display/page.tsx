@@ -541,11 +541,8 @@ export default function CustomerFacingDisplayPage() {
                           {promo.code}
                         </span>
                       </div>
-                      <span className="shrink-0 rounded-xl bg-[#0066cc] px-3 py-1.5 font-mono text-sm font-black tracking-wider text-white shadow-xs">
-                        {promo.code}
-                      </span>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
                 <div className="text-xs font-semibold text-slate-500">
                   Hỏi nhân viên thu ngân hoặc tích điểm thành viên để nhận ưu đãi ngay trên hóa đơn.
