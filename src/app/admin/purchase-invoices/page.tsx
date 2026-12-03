@@ -347,3 +347,68 @@ export default function AdminPurchaseInvoicesPage() {
               openVatEditor(d);
             }}
             className="rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0066cc] hover:bg-blue-100"
+          >
+            Nhập số HĐĐT
+          </button>
+        )}
+        detailItem={selectedDoc}
+        onCloseDetail={() => setSelectedDoc(null)}
+        detailTitle={selectedDoc ? `Chứng từ ${selectedDoc.code}` : ""}
+        detailSubtitle={selectedDoc ? `${selectedDoc.supplier} · ${selectedDoc.createdDate}` : ""}
+        renderDetail={(doc) => (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+              <div>
+                <span className="text-slate-500">Ký hiệu / Số HĐĐT NCC:</span>{" "}
+                <b>
+                  {doc.metadata?.invoiceSerial || "—"} / {doc.metadata?.invoiceNo || "Chưa nhập"}
+                </b>
+              </div>
+              <div>
+                <span className="text-slate-500">Tổng giá trị / Đã thanh toán:</span>{" "}
+                <b>
+                  {formatVnd(doc.totalAmount)} / {formatVnd(doc.paidAmount)}
+                </b>
+              </div>
+            </div>
+          </div>
+        )}
+        detailActions={(doc) => (
+          <button
+            type="button"
+            onClick={() => openVatEditor(doc)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+          >
+            <FileSpreadsheet size={13} /> Cập nhật số HĐĐT VAT
+          </button>
+        )}
+      />
+
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={(e) => void handleSaveVatMeta(e)}
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl text-xs space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-black text-slate-900">
+                Thông tin Hóa đơn VAT đầu vào ({editing.code})
+              </h3>
+              <button type="button" onClick={() => setEditing(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Ký hiệu hóa đơn</label>
+                <input
+                  value={invoiceSerial}
+                  onChange={(e) => setInvoiceSerial(e.target.value)}
+                  placeholder="VD: 1C26TYY"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-2.5 font-mono"
+                />
+              </div>
