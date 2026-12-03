@@ -68,6 +68,8 @@ export default function CustomerFacingDisplayPage() {
   const [storeName, setStoreName] = useState<string>("POSmangement");
   const [displayToken, setDisplayToken] = useState<string | null>(null);
   const [featuredProducts, setFeaturedProducts] = useState<FeaturedProduct[]>([]);
+  const [promotions, setPromotions] = useState<DisplayPromotion[]>([]);
+  const [slides, setSlides] = useState<DisplaySlide[]>([]);
   const [displayState, setDisplayState] = useState<DisplayStateClientPayload | null>(null);
   const [socketConnected, setSocketConnected] = useState(false);
   const [nowDate, setNowDate] = useState<Date | null>(null);
@@ -88,14 +90,15 @@ export default function CustomerFacingDisplayPage() {
     };
   }, []);
 
-  // Rotate featured product spotlight every 6s when IDLE
+  // Rotate featured product or custom slide spotlight every 6s when IDLE
+  const slideCycleCount = slides.length > 0 ? slides.length : featuredProducts.length;
   useEffect(() => {
-    if (featuredProducts.length <= 1) return;
+    if (slideCycleCount <= 1) return;
     const interval = window.setInterval(() => {
-      setSpotlightIndex((prev) => (prev + 1) % featuredProducts.length);
+      setSpotlightIndex((prev) => (prev + 1) % slideCycleCount);
     }, 6000);
     return () => window.clearInterval(interval);
-  }, [featuredProducts.length]);
+  }, [slideCycleCount]);
 
   const applyIncomingDisplayState = useCallback((next: DisplayStateClientPayload | null) => {
     if (paidResetTimerRef.current !== null) {
@@ -160,6 +163,8 @@ export default function CustomerFacingDisplayPage() {
         setBranchName(body.branchName || "");
         setStoreName(body.storeName || body.branchName || "POSmangement");
         setFeaturedProducts(Array.isArray(body.featuredProducts) ? body.featuredProducts : []);
+        setPromotions(Array.isArray(body.promotions) ? body.promotions : []);
+        setSlides(Array.isArray(body.slides) ? body.slides : []);
         applyIncomingDisplayState(body.state ?? null);
       } catch {
         setAuthError("Không thể kết nối máy chủ POS. Đang thử lại...");
@@ -206,6 +211,8 @@ export default function CustomerFacingDisplayPage() {
         setBranchName(body.branchName || "");
         setStoreName(body.storeName || body.branchName || "POSmangement");
         setFeaturedProducts(Array.isArray(body.featuredProducts) ? body.featuredProducts : []);
+        setPromotions(Array.isArray(body.promotions) ? body.promotions : []);
+        setSlides(Array.isArray(body.slides) ? body.slides : []);
         applyIncomingDisplayState(body.state ?? null);
       } catch {
         if (alive) {
@@ -443,24 +450,30 @@ export default function CustomerFacingDisplayPage() {
               <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0066cc] via-[#0057b3] to-[#003d80] p-6 sm:p-8 text-white shadow-lg">
                 <div className="flex h-full flex-col justify-between gap-4 sm:flex-row sm:items-center">
                   <div className="max-w-md space-y-2.5">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-black uppercase tracking-wider text-blue-50">
-                      <Sparkles size={13} />
-                      Món ngon đề xuất hôm nay
-                    </span>
-                    <h2 className="text-2xl sm:text-3xl font-black leading-tight">
-                      {spotlightProduct
-                        ? spotlightProduct.name
-                        : "Chào mừng quý khách"}
-                    </h2>
-                    <p className="text-sm font-medium text-blue-100 line-clamp-2">
-                      {spotlightProduct?.description ||
-                        "Hương vị ẩm thực chuẩn vị, nguyên liệu tươi mới mỗi ngày — phục vụ nhanh chóng cùng POSmangement."}
-                    </p>
-                    {spotlightProduct && (
-                      <div className="pt-1">
-                        <span className="inline-block rounded-2xl bg-white px-4 py-2 text-lg font-black text-[#0066cc] shadow-sm">
-                          {formatVnd(spotlightProduct.price)}
-                          {spotlightProduct.unit ? ` / ${spotlightProduct.unit}` : ""}
+                    {slides.length > 0 ? (
+                      (() => {
+                        const activeSlide = slides[spotlightIndex % slides.length]!;
+                        return (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-black uppercase tracking-wider text-blue-50">
+                              <Sparkles size={13} />
+                              {activeSlide.badge || "Thông báo nổi bật"}
+                            </span>
+                            <h2 className="text-2xl sm:text-3xl font-black leading-tight">
+                              {activeSlide.title}
+                            </h2>
+                            <p className="text-sm font-medium text-blue-100 line-clamp-3">
+                              {activeSlide.subtitle ||
+                                "Hương vị ẩm thực chuẩn vị, phục vụ nhanh chóng tại quán."}
+                            </p>
+                          </>
+                        );
+                      })()
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-black uppercase tracking-wider text-blue-50">
+                          <Sparkles size={13} />
+                          Món ngon đề xuất hôm nay
                         </span>
                       </div>
                     )}
