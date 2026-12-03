@@ -199,3 +199,79 @@ export default function PrintTemplatesPage() {
               GROUP_ORDER.map((grp) => {
                 const items = templates.filter((t) => t.group === grp);
                 return (
+                  <div key={grp} className="space-y-1">
+                    <div className="px-1.5 text-[11px] font-black uppercase text-slate-400">
+                      {GROUP_LABELS[grp]} ({items.length})
+                    </div>
+                    {items.map((tpl) => {
+                      const active = tpl.id === activeTemplate.id;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => setSelectedId(tpl.id)}
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition ${
+                            active
+                              ? "bg-blue-50 text-[#0066cc] font-bold"
+                              : "text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="truncate">{tpl.name}</span>
+                          <span className="ml-1.5 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                            {tpl.paperSize}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })
+            )}
+          </aside>
+
+          {/* Center Editor */}
+          <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">{activeTemplate.name}</h2>
+                <p className="text-[11px] text-slate-500">
+                  Mã mẫu: {activeTemplate.code} · Nhóm: {GROUP_LABELS[activeTemplate.group]}
+                </p>
+              </div>
+              <Printer size={18} className="text-[#0066cc]" />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Tên mẫu in</label>
+                <input
+                  value={activeTemplate.name}
+                  onChange={(e) => updateActive({ name: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Khổ giấy</label>
+                <select
+                  value={activeTemplate.paperSize}
+                  onChange={(e) => updateActive({ paperSize: e.target.value as PrintPaperSize })}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm bg-white"
+                >
+                  <option value="K80">Khổ nhiệt K80 (80mm)</option>
+                  <option value="K58">Khổ nhiệt K58 (58mm)</option>
+                  <option value="A4">Khổ văn phòng A4</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                Tiêu đề cửa hàng trên phiếu
+              </label>
+              <input
+                value={activeTemplate.storeTitle}
+                onChange={(e) => updateActive({ storeTitle: e.target.value })}
+                className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+
