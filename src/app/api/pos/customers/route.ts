@@ -72,3 +72,85 @@ export async function GET(request: Request) {
         debt: Math.round(toNumber(c.debt, 0)),
       })),
     });
+  } catch (error) {
+    return handleAdminApiError(error, "pos.customers.GET");
+  }
+}
+
+export async function POST(request: Request) {
+  const guard = await requirePermission("customer.write");
+  if (!guard.ok) return guard.response;
+  const auth = guard.auth;
+
+  const parsed = await parseJsonBody(request, QuickCustomerSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const url = new URL(request.url);
+  const requestedBranchId = parsed.data.branchId ?? url.searchParams.get("branchId");
+  const branchScope = await resolveScopedBranchId(auth, requestedBranchId);
+  if (!branchScope.ok) return branchScope.response;
+
+  const ipAddress = getClientIp(request);
+
+  try {
+    const birthdayDate =
+      parsed.data.birthday && /^\d{4}-\d{2}-\d{2}$/.test(parsed.data.birthday.trim())
+        ? new Date(`${parsed.data.birthday.trim()}T00:00:00.000+07:00`)
+        : null;
+
+    const code = `KH-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.create({
+        data: {
+          branchId: branchScope.branchId,
+          code,
+          name: parsed.data.name,
+          phone: parsed.data.phone ?? "",
+          customerType: parsed.data.customerType,
+          taxCode: parsed.data.taxCode || null,
+          address: parsed.data.address || null,
+          email: parsed.data.email || null,
+          birthday: birthdayDate,
+          group: parsed.data.group || "Thường",
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          branchId: branchScope.branchId,
+          userId: auth.userId,
+          action: "pos.customer.create",
+          entity: "Customer",
+          entityId: customer.id,
+          newValue: toAuditJson({
+            code: customer.code,
+            name: customer.name,
+            phone: customer.phone,
+            customerType: customer.customerType,
+          }),
+          ipAddress,
+        },
+      });
+
+      return customer;
+    });
+
+    return Response.json(
+      {
+        customer: {
+          id: created.id,
+          branchId: created.branchId,
+          code: created.code,
+          name: created.name,
+          phone: created.phone,
+          customerType: created.customerType,
+          taxCode: created.taxCode,
+          address: created.address,
+          group: created.group,
+          points: created.points,
+          debt: Math.round(toNumber(created.debt, 0)),
+        },
+      },
+      { status: 201 },
+    );
