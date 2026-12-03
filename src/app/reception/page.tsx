@@ -1411,3 +1411,101 @@ export default function ReceptionPage() {
                   <div className="flex items-center gap-1.5 font-black text-slate-800">
                     <UtensilsCrossed size={14} className="text-[#0066cc]" />
                     <span>4. Đặt món trước ({preOrderCart.length})</span>
+                  </div>
+                  <input
+                    value={preOrderSearch}
+                    onChange={(e) => setPreOrderSearch(e.target.value)}
+                    placeholder="Tìm món cần chuẩn bị trước..."
+                    className="h-8 w-full rounded border border-slate-300 px-2.5 font-semibold"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {productSearchMatches.map((p) => {
+                      const v = p.variants?.[0];
+                      if (!v) return null;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() =>
+                            setPreOrderCart((cart) => {
+                              const idx = cart.findIndex((c) => c.variantId === v.id);
+                              if (idx >= 0) {
+                                return cart.map((c, i) => (i === idx ? { ...c, qty: c.qty + 1 } : c));
+                              }
+                              return [
+                                ...cart,
+                                {
+                                  variantId: v.id,
+                                  productName: p.name,
+                                  variantName: v.name,
+                                  price: toNumber(v.price, 0),
+                                  qty: 1,
+                                },
+                              ];
+                            })
+                          }
+                          className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-800 hover:border-[#0066cc] hover:text-[#0066cc]"
+                        >
+                          + {p.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {preOrderCart.length > 0 && (
+                    <div className="max-h-28 overflow-y-auto divide-y divide-slate-100 rounded border border-slate-200">
+                      {preOrderCart.map((item) => (
+                        <div key={item.variantId} className="flex items-center justify-between px-2.5 py-1.5">
+                          <span className="font-bold text-slate-800">
+                            {item.qty} × {item.productName}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreOrderCart((cart) =>
+                                cart.filter((c) => c.variantId !== item.variantId),
+                              )
+                            }
+                            className="text-rose-600 font-bold"
+                          >
+                            Xóa
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                disabled={submittingCreate}
+                onClick={() => setCreateOpen(false)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
+              >
+                Bỏ qua
+              </button>
+              <button
+                type="button"
+                disabled={submittingCreate}
+                onClick={() => void handleCreateBooking(false)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-60"
+              >
+                {submittingCreate ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                <span>Lưu đặt bàn</span>
+              </button>
+              <button
+                type="button"
+                disabled={submittingCreate}
+                onClick={() => void handleCreateBooking(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                <Printer size={14} />
+                <span>Lưu &amp; In phiếu xác nhận</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
