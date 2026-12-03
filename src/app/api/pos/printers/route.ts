@@ -2,6 +2,10 @@ import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/guard";
 import { isBranchScopeAllowed } from "@/lib/auth/policy";
 import { mapPrismaError } from "@/lib/http";
+import {
+  PRINT_TEMPLATE_SETTING_KEY,
+  parsePrintTemplatesJson,
+} from "@/lib/print/templates";
 
 export const runtime = "nodejs";
 
@@ -39,12 +43,25 @@ export async function GET(request: Request) {
       return Response.json({ error: "Branch not selected", code: "BRANCH_REQUIRED" }, { status: 400 });
     }
 
-    const printers = await prisma.printerConfig.findMany({
-      where: { branchId, isActive: true },
-      orderBy: [{ station: "asc" }, { name: "asc" }],
-    });
+    const [printers, templateSetting] = await Promise.all([
+      prisma.printerConfig.findMany({
+        where: { branchId, isActive: true },
+        orderBy: [{ station: "asc" }, { name: "asc" }],
+      }),
+      typeof prisma.branchSetting?.findUnique === "function"
+        ? prisma.branchSetting.findUnique({
+            where: { branchId_key: { branchId, key: PRINT_TEMPLATE_SETTING_KEY } },
+            select: { value: true, enabled: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
-    return Response.json({ printers, branchId });
+    const templates =
+      templateSetting && templateSetting.enabled !== false
+        ? parsePrintTemplatesJson(templateSetting.value)
+        : parsePrintTemplatesJson(null);
+
+    return Response.json({ printers, templates, branchId });
   } catch (error) {
     return mapPrismaError(error, "GET /api/pos/printers");
   }
