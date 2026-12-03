@@ -14,7 +14,6 @@ import {
   Search,
   ShoppingBag,
   ShoppingCart,
-  Store,
   Tag,
   Trash2,
   X,
@@ -286,10 +285,10 @@ export default function StoreBranchPage({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#0066cc] text-white shadow">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-3">
             <Link
               href="/store"
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25"
@@ -297,19 +296,20 @@ export default function StoreBranchPage({
             >
               <ArrowLeft size={18} />
             </Link>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="truncate text-base font-black">
                 {branch?.name ?? "Thực đơn điện tử"}
               </h1>
               {branch?.address && (
                 <p className="flex items-center gap-1 truncate text-[11px] text-blue-100">
-                  <MapPin size={12} /> {branch.address}
+                  <MapPin size={12} className="shrink-0" />
+                  <span className="truncate">{branch.address}</span>
                 </p>
               )}
             </div>
           </div>
 
-          <div className="relative w-56 sm:w-72">
+          <div className="relative w-full sm:w-64 md:w-72 shrink-0">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               value={search}
@@ -332,7 +332,7 @@ export default function StoreBranchPage({
           Đang tải thực đơn...
         </div>
       ) : (
-        <main className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 lg:grid-cols-12">
+        <main className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 pt-6 pb-24 lg:grid-cols-12 lg:pb-6">
           {/* Left: Menu */}
           <div className="space-y-4 lg:col-span-8">
             <div className="flex flex-wrap gap-2">
@@ -356,6 +356,40 @@ export default function StoreBranchPage({
               {filteredProducts.map((product) => {
                 const minPrice = Math.min(...product.variants.map((v) => v.price));
                 const anyAvail = product.variants.some((v) => v.isAvailable !== false);
+                if (!product.imageUrl) {
+                  return (
+                    <div
+                      key={product.id}
+                      className={`flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-3.5 py-3 shadow-2xs transition ${
+                        anyAvail ? "hover:border-[#0066cc] hover:shadow-md" : "opacity-60"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-bold uppercase text-[#0066cc]">
+                          {product.category}
+                        </div>
+                        <h3 className="truncate text-sm font-black text-slate-900">{product.name}</h3>
+                        {product.description && (
+                          <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">
+                            {product.description}
+                          </p>
+                        )}
+                        <div className="mt-1.5 text-sm font-black text-slate-900">
+                          {formatVnd(minPrice)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!anyAvail}
+                        onClick={() => openProductModal(product)}
+                        className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[#0066cc] px-3 text-xs font-bold text-white hover:bg-[#0052a3] disabled:bg-slate-300"
+                      >
+                        <Plus size={14} /> {anyAvail ? "Chọn" : "Hết"}
+                      </button>
+                    </div>
+                  );
+                }
+
                 return (
                   <div
                     key={product.id}
