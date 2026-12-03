@@ -1316,3 +1316,98 @@ export default function ReceptionPage() {
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500">Tiền đặt cọc (VNĐ)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={50000}
+                        value={depositAmount}
+                        onChange={(e) => setDepositAmount(e.target.value)}
+                        className="mt-1 h-8 w-full rounded border border-slate-300 px-2.5 font-bold text-emerald-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500">Hình thức cọc</label>
+                      <select
+                        value={depositMethod}
+                        onChange={(e) => setDepositMethod(e.target.value as PaymentMethod)}
+                        className="mt-1 h-8 w-full rounded border border-slate-300 bg-white px-2 font-bold"
+                      >
+                        <option value="CASH">Tiền mặt</option>
+                        <option value="VIETQR">Chuyển khoản VietQR</option>
+                        <option value="CARD">Thẻ</option>
+                      </select>
+                    </div>
+                  </div>
+                  <input
+                    value={bookingNote}
+                    onChange={(e) => setBookingNote(e.target.value)}
+                    placeholder="Ghi chú bàn (VD: Ghế trẻ em, trang trí sinh nhật...)"
+                    className="h-8 w-full rounded border border-slate-300 px-2.5 font-semibold"
+                  />
+                </div>
+              </div>
+
+              {/* Right Column: Xem bàn trống & Đặt món trước */}
+              <div className="space-y-3">
+                <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 font-black text-slate-800">
+                      <Table2 size={14} className="text-[#0066cc]" />
+                      3. Xem bàn trống &amp; Chọn bàn
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCheckAvailabilityMode((v) => !v)}
+                      className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#0066cc]"
+                    >
+                      {checkAvailabilityMode ? "Đang lọc trống theo giờ" : "Xem bàn trống"}
+                    </button>
+                  </div>
+                  <div className="max-h-40 grid grid-cols-3 gap-1.5 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTableId("")}
+                      className={`rounded-lg border px-2 py-1.5 text-left text-[11px] font-bold ${
+                        selectedTableId === ""
+                          ? "border-[#0066cc] bg-blue-50 text-[#0066cc]"
+                          : "border-slate-200 text-slate-600"
+                      }`}
+                    >
+                      Chưa xếp bàn
+                    </button>
+                    {tables.map((t) => {
+                      const avail = tableAvailabilityMap.get(t.id);
+                      const isFree = avail?.free ?? true;
+                      const picked = selectedTableId === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          disabled={checkAvailabilityMode && !isFree}
+                          onClick={() => setSelectedTableId(t.id)}
+                          title={avail?.conflictLabel || `${t.name} (${t.capacity} ghế)`}
+                          className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                            picked
+                              ? "border-[#0066cc] bg-blue-50 text-[#0066cc] ring-1 ring-[#0066cc]"
+                              : isFree
+                                ? "border-emerald-200 bg-emerald-50/50 text-slate-800 hover:border-emerald-400"
+                                : "cursor-not-allowed border-rose-200 bg-rose-50 text-rose-400 line-through"
+                          }`}
+                        >
+                          <div className="truncate text-[11px] font-black">{t.name}</div>
+                          <div className="truncate text-[10px]">
+                            {isFree ? `${t.capacity ?? 4} ghế · Trống` : "Trùng giờ"}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Đặt món trước */}
+                <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 font-black text-slate-800">
+                    <UtensilsCrossed size={14} className="text-[#0066cc]" />
+                    <span>4. Đặt món trước ({preOrderCart.length})</span>
