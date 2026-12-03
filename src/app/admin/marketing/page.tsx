@@ -136,12 +136,15 @@ export default function AdminMarketingPage() {
   const { user, effectiveBranchId, withBranchParam } = useAdminBranch();
   const isHqAdmin = Boolean(user?.role === "ADMIN" && !user.branchId);
 
+  const [activeTab, setActiveTab] = useState<MarketingTab>("campaigns");
   const [campaigns, setCampaigns] = useState<CampaignDto[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [voucherBatches, setVoucherBatches] = useState<
     Array<{ id: string; name: string; prefix: string }>
   >([]);
   const [segmentCounts, setSegmentCounts] = useState<Record<string, number>>({});
+  const [channelConfig, setChannelConfig] = useState<ChannelChannelConfig>(DEFAULT_CHANNEL_CONFIG);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -159,9 +162,12 @@ export default function AdminMarketingPage() {
   const [sending, setSending] = useState(false);
 
   const loadData = useCallback(async () => {
-    const res = await fetch(withBranchParam("/api/admin/marketing"), { cache: "no-store" });
-    if (!res.ok) throw new Error("Không thể tải danh sách chiến dịch Marketing");
-    const data = (await res.json()) as {
+    const [mktRes, settingsRes] = await Promise.all([
+      fetch(withBranchParam("/api/admin/marketing"), { cache: "no-store" }),
+      fetch(withBranchParam("/api/admin/settings"), { cache: "no-store" }),
+    ]);
+    if (!mktRes.ok) throw new Error("Không thể tải danh sách chiến dịch Marketing");
+    const data = (await mktRes.json()) as {
       campaigns: CampaignDto[];
       voucherBatches: Array<{ id: string; name: string; prefix: string }>;
       segmentCounts: Record<string, number>;
@@ -173,7 +179,100 @@ export default function AdminMarketingPage() {
     if (list.length > 0 && !list.some((c) => c.id === selectedId)) {
       setSelectedId(list[0]!.id);
     }
+
+    if (settingsRes.ok) {
+      const sData = (await settingsRes.json()) as {
+        settings?: Array<{ key: string; value: string; enabled: boolean }>;
+      };
+      const nextCfg: ChannelChannelConfig = {
+        zma: { ...DEFAULT_CHANNEL_CONFIG.zma },
+        website: { ...DEFAULT_CHANNEL_CONFIG.website },
+        facebook: { ...DEFAULT_CHANNEL_CONFIG.facebook },
+      };
+      for (const s of sData.settings ?? []) {
+        try {
+          if (s.key === "marketing.zma" && s.value) {
+            nextCfg.zma = { ...nextCfg.zma, ...JSON.parse(s.value), enabled: s.enabled };
+          } else if (s.key === "marketing.website" && s.value) {
+            nextCfg.website = { ...nextCfg.website, ...JSON.parse(s.value), enabled: s.enabled };
+          } else if (s.key === "marketing.facebook" && s.value) {
+            nextCfg.facebook = { ...nextCfg.facebook, ...JSON.parse(s.value), enabled: s.enabled };
+          }
+        } catch {
+          // ignore malformed config JSON
+        }
+      }
+      setChannelConfig(nextCfg);
+    }
   }, [selectedId, withBranchParam]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "zma" || tabParam === "website" || tabParam === "facebook") {
+        setActiveTab(tabParam);
+      } else {
+        setActiveTab("campaigns");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function switchTab(nextTab: MarketingTab) {
+    setActiveTab(nextTab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (nextTab === "campaigns") url.searchParams.delete("tab");
+      else url.searchParams.set("tab", nextTab);
+      window.history.replaceState({}, "", url.toString());
+    }
+  }
+
+  async function saveChannelSetting(channelKey: "zma" | "website" | "facebook") {
+    setSavingConfig(true);
+    setError(null);
+    try {
+      const labels = {
+        zma: "Cấu hình Zalo Mini App (ZMA)",
+        website: "Cấu hình Website đặt hàng Online",
+        facebook: "Cấu hình Facebook POS",
+      };
+      const payloadValue = channelConfig[channelKey];
+      const res = await fetch(withBranchParam("/api/admin/settings"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          upsert: true,
+          group: "MARKETING",
+          key: `marketing.${channelKey}`,
+          name: labels[channelKey],
+          value: JSON.stringify(payloadValue),
+          enabled: payloadValue.enabled,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || "Không thể lưu cấu hình kênh bán");
+      }
+      setNotice(`Đã lưu ${labels[channelKey]} thành công.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi lưu cấu hình kênh");
+    } finally {
+      setSavingConfig(false);
+    }
+  }
+
+  function applyQuickTemplate(tpl: ZnsQuickTemplate) {
+    setChannel("ZALO_ZNS");
+    setSegment(tpl.segment);
+    setName(tpl.name);
+    setTemplateContent(tpl.templateContent);
+    setCreateOpen(true);
+  }
 
   useEffect(() => {
     let active = true;
