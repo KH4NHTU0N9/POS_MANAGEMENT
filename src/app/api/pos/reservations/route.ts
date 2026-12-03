@@ -39,6 +39,8 @@ const CreateReservationSchema = z.object({
   customerPhone: z.string().trim().min(1, "Số điện thoại không được trống").max(30),
   customerId: z.string().uuid().nullable().optional(),
   guestCount: z.number().int().min(1).max(200).optional(),
+  adultsCount: z.number().int().min(0).max(200).optional(),
+  childrenCount: z.number().int().min(0).max(200).optional(),
   reservedAt: z.string().trim().min(1, "Thời gian đặt bàn là bắt buộc"),
   durationMinutes: z.number().int().min(15).max(720).optional(),
   tableId: z.string().uuid().nullable().optional(),
@@ -58,6 +60,8 @@ const UpdateReservationSchema = z.object({
   reservedAt: z.string().trim().min(1).optional(),
   durationMinutes: z.number().int().min(15).max(720).optional(),
   guestCount: z.number().int().min(1).max(200).optional(),
+  adultsCount: z.number().int().min(0).max(200).optional(),
+  childrenCount: z.number().int().min(0).max(200).optional(),
   status: z.nativeEnum(ReservationStatus).optional(),
   note: z.string().trim().max(500).nullable().optional(),
   preOrderItems: z.array(PreOrderItemInputSchema).max(100).nullable().optional(),
@@ -188,6 +192,8 @@ function serializeReservation(
     customerName: row.customerName,
     customerPhone: row.customerPhone,
     guestCount: row.guestCount,
+    adultsCount: row.adultsCount,
+    childrenCount: row.childrenCount,
     reservedAt: row.reservedAt.toISOString(),
     endsAt: endsAt.toISOString(),
     durationMinutes: row.durationMinutes,
@@ -499,7 +505,9 @@ export async function POST(request: Request) {
     const { branchId } = branchScope;
 
     const reservedAtDate = parseIsoDateStrict(body.reservedAt, "reservedAt");
-    const guestCount = body.guestCount ?? 2;
+    const adultsCount = body.adultsCount ?? body.guestCount ?? 2;
+    const childrenCount = body.childrenCount ?? 0;
+    const guestCount = body.guestCount ?? Math.max(1, adultsCount + childrenCount);
     const durationMinutes = body.durationMinutes ?? 120;
     const initialStatus = body.status ?? ReservationStatus.CONFIRMED;
     const depositAmount = Math.max(0, Math.round(body.depositAmount ?? 0));
@@ -562,6 +570,8 @@ export async function POST(request: Request) {
             customerName: body.customerName,
             customerPhone: body.customerPhone,
             guestCount,
+            adultsCount,
+            childrenCount,
             reservedAt: reservedAtDate,
             durationMinutes,
             tableId: body.tableId ?? null,
@@ -829,7 +839,19 @@ export async function PATCH(request: Request) {
             ...(body.tableId !== undefined ? { tableId: body.tableId } : {}),
             ...(parsedReservedAt !== undefined ? { reservedAt: parsedReservedAt } : {}),
             ...(body.durationMinutes !== undefined ? { durationMinutes: body.durationMinutes } : {}),
-            ...(body.guestCount !== undefined ? { guestCount: body.guestCount } : {}),
+            ...(body.adultsCount !== undefined ? { adultsCount: body.adultsCount } : {}),
+            ...(body.childrenCount !== undefined ? { childrenCount: body.childrenCount } : {}),
+            ...(body.guestCount !== undefined
+              ? { guestCount: body.guestCount }
+              : body.adultsCount !== undefined || body.childrenCount !== undefined
+                ? {
+                    guestCount: Math.max(
+                      1,
+                      (body.adultsCount ?? existing.adultsCount) +
+                        (body.childrenCount ?? existing.childrenCount),
+                    ),
+                  }
+                : {}),
             ...(body.status !== undefined ? { status: body.status } : {}),
             ...(body.note !== undefined ? { note: body.note } : {}),
             ...(body.preOrderItems !== undefined
