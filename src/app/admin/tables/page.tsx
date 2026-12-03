@@ -1192,10 +1192,83 @@ export default function AdminTablesPage() {
           <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white p-0.5">
             <button
               type="button"
-              onClick={() => void handleRefresh()}
-              className="rounded-md bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800"
+              onClick={() => setViewMode("list")}
+              title="Dạng danh sách"
+              className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-bold ${
+                viewMode === "list" ? "bg-[#0066cc] text-white" : "text-slate-600"
+              }`}
             >
-              Thử lại
+              <List size={13} /> Danh sách
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              title="Dạng lưới"
+              className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-bold ${
+                viewMode === "grid" ? "bg-[#0066cc] text-white" : "text-slate-600"
+              }`}
+            >
+              <LayoutGrid size={13} /> Thẻ
+            </button>
+          </div>
+        }
+        columns={tableColumns}
+        rows={filtered}
+        rowKey={(t) => t.id}
+        loading={loading}
+        emptyMessage="Không có bàn phù hợp bộ lọc."
+        onRowClick={(t) => setSelectedTable(t)}
+        renderActions={(table) => (
+          <div
+            className="flex items-center justify-end gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setCopiedUrl(false);
+                setStandeeTable(table);
+              }}
+              title="In mã QR tại bàn"
+              className="inline-flex h-7 items-center gap-1 rounded bg-blue-50 px-2 text-[11px] font-bold text-[#0066cc] hover:bg-blue-100"
+            >
+              <Printer size={12} /> QR
+            </button>
+            <button
+              type="button"
+              disabled={rotatingId === table.id}
+              onClick={() => void handleRotateQr(table)}
+              title="Đổi mã QR mới (vô hiệu hóa mã cũ)"
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:border-amber-300 hover:text-amber-800 disabled:opacity-50"
+            >
+              {rotatingId === table.id ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : (
+                <KeyRound size={12} />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing({ ...table });
+                setEditCapacity(String(table.capacity));
+                setEditError(null);
+              }}
+              title="Cập nhật bàn"
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+            >
+              <Pencil size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setDeletingTable(table);
+              }}
+              title="Xóa bàn"
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+            >
+              <Trash2 size={12} />
             </button>
           </div>
         )}
