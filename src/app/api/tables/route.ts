@@ -52,7 +52,7 @@ export async function GET(request: Request) {
         ...(status ? { status } : {}),
         ...(qrToken ? { qrToken } : {}),
       },
-      orderBy: { name: "asc" },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       take: 200,
     });
 
