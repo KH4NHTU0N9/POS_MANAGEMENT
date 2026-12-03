@@ -1515,7 +1515,7 @@ export default function AdminTablesPage() {
             </div>
           </form>
         </div>
-      </div>
+      )}
 
       {standeeTable && (
         <div
