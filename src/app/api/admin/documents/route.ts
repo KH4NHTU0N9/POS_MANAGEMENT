@@ -1541,7 +1541,8 @@ export async function PATCH(request: Request) {
               if (
                 stockResult.applied &&
                 (updatedConsumptionType === DocumentType.WASTE ||
-                  updatedConsumptionType === DocumentType.INTERNAL_USE)
+                  updatedConsumptionType === DocumentType.INTERNAL_USE ||
+                  updatedConsumptionType === DocumentType.PRODUCTION)
               ) {
                 const consumedTotal = roundMoney(
                   (stockResult.consumedLines ?? []).reduce(
