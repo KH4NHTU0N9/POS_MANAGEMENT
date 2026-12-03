@@ -271,3 +271,76 @@ export default function AdminEMenuPage() {
                 )}
               </div>
 
+              <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    Bắt buộc Thu ngân / Phục vụ xác nhận đơn khách đặt qua QR
+                  </div>
+                  <p className="mt-1 text-[11px] font-medium text-slate-600">
+                    Khi bật: đơn từ khách quét QR tại bàn sẽ hiện chuông chờ duyệt trên POS & Waiter App trước khi in phiếu Bếp/Bar (chống spam/nhầm bàn). Khi tắt: đơn đẩy thẳng xuống màn hình KDS.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={requireStaffApproval}
+                  disabled={!isAdmin}
+                  onChange={(e) => setRequireStaffApproval(e.target.checked)}
+                  className="mt-1 h-4 w-4 accent-[#0066cc] disabled:cursor-not-allowed"
+                />
+              </label>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <BellRing size={15} className="text-[#0066cc]" />
+                    <span className="text-xs font-bold text-slate-800">
+                      Hiện nút Gọi nhân viên
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.allowCallWaiter}
+                    onChange={(e) =>
+                      setConfig((c) => ({ ...c, allowCallWaiter: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[#0066cc]"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={15} className="text-emerald-600" />
+                    <span className="text-xs font-bold text-slate-800">
+                      Hiện nút Yêu cầu thanh toán
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.allowCallBill}
+                    onChange={(e) =>
+                      setConfig((c) => ({ ...c, allowCallBill: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[#0066cc]"
+                  />
+                </label>
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                <Smartphone size={17} className="text-[#0066cc]" />
+                <h2 className="text-sm font-black text-slate-900">
+                  2. Giao diện thực đơn điện tử (Storefront & QR Table)
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Tiêu đề Banner E-Menu
+                  </label>
+                  <input
+                    value={config.bannerTitle}
+                    onChange={(e) =>
+                      setConfig((c) => ({ ...c, bannerTitle: e.target.value }))
+                    }
