@@ -345,6 +345,114 @@ export function PosTopBar({
             <span>KDS</span>
           </Link>
 
+          {/* Menu Drawer Trigger (6 KiotViet POS Tools + Quick Links) */}
+          {onOpenDrawerModal && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDrawerMenuOpen((v) => !v)}
+                aria-label="Mở rộng nghiệp vụ thu ngân"
+                title="Mở rộng nghiệp vụ & Cài đặt POS"
+                className="flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 transition whitespace-nowrap"
+              >
+                <Menu size={14} />
+                <span className="hidden md:inline">Mở rộng</span>
+              </button>
+              {drawerMenuOpen && (
+                <div
+                  className="fixed inset-0 z-50"
+                  onClick={() => setDrawerMenuOpen(false)}
+                >
+                  <div
+                    className="absolute right-3 top-12 w-64 rounded-xl border border-slate-200 bg-white p-1.5 text-xs font-bold text-slate-800 shadow-2xl"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerMenuOpen(false);
+                        onOpenDrawerModal("receipt_voucher");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <Wallet size={14} /> Lập phiếu thu / chi két
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerMenuOpen(false);
+                        onOpenDrawerModal("return_invoice");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <RotateCcw size={14} /> Chọn hóa đơn trả hàng
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerMenuOpen(false);
+                        onOpenDrawerModal("price_book");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <Tag size={14} /> Thiết lập bảng giá
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerMenuOpen(false);
+                        onOpenDrawerModal("available_dishes");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <UtensilsCrossed size={14} /> Món có sẵn & Đang làm
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <Link
+                      href="/reception"
+                      onClick={() => setDrawerMenuOpen(false)}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <CalendarClock size={14} /> Màn hình Lễ tân
+                    </Link>
+                    {onOpenReservations && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawerMenuOpen(false);
+                          onOpenReservations();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                      >
+                        <CalendarClock size={14} /> Ngăn kéo Đặt bàn hôm nay
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerMenuOpen(false);
+                        onOpenDrawerModal("general_settings");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <Settings size={14} /> Cài đặt hiển thị POS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerMenuOpen(false);
+                        onOpenDrawerModal("change_password");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50 hover:text-[#0066cc]"
+                    >
+                      <KeyRound size={14} /> Đổi mật khẩu
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Shortcut Help (?) */}
           {onOpenShortcutHelp && (
             <button
