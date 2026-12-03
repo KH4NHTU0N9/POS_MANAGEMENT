@@ -775,7 +775,12 @@ export default function StocktakesPage() {
                           })()}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-slate-600">
-                          {doc.createdDate}
+                          <div>{doc.createdDate}</div>
+                          {doc.rawStatus === "COMPLETED" && (
+                            <div className="text-[10px] font-bold text-emerald-700">
+                              Cân bằng: {doc.createdDate}
+                            </div>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
                           <span
