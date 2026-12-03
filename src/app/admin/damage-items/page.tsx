@@ -300,3 +300,85 @@ export default function AdminDamageItemsPage() {
     ],
     [],
   );
+
+  const totalWasteValue = filtered
+    .filter((d) => d.rawStatus === "COMPLETED")
+    .reduce((s, d) => s + d.totalAmount, 0);
+
+  return (
+    <AppShell
+      title="Phiếu Xuất hủy"
+      subtitle="Quản lý xuất hủy hàng hư hỏng, quá hạn sử dụng FEFO và hạch toán chi phí khác (TK 811 / Có TK 152)."
+    >
+      <KiotWorkspaceLayout<WasteDoc>
+        storageKey="admin_damage_items"
+        defaultDensity="compact"
+        summaryStrip={
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
+            <span>
+              <span className="text-slate-500">Tổng số phiếu:</span>{" "}
+              <strong className="text-slate-900">{filtered.length}</strong>
+            </span>
+            <span>
+              <span className="text-slate-500">Đã xuất hủy (TK 811):</span>{" "}
+              <strong className="text-rose-700">{formatVnd(totalWasteValue)}</strong>
+            </span>
+          </div>
+        }
+        alerts={
+          <>
+            {error && (
+              <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800">
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle size={15} /> {error}
+                </span>
+                <button type="button" onClick={() => setError(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 size={15} /> {notice}
+                </span>
+                <button type="button" onClick={() => setNotice(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+          </>
+        }
+        filters={
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái</label>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              >
+                <option value="ALL">Tất cả trạng thái</option>
+                <option value="DRAFT">Phiếu tạm</option>
+                <option value="COMPLETED">Hoàn thành</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Khoảng ngày</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                />
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-slate-200 px-1.5 text-[11px]"
+                />
+              </div>
+            </div>
+          </div>
+        }
