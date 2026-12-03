@@ -344,3 +344,77 @@ export default function AdminEMenuPage() {
                     onChange={(e) =>
                       setConfig((c) => ({ ...c, bannerTitle: e.target.value }))
                     }
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600">
+                      Màu chủ đạo
+                    </label>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={config.themeColor}
+                        onChange={(e) =>
+                          setConfig((c) => ({ ...c, themeColor: e.target.value }))
+                        }
+                        className="h-9 w-11 cursor-pointer rounded border border-slate-300 p-0.5"
+                      />
+                      <input
+                        value={config.themeColor}
+                        onChange={(e) =>
+                          setConfig((c) => ({ ...c, themeColor: e.target.value }))
+                        }
+                        className="h-9 w-full rounded-lg border border-slate-300 px-2 font-mono text-xs font-bold text-slate-800"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600">
+                      Kiểu thẻ món
+                    </label>
+                    <select
+                      value={config.layoutMode}
+                      onChange={(e) =>
+                        setConfig((c) => ({
+                          ...c,
+                          layoutMode: e.target.value as EMenuConfig["layoutMode"],
+                        }))
+                      }
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900"
+                    >
+                      <option value="AUTO_COMPACT">Tự động gọn khi không ảnh</option>
+                      <option value="GRID">Lưới 2 cột</option>
+                      <option value="LIST">Danh sách ngang</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3">
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Lời chào trên đầu thực đơn
+                </label>
+                <textarea
+                  rows={2}
+                  value={config.welcomeText}
+                  onChange={(e) =>
+                    setConfig((c) => ({ ...c, welcomeText: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-xs font-medium text-slate-800 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+
+              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <label className="flex cursor-pointer items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <Wifi size={15} className="text-[#0066cc]" />
+                    Hiển thị thông tin Wi-Fi miễn phí cho khách ngay trên trang QR bàn
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={config.showWifiInfo}
+                    onChange={(e) =>
+                      setConfig((c) => ({ ...c, showWifiInfo: e.target.checked }))
+                    }
