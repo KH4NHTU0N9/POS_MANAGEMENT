@@ -6,27 +6,21 @@ import { useAdminBranch } from "@/components/AdminBranchContext";
 import {
   AlertCircle,
   Banknote,
-  Building2,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Download,
   Loader2,
   Mail,
   Pencil,
   Phone,
-  Plus,
   Receipt,
-  RefreshCw,
   Save,
-  Search,
   Trash2,
-  Upload,
-  Wallet,
   X,
 } from "lucide-react";
 import { buildCsv } from "@/lib/csv";
 import { ImportExcelModal } from "@/components/admin/ImportExcelModal";
+import {
+  KiotWorkspaceLayout,
+  type KiotColumnDef,
+} from "@/components/admin/KiotWorkspaceLayout";
 import {
   downloadWorkbookBuffer,
   exportWorkbookBuffer,
@@ -136,7 +130,8 @@ export default function AdminSuppliersPage() {
 
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<SupplierFilterMode>("ALL");
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [scopeFilter, setScopeFilter] = useState<"ALL" | "HQ" | "BRANCH">("ALL");
+  const [selectedSupplier, setSelectedSupplier] = useState<SupplierDto | null>(null);
 
   // Create / Edit Supplier modal
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
@@ -406,11 +401,9 @@ export default function AdminSuppliersPage() {
       const data = (await res.json()) as {
         cashEntry?: { code?: string };
       };
-      const paidSupplierId = payTarget.id;
       const paidSupplierName = payTarget.name;
       setPayTarget(null);
       await reloadSuppliers();
-      setExpandedIds((prev) => ({ ...prev, [paidSupplierId]: true }));
       setNotice(
         `Đã thanh toán ${formatVnd(amountNum)} cho NCC "${paidSupplierName}"${
           data.cashEntry?.code ? ` · Phiếu chi ${data.cashEntry.code}` : ""
@@ -561,6 +554,105 @@ export default function AdminSuppliersPage() {
     const parsed = toNumber(payAmount, 0);
     return Math.max(0, Number((payTarget.debt - parsed).toFixed(2)));
   }, [payTarget, payAmount]);
+
+  const displayedSuppliers = useMemo(() => {
+    if (scopeFilter === "ALL") return filteredSuppliers;
+    return filteredSuppliers.filter((s) =>
+      scopeFilter === "HQ" ? s.branchId === null : s.branchId !== null,
+    );
+  }, [filteredSuppliers, scopeFilter]);
+
+  const supplierColumns: KiotColumnDef<SupplierDto>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã NCC",
+        hideable: false,
+        render: (s) => (
+          <div>
+            <div className="font-mono text-xs font-black text-slate-900">{s.code}</div>
+            {s.branchId === null && (
+              <span className="mt-0.5 inline-block rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                Toàn hệ thống
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "name",
+        label: "Tên nhà cung cấp",
+        hideable: false,
+        render: (s) => (
+          <div>
+            <div className="font-bold text-slate-900">{s.name}</div>
+            {s.address && (
+              <div className="text-[11px] font-medium text-slate-500 line-clamp-1">{s.address}</div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "contact",
+        label: "SĐT / Email",
+        render: (s) => (
+          <div className="text-xs">
+            {s.phone ? (
+              <div className="flex items-center gap-1 font-semibold text-slate-700">
+                <Phone size={11} className="text-slate-400" />
+                <span className="tabular-nums">{s.phone}</span>
+              </div>
+            ) : null}
+            {s.email ? (
+              <div className="mt-0.5 flex items-center gap-1 font-medium text-slate-500">
+                <Mail size={11} className="text-slate-400" />
+                <span>{s.email}</span>
+              </div>
+            ) : null}
+            {!s.phone && !s.email && <span className="text-slate-400">—</span>}
+          </div>
+        ),
+      },
+      {
+        key: "totalPurchased",
+        label: "Tổng nhập",
+        align: "right",
+        render: (s) => (
+          <span className="font-bold tabular-nums text-slate-800">
+            {formatVnd(s.totalPurchased)}
+          </span>
+        ),
+      },
+      {
+        key: "debt",
+        label: "Nợ cần trả",
+        align: "right",
+        render: (s) => (
+          <span
+            className={`inline-block rounded-md px-2 py-0.5 font-black tabular-nums ${
+              s.debt > 0 ? "bg-rose-100 text-rose-800" : "font-semibold text-slate-500"
+            }`}
+          >
+            {formatVnd(s.debt)}
+          </span>
+        ),
+      },
+      {
+        key: "isActive",
+        label: "Trạng thái",
+        render: (s) => (
+          <span
+            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold ${
+              s.isActive ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"
+            }`}
+          >
+            {s.isActive ? "Đang hoạt động" : "Ngừng giao dịch"}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
 
   return (
     <AppShell
