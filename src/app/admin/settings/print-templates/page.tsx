@@ -340,3 +340,68 @@ export default function PrintTemplatesPage() {
                   ? "w-56"
                   : activeTemplate.paperSize === "K80"
                     ? "w-72"
+                    : "w-full"
+              }`}
+            >
+              <div className="text-center border-b border-dashed border-slate-400 pb-2">
+                <div className="text-xs font-black uppercase">{activeTemplate.storeTitle}</div>
+                <div className="text-[10px] text-slate-600">{activeTemplate.headerNote}</div>
+              </div>
+              <div className="space-y-0.5 text-[10px]">
+                <div className="flex justify-between">
+                  <span>Số phiếu: #HD-00128</span>
+                  <span>Bàn T01</span>
+                </div>
+                {activeTemplate.showCashierName && <div>Nhân viên: Thu ngân Minh</div>}
+                {activeTemplate.showCustomerInfo && <div>Khách hàng: Nguyễn Minh Anh</div>}
+              </div>
+              <div className="border-y border-dashed border-slate-400 py-1.5 space-y-1 text-[10px]">
+                <div className="flex justify-between">
+                  <span>Cà phê sữa x2</span>
+                  <span>70.000 đ</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Trà đào cam sả x1</span>
+                  <span>42.000 đ</span>
+                </div>
+              </div>
+              <div className="flex justify-between text-xs font-black">
+                <span>TỔNG CỘNG</span>
+                <span>112.000 đ</span>
+              </div>
+              {activeTemplate.showQrPayment && (
+                <div className="my-2 border border-dashed border-slate-300 py-3 text-center text-[10px] text-slate-500">
+                  [MÃ VIETQR ĐỘNG THANH TOÁN]
+                </div>
+              )}
+              <div className="border-t border-dashed border-slate-400 pt-2 text-center text-[10px] text-slate-600">
+                {activeTemplate.footerNote}
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      {createOpen && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleCreateTemplate}
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl space-y-3"
+          >
+            <h3 className="text-base font-bold text-slate-900">Tạo mẫu in mới</h3>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Tên mẫu in *</label>
+              <input
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="VD: Hóa đơn K80 - Khổ lớn"
+                className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Nhóm</label>
+                <select
+                  value={newGroup}
+                  onChange={(e) => setNewGroup(e.target.value as PrintTemplateGroup)}
