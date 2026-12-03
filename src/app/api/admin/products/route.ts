@@ -139,7 +139,13 @@ const PatchSingleSchema = z.object({
   variants: z.array(VariantInputSchema).max(50).optional(),
 });
 
+const PatchCreateCategorySchema = z.object({
+  action: z.literal("create_category"),
+  name: z.string().trim().min(1, "Tên nhóm hàng không được trống").max(80),
+});
+
 const PatchProductSchema = z.union([
+  PatchCreateCategorySchema,
   PatchAddVariantSchema,
   PatchUpdateVariantSchema,
   PatchDeleteVariantSchema,
@@ -720,6 +726,17 @@ export async function PATCH(request: Request) {
   const body = parsed.data;
 
   try {
+    // Mode 0: Create or upsert Category
+    if ("action" in body && body.action === "create_category") {
+      const category = await prisma.category.upsert({
+        where: { name: body.name.trim() },
+        update: {},
+        create: { name: body.name.trim() },
+        select: { id: true, name: true },
+      });
+      return Response.json({ ok: true, category });
+    }
+
     // Mode 1: Add a new ProductVariant under an existing Product
     if ("action" in body && body.action === "add_variant") {
       const targetPriceBookBranchId = body.branchId ?? auth.branchId ?? null;
