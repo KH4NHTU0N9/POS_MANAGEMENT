@@ -66,3 +66,72 @@ const DEFAULT_GATEWAYS: GatewayItem[] = [
   { id: "card", name: "Thẻ Visa / Mastercard / Apple Pay", enabled: true, merchantId: "POS-TERMINAL", feePct: 1.8 },
 ];
 
+export default function AdminPaymentPage() {
+  const { withBranchParam } = useAdminBranch();
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [vietQr, setVietQr] = useState<VietQrConfig>(DEFAULT_VIETQR);
+  const [gateways, setGateways] = useState<GatewayItem[]>(DEFAULT_GATEWAYS);
+  const [testAmount, setTestAmount] = useState(125000);
+
+  const loadConfig = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(withBranchParam("/api/admin/settings?pageSize=200"), {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Không thể tải cấu hình thanh toán (${res.status})`);
+      }
+      const data = (await res.json()) as {
+        rows?: Array<{ key: string; value: string }>;
+      };
+      const rows = Array.isArray(data.rows) ? data.rows : [];
+      const qrRow = rows.find((r) => r.key === "payment.vietqr_config");
+      if (qrRow?.value) {
+        try {
+          setVietQr({ ...DEFAULT_VIETQR, ...(JSON.parse(qrRow.value) as Partial<VietQrConfig>) });
+        } catch {
+          setVietQr(DEFAULT_VIETQR);
+        }
+      }
+      const gwRow = rows.find((r) => r.key === "payment.gateways");
+      if (gwRow?.value) {
+        try {
+          const parsed = JSON.parse(gwRow.value) as GatewayItem[];
+          if (Array.isArray(parsed) && parsed.length > 0) setGateways(parsed);
+        } catch {
+          setGateways(DEFAULT_GATEWAYS);
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể tải cài đặt thanh toán.");
+    } finally {
+      setLoading(false);
+    }
+  }, [withBranchParam]);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      void loadConfig();
+    }, 0);
+    return () => clearTimeout(id);
+  }, [loadConfig]);
+
+  const previewUrl = useMemo(() => {
+    if (!vietQr.bankBin || !vietQr.accountNo) return null;
+    try {
+      return buildVietQrImageUrl({
+        bankBin: vietQr.bankBin,
+        accountNo: vietQr.accountNo,
+        accountName: vietQr.accountName,
+        amount: testAmount > 0 ? testAmount : undefined,
+        addInfo: `${vietQr.defaultNotePrefix || "HD"} TEST`,
+        template: vietQr.template,
+      });
