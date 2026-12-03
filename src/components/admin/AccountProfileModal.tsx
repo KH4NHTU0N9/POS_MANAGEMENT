@@ -201,3 +201,68 @@ export function AccountProfileModal({
                 {item.label}
               </button>
             );
+          })}
+        </div>
+
+        <div className="p-5 space-y-4">
+          {error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+              {error}
+            </div>
+          )}
+          {message && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+              {message}
+            </div>
+          )}
+
+          {tab === "profile" && (
+            <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Họ và tên</label>
+                <input
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#0066cc] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Email đăng nhập</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#0066cc] focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenTwoFa();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-[#0066cc]"
+                >
+                  <ShieldCheck size={14} />
+                  Cấu hình 2FA TOTP
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+                >
+                  {busy && <Loader2 size={14} className="animate-spin" />}
+                  Lưu hồ sơ
+                </button>
+              </div>
+            </form>
+          )}
+
+          {tab === "password" && (
+            <form onSubmit={(e) => void handleChangePassword(e)} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Mật khẩu hiện tại
+                </label>
