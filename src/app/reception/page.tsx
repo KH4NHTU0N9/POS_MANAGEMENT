@@ -699,3 +699,101 @@ export default function ReceptionPage() {
         </div>
       )}
 
+      {/* Main Split Content */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Sidebar: Waiting Assignment Queue & Filters */}
+        <aside className="hidden w-72 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+          <div className="border-b border-slate-100 p-3 space-y-2">
+            <div className="relative">
+              <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm khách, SĐT, mã ĐB..."
+                className="h-8 w-full rounded-lg border border-slate-300 pl-8 pr-2 text-xs font-semibold outline-none focus:border-[#0066cc]"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { k: "ALL", label: "Tất cả" },
+                  { k: "PENDING", label: "Chờ XN" },
+                  { k: "CONFIRMED", label: "Đã XN" },
+                  { k: "SEATED", label: "Đã nhận" },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.k}
+                  type="button"
+                  onClick={() => setStatusFilter(s.k)}
+                  className={`rounded-md px-2 py-1 text-[11px] font-bold ${
+                    statusFilter === s.k
+                      ? "bg-[#0066cc] text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="border-b border-slate-100 px-3 py-2 flex items-center justify-between">
+            <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+              Chờ xếp bàn ({unassignedReservations.length})
+            </span>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-2">
+            {unassignedReservations.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-[11px] font-semibold text-slate-500">
+                Tất cả khách đặt trong ngày đã được xếp bàn.
+              </div>
+            ) : (
+              unassignedReservations.map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setDetailRes(r)}
+                      className="font-black text-slate-900 hover:text-[#0066cc]"
+                    >
+                      {r.customerName}
+                    </button>
+                    <span className="font-mono text-[11px] font-bold text-amber-800">
+                      {formatHm(r.reservedAt)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600">
+                    <span>{r.customerPhone}</span>
+                    <span className="font-bold">
+                      {r.guestCount} khách
+                      {r.adultsCount !== undefined ? ` (${r.adultsCount}L/${r.childrenCount ?? 0}E)` : ""}
+                    </span>
+                  </div>
+                  <select
+                    aria-label={`Xếp bàn nhanh cho ${r.customerName}`}
+                    value=""
+                    disabled={busyId === r.id}
+                    onChange={(e) => {
+                      if (e.target.value) void handleAssignTable(r.id, e.target.value);
+                    }}
+                    className="h-7 w-full rounded border border-amber-300 bg-white px-2 text-[11px] font-bold text-slate-800"
+                  >
+                    <option value="">+ Xếp bàn ngay...</option>
+                    {tables.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.group} · {t.capacity} chỗ)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))
+            )}
+          </div>
+        </aside>
+
