@@ -285,3 +285,68 @@ export default function AdminOrdersPage() {
             )}
           </>
         }
+        filters={
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Nguồn đơn đặt</label>
+              <select
+                value={channelFilter}
+                onChange={(e) =>
+                  setChannelFilter(e.target.value as "ALL" | "DELIVERY" | "TAKE_AWAY" | "PRE_ORDER")
+                }
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              >
+                <option value="ALL">Tất cả kênh đặt</option>
+                <option value="DELIVERY">Giao hàng (Delivery)</option>
+                <option value="TAKE_AWAY">Mang đi (Take-away)</option>
+                <option value="PRE_ORDER">Đặt bàn kèm món</option>
+              </select>
+            </div>
+          </div>
+        }
+        activeFilterCount={channelFilter !== "ALL" ? 1 : 0}
+        onResetFilters={() => {
+          setChannelFilter("ALL");
+          setSearch("");
+        }}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Tìm mã đơn, tên khách, SĐT..."
+        onRefresh={() => {
+          setRefreshing(true);
+          void loadOrders().finally(() => setRefreshing(false));
+        }}
+        refreshing={refreshing}
+        extraActions={
+          <Link
+            href="/pos"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+          >
+            <ClipboardList size={14} /> Nhận đơn tại POS
+          </Link>
+        }
+        onExportCsv={() => {
+          const csv = buildCsv(
+            ["Mã đơn", "Ngày", "Khách hàng", "SĐT", "Kênh", "Giá trị", "Trạng thái"],
+            filtered.map((r) => [
+              r.code,
+              r.createdDate,
+              r.customer,
+              r.customerPhone,
+              r.channel,
+              r.totalAmount,
+              r.status,
+            ]),
+          );
+          const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `don-dat-hang-${getVnDateKey()}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        }}
+        columns={columns}
+        rows={filtered}
+        rowKey={(r) => `${r.source}-${r.id}`}
+        loading={loading}
