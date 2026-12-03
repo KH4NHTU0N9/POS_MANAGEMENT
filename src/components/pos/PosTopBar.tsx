@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   BarChart3,
@@ -15,13 +16,20 @@ import {
   HelpCircle,
   KeyRound,
   LogOut,
+  Menu,
   Monitor,
   ReceiptText,
+  RotateCcw,
+  Settings,
   Table2,
+  Tag,
   Truck,
+  UtensilsCrossed,
+  Wallet,
   Wifi,
   X,
 } from "lucide-react";
+import type { PosDrawerModalKind } from "./PosMenuDrawerModal";
 import {
   formatQty,
   type DraftSale,
@@ -59,6 +67,7 @@ type PosTopBarProps = {
   offlineQueueCount: number;
   onOpenOfflineDrawer: () => void;
   onOpenShortcutHelp?: () => void;
+  onOpenDrawerModal?: (kind: PosDrawerModalKind) => void;
   onOpenStaffSwitch: () => void;
   onLogout: () => void;
   loggingOut?: boolean;
@@ -103,10 +112,21 @@ export function PosTopBar({
   offlineQueueCount,
   onOpenOfflineDrawer,
   onOpenShortcutHelp,
+  onOpenDrawerModal,
   onOpenStaffSwitch,
   onLogout,
   loggingOut = false,
 }: PosTopBarProps) {
+  const [drawerMenuOpen, setDrawerMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!drawerMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerMenuOpen]);
   const isAdmin = authUser?.role === "ADMIN";
   const hasAdminLink =
     authUser?.role === "ADMIN" ||
@@ -297,18 +317,16 @@ export function PosTopBar({
             )}
           </button>
 
-          {/* Quick Navigation Links: Lễ tân (/admin/reservations), Phục vụ (/waiter), KDS (/kds) */}
-          {hasAdminLink && (
-            <Link
-              href="/admin/reservations"
-              prefetch={false}
-              title="Quản lý đặt bàn Lễ tân"
-              className="hidden 2xl:flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 whitespace-nowrap"
-            >
-              <CalendarClock size={14} />
-              <span>Lễ tân</span>
-            </Link>
-          )}
+          {/* Quick Navigation Links: Lễ tân (/reception), Phục vụ (/waiter), KDS (/kds) */}
+          <Link
+            href="/reception"
+            prefetch={false}
+            title="Màn hình Lễ tân Đặt bàn (/reception)"
+            className="hidden 2xl:flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2 text-[11px] font-bold text-white hover:bg-white/25 whitespace-nowrap"
+          >
+            <CalendarClock size={14} />
+            <span>Lễ tân</span>
+          </Link>
           <Link
             href="/waiter"
             prefetch={false}
