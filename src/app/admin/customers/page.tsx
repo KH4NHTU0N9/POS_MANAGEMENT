@@ -1231,19 +1231,109 @@ export default function CustomersPage() {
               </button>
               <button
                 type="button"
-                disabled={page >= totalPages || loading || refreshing}
                 onClick={() => {
-                  if (!isTierFiltered) setRefreshing(true);
-                  setPage((p) => Math.min(totalPages, p + 1));
+                  setDeleteError(null);
+                  setDeletingRow(row);
                 }}
-                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                title="Xóa"
+                aria-label={`Xóa ${row.name}`}
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
               >
-                Sau
-                <ChevronRight size={14} />
+                <Trash2 size={13} />
               </button>
             </div>
-          </div>
-        </div>
+          )}
+          pagination={{
+            page,
+            totalPages,
+            total: effectiveTotal,
+            onPageChange: (next) => {
+              if (!isTierFiltered) setRefreshing(true);
+              setPage(next);
+            },
+          }}
+          detailItem={selectedCustomer}
+          onCloseDetail={() => setSelectedCustomer(null)}
+          detailTitle={selectedCustomer ? selectedCustomer.name : ""}
+          detailSubtitle={
+            selectedCustomer
+              ? `${selectedCustomer.code} · Hạng ${selectedCustomer.group} · ${selectedCustomer.phone || "Chưa có SĐT"}`
+              : ""
+          }
+          renderDetail={(row) => (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div>
+                  <div className="text-slate-500">Điểm tích lũy</div>
+                  <div className="font-black text-[#0066cc]">
+                    {row.points.toLocaleString("vi-VN")} điểm (&approx;{" "}
+                    {formatVnd(row.points * redeemRate)})
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Nợ cần thu hiện tại</div>
+                  <div className="font-black text-amber-700">{formatVnd(row.debt)}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Email / Sinh nhật</div>
+                  <div className="font-semibold text-slate-800">
+                    {row.email || "—"} · {row.birthday ? row.birthday.slice(0, 10) : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Hạn mức / Hạn trả</div>
+                  <div className="font-semibold text-slate-800">
+                    {row.creditLimit ? formatVnd(row.creditLimit) : "Không giới hạn"} ·{" "}
+                    {row.debtDueDate ? row.debtDueDate.slice(0, 10) : "—"}
+                  </div>
+                </div>
+                <div className="col-span-2">
+                  <div className="text-slate-500">Địa chỉ / MST</div>
+                  <div className="font-semibold text-slate-800">
+                    {row.address || "—"} {row.taxCode ? `· MST: ${row.taxCode}` : ""}
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl border border-purple-200 bg-purple-50/50 p-3 text-purple-900">
+                <div className="font-bold">Chính sách tích điểm chi nhánh áp dụng</div>
+                <div className="mt-1">
+                  Tích <b>1 điểm / {formatVnd(loyaltyConfig.earnVndPerPoint)}</b> · Đổi{" "}
+                  <b>1 điểm = {formatVnd(redeemRate)}</b> (tối đa {loyaltyConfig.maxRedeemPct}% hóa
+                  đơn)
+                </div>
+              </div>
+            </div>
+          )}
+          detailActions={(row) => (
+            <div className="flex flex-wrap gap-2">
+              {row.debt > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openSettle(row)}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white"
+                  >
+                    <HandCoins size={13} /> Thu nợ ngay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRemindingRow(row)}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-amber-100 px-3 text-xs font-bold text-amber-900"
+                  >
+                    <BellRing size={13} /> Nhắc nợ ZNS/SMS
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => openEdit(row)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+              >
+                <Pencil size={13} /> Cập nhật hồ sơ
+              </button>
+            </div>
+          )}
+        />
       </div>
 
       {modalMode && (
