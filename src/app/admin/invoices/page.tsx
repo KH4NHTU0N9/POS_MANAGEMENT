@@ -7,22 +7,21 @@ import {
   AlertTriangle,
   Calculator,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Download,
   ExternalLink,
   FileDigit,
   Loader2,
   PercentCircle,
   Printer,
   ReceiptText,
-  RefreshCw,
-  Search,
   Wallet,
   X,
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
+import {
+  KiotWorkspaceLayout,
+  type KiotColumnDef,
+} from "@/components/admin/KiotWorkspaceLayout";
 import { PrintBill, type BillItem } from "@/components/PrintBill";
 import { buildCsv } from "@/lib/csv";
 import { formatVnd, getVnDateKey, toNumber } from "@/lib/format";
@@ -143,8 +142,10 @@ export default function InvoicesPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"Tất cả" | InvoiceStatus>("Tất cả");
   const [methodFilter, setMethodFilter] = useState("ALL");
+  const [channelFilter, setChannelFilter] = useState("ALL");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [pageState, setPageState] = useState<{ scope: string; page: number }>({
     scope: "",
     page: 1,
@@ -511,6 +512,112 @@ export default function InvoicesPage() {
       enableAuditLog: true,
     };
   }, [printingInvoice]);
+
+  const displayedInvoices = useMemo(() => {
+    if (channelFilter === "ALL") return invoices;
+    return invoices.filter((inv) => inv.channel === channelFilter);
+  }, [channelFilter, invoices]);
+
+  const activeFilterCount =
+    (statusFilter !== "Tất cả" ? 1 : 0) +
+    (methodFilter !== "ALL" ? 1 : 0) +
+    (channelFilter !== "ALL" ? 1 : 0) +
+    (fromDate ? 1 : 0) +
+    (toDate ? 1 : 0);
+
+  const columns: KiotColumnDef<Invoice>[] = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Mã HĐ",
+        hideable: false,
+        render: (item) => (
+          <div>
+            <div className="font-mono text-xs font-bold text-[#0066cc]">{item.code}</div>
+            {item.tableName && (
+              <div className="text-[11px] font-medium text-slate-500">{item.tableName}</div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "createdDate",
+        label: "Thời gian",
+        render: (item) => <span className="text-slate-700">{item.createdDate || "—"}</span>,
+      },
+      {
+        key: "customer",
+        label: "Khách hàng",
+        render: (item) => (
+          <div>
+            <div className="font-bold text-slate-900">{item.customer}</div>
+            {item.customerPhone && (
+              <div className="text-[11px] font-medium text-slate-500">{item.customerPhone}</div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "channel",
+        label: "Kênh & TT",
+        render: (item) => (
+          <div>
+            <div className="font-semibold text-slate-800">{item.channel}</div>
+            <div className="text-[11px] text-slate-500">
+              {formatPaymentMethod(item.paymentMethod)}
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "total",
+        label: "Tổng cộng",
+        align: "right",
+        render: (item) => (
+          <div>
+            <div className="font-bold tabular-nums text-slate-900">{formatVnd(item.total)}</div>
+            {item.status === "Trả một phần" && item.debtAmount > 0 && (
+              <div className="text-[11px] font-bold text-amber-700">
+                Nợ {formatVnd(item.debtAmount)}
+              </div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "tax",
+        label: "Thuế VAT",
+        align: "right",
+        render: (item) => (
+          <span className="font-semibold tabular-nums text-[#0066cc]">{formatVnd(item.tax)}</span>
+        ),
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (item) => {
+          const paid = item.status === "Đã thanh toán";
+          const partial = item.status === "Trả một phần";
+          return (
+            <span
+              className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                paid
+                  ? "bg-emerald-100 text-emerald-800"
+                  : partial
+                    ? "bg-orange-100 text-orange-800"
+                    : item.status === "Chưa thanh toán"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-rose-100 text-rose-800"
+              }`}
+            >
+              {item.status}
+            </span>
+          );
+        },
+      },
+    ],
+    [],
+  );
 
   return (
     <AppShell
