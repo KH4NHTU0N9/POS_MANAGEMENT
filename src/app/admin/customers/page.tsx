@@ -1176,33 +1176,50 @@ export default function CustomersPage() {
                 Lọc nâng cao theo Email / Mã số thuế / Địa chỉ
               </label>
               <input
-                type="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Tìm mã khách, họ tên, số điện thoại, nhóm..."
-                aria-label="Tìm kiếm khách hàng"
-                className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
+                value={advAddress}
+                onChange={(e) => setAdvAddress(e.target.value)}
+                placeholder="VD: @gmail.com, MST 031..., Quận 1..."
+                className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
               />
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Filter size={16} className="text-slate-600" aria-hidden="true" />
-              {["Tất cả", ...STATUSES].map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setStatusFilter(opt)}
-                  className={`h-9 rounded-lg px-3 text-xs font-bold transition-colors ${
-                    statusFilter === opt
-                      ? "bg-[#0066cc] text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  {opt}
-                </button>
-              ))}
+          }
+          onRefresh={() => void handleRefresh()}
+          refreshing={refreshing}
+          onCreate={openCreate}
+          createLabel="Thêm khách hàng"
+          onImportExcel={() => setImportOpen(true)}
+          onExportExcel={() => void exportExcel()}
+          onExportCsv={exportCsv}
+          columns={customerColumns}
+          rows={displayedCustomerRows}
+          rowKey={(row) => row.id}
+          loading={loading}
+          emptyMessage="Chưa có khách hàng nào phù hợp."
+          onRowClick={(row) => setSelectedCustomer(row)}
+          renderActions={(row) => (
+            <div
+              className="flex items-center justify-end gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {row.debt > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openSettle(row)}
+                    className="inline-flex h-7 items-center gap-1 rounded bg-emerald-100 px-2 text-[11px] font-bold text-emerald-800 hover:bg-emerald-200"
+                  >
+                    <HandCoins size={12} /> Thu nợ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRemindingRow(row)}
+                    title="Nhắc nợ khách hàng"
+                    className="inline-flex h-7 items-center gap-1 rounded bg-amber-100 px-2 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
+                  >
+                    <BellRing size={12} />
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => setOnlyDebt((v) => !v)}
