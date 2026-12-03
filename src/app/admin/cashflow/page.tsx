@@ -859,71 +859,57 @@ export default function CashflowPage() {
                   }
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                 >
-                  <AlertCircle size={15} className="shrink-0" />
-                  <span>{formError}</span>
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="cash-code" className="block text-xs font-bold uppercase text-slate-700">
-                  Mã phiếu <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  id="cash-code"
-                  required
-                  value={draft.code}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, code: event.target.value }))}
-                  placeholder="VD: PT00045"
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label htmlFor="cash-type" className="block text-xs font-bold uppercase text-slate-700">
-                    Loại
-                  </label>
-                  <select
-                    id="cash-type"
-                    value={draft.type}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, type: event.target.value as CashType }))}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                  >
-                    <option value="Thu">Thu</option>
-                    <option value="Chi">Chi</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="cash-date" className="block text-xs font-bold uppercase text-slate-700">
-                    Ngày
-                  </label>
-                  <input
-                    id="cash-date"
-                    type="date"
-                    value={draft.createdDate}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, createdDate: event.target.value }))}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="cash-category" className="block text-xs font-bold uppercase text-slate-700">
-                  Khoản mục
-                </label>
-                <select
-                  id="cash-category"
-                  value={draft.category}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, category: event.target.value }))}
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                >
-                  {CATEGORIES.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
+                  <option value="Thu">Thu</option>
+                  <option value="Chi">Chi</option>
                 </select>
               </div>
+              <div>
+                <label htmlFor="cash-date" className="block font-bold uppercase text-slate-700">
+                  Ngày
+                </label>
+                <input
+                  id="cash-date"
+                  type="date"
+                  value={draft.createdDate}
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, createdDate: event.target.value }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="cash-category" className="block font-bold uppercase text-slate-700">
+                Khoản mục
+              </label>
+              <select
+                id="cash-category"
+                value={draft.category}
+                onChange={(event) => setDraft((prev) => ({ ...prev, category: event.target.value }))}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              >
+                {CATEGORIES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="cash-partner" className="block font-bold uppercase text-slate-700">
+                Đối tượng <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="cash-partner"
+                required
+                value={draft.partner}
+                onChange={(event) => setDraft((prev) => ({ ...prev, partner: event.target.value }))}
+                placeholder="VD: Ca sáng / Nhà cung cấp"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              />
+            </div>
 
               <div>
                 <label htmlFor="cash-partner" className="block text-xs font-bold uppercase text-slate-700">
