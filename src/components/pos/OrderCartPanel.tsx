@@ -369,7 +369,7 @@ export function OrderCartPanel({
         )}
 
         {/* Customer & Guest Count */}
-        <div className="grid grid-cols-[minmax(0,1fr)_72px] gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_32px_68px] gap-1.5">
           <div className="min-w-0">
             <div className="flex items-center rounded-lg border border-slate-300 bg-white px-2 h-8 focus-within:border-[#0066cc]">
               <UserRound size={13} className="shrink-0 text-slate-400" />
@@ -393,6 +393,18 @@ export function OrderCartPanel({
               )}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCustError(null);
+              setCustModalOpen(true);
+            }}
+            title="Thêm nhanh khách hàng mới"
+            aria-label="Thêm nhanh khách hàng mới"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-[#0066cc] hover:bg-blue-100 transition"
+          >
+            <UserPlus size={14} />
+          </button>
           <div className="flex items-center rounded-lg border border-slate-300 bg-white px-2 h-8">
             <Users size={13} className="shrink-0 text-slate-400" />
             <input
@@ -729,11 +741,20 @@ export function OrderCartPanel({
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-700">
                 Đã gửi bếp #{activeOrder.id.slice(0, 8).toUpperCase()}
               </div>
-              {activeOrder.qrApprovedAt === null && !activeOrder.userId && (
-                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800">
-                  Chờ duyệt QR
-                </span>
-              )}
+              <div className="flex items-center gap-1.5">
+                {activeOrder.qrApprovedAt === null && !activeOrder.userId && (
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800">
+                    Chờ duyệt QR
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setKitchenHistoryOpen(true)}
+                  className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-blue-50 hover:text-[#0066cc]"
+                >
+                  <History size={11} /> Lịch sử báo bếp
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -1079,6 +1100,8 @@ export function OrderCartPanel({
               <option value="PERCENT">%</option>
             </select>
             <input
+              ref={discountInputRef}
+              id="pos-discount-input"
               aria-label="Giảm giá hóa đơn"
               type="number"
               min={0}
