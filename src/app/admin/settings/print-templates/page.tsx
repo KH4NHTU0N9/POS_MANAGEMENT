@@ -134,3 +134,68 @@ export default function PrintTemplatesPage() {
     setCreateOpen(false);
     void handleSaveAll(nextList);
   }
+
+  return (
+    <AppShell
+      title="Quản lý mẫu in K80 / A4"
+      subtitle="Thiết lập nội dung đầu trang, chân trang và khổ giấy cho từng nhóm phiếu in"
+      right={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const reset = [...DEFAULT_PRINT_TEMPLATES];
+              setTemplates(reset);
+              setSelectedId(reset[0]!.id);
+              void handleSaveAll(reset);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <RotateCcw size={14} />
+            Khôi phục mặc định
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <Plus size={14} />
+            Tạo mẫu in
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSaveAll()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
+          >
+            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            Lưu mẫu in
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        {error && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700">
+            <Check size={14} />
+            {notice}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr_340px]">
+          {/* Left 4-group Template Tree */}
+          <aside className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
+              Cây mẫu in theo phân hệ
+            </div>
+            {loading ? (
+              <div className="py-8 text-center text-xs text-slate-500">Đang tải...</div>
+            ) : (
+              GROUP_ORDER.map((grp) => {
+                const items = templates.filter((t) => t.group === grp);
+                return (
