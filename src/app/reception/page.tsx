@@ -391,3 +391,105 @@ export default function ReceptionPage() {
       setError("Vui lòng nhập Tên khách hàng và Số điện thoại đặt bàn.");
       return;
     }
+    setSubmittingCreate(true);
+    setError(null);
+    try {
+      const reservedAt = new Date(`${bookingDate}T${bookingTime}:00+07:00`).toISOString();
+      const dep = Math.max(0, Number(depositAmount) || 0);
+      const totalGuests = Math.max(1, adultsCount + childrenCount);
+      const res = await fetch("/api/pos/reservations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+          customerId: selectedCustId,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          adultsCount,
+          childrenCount,
+          guestCount: totalGuests,
+          reservedAt,
+          durationMinutes,
+          tableId: selectedTableId || null,
+          depositAmount: dep,
+          depositMethod: dep > 0 ? depositMethod : null,
+          preOrderItems: preOrderCart.map((item) => ({
+            variantId: item.variantId,
+            qty: item.qty,
+          })),
+          note: bookingNote.trim() || null,
+          status: selectedTableId ? "CONFIRMED" : "PENDING",
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        reservation?: PosReservation;
+        error?: string;
+      };
+      if (!res.ok || !data.reservation) {
+        throw new Error(data.error || `Không thể tạo đặt bàn (${res.status})`);
+      }
+      setCreateOpen(false);
+      setNotice(`Đã tạo lịch đặt bàn ${data.reservation.code} cho ${data.reservation.customerName}.`);
+      if (andPrint) {
+        setPrintTicket(data.reservation);
+        window.setTimeout(() => window.print(), 200);
+      }
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi lưu đặt bàn.");
+    } finally {
+      setSubmittingCreate(false);
+    }
+  }
+
+  async function handleAssignTable(reservationId: string, tableId: string | null) {
+    setBusyId(reservationId);
+    setError(null);
+    try {
+      const res = await fetch("/api/pos/reservations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          id: reservationId,
+          tableId,
+          ...(tableId ? { status: "CONFIRMED" } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; reservation?: PosReservation };
+      if (!res.ok) throw new Error(data.error || "Không thể gán bàn.");
+      setNotice("Đã xếp bàn thành công.");
+      if (data.reservation && detailRes?.id === reservationId) setDetailRes(data.reservation);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi xếp bàn.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleUpdateStatus(
+    reservationId: string,
+    status: ReservationStatus,
+    refundDeposit = false,
+  ) {
+    setBusyId(reservationId);
+    setError(null);
+    try {
+      const res = await fetch("/api/pos/reservations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ id: reservationId, status, refundDeposit }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; reservation?: PosReservation };
+      if (!res.ok) throw new Error(data.error || "Không thể cập nhật trạng thái đặt bàn.");
+      setNotice(`Đã cập nhật trạng thái đặt bàn.`);
+      if (data.reservation && detailRes?.id === reservationId) setDetailRes(data.reservation);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi khi cập nhật trạng thái.");
+    } finally {
+      setBusyId(null);
+    }
