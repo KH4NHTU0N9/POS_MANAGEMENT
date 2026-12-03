@@ -406,3 +406,109 @@ export default function AdminStaffSettingsPage() {
                     type="number"
                     min={0}
                     value={newGraceMins}
+                    onChange={(e) => setNewGraceMins(Number(e.target.value))}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2 text-xs font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Phạt đi muộn (đ)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5000}
+                    value={newLatePenalty}
+                    onChange={(e) => setNewLatePenalty(Number(e.target.value))}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2 text-xs font-semibold"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase text-slate-600">
+                  Màu nhãn lịch
+                </span>
+                <input
+                  type="color"
+                  value={newColor}
+                  onChange={(e) => setNewColor(e.target.value)}
+                  className="h-8 w-14 cursor-pointer rounded border border-slate-300"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0066cc] text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-60"
+              >
+                {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                <span>Tạo ca làm việc</span>
+              </button>
+            </form>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-black text-slate-900">
+                  Danh sách ca mẫu đang áp dụng ({templates.length})
+                </h2>
+                <Link
+                  href="/admin/staff/schedule"
+                  className="text-xs font-bold text-[#0066cc] hover:underline"
+                >
+                  Phân ca tuần →
+                </Link>
+              </div>
+              {templates.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-200 p-8 text-center text-xs font-semibold text-slate-500">
+                  Chưa có mẫu ca làm việc nào. Tạo ca Sáng / Chiều / Tối ở form bên trái.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                      <tr>
+                        <th className="px-3 py-2">Tên ca</th>
+                        <th className="px-3 py-2">Khung giờ</th>
+                        <th className="px-3 py-2">Nghỉ / Công</th>
+                        <th className="px-3 py-2">Phạt đi muộn</th>
+                        <th className="px-3 py-2 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {templates.map((tpl) => (
+                        <tr key={tpl.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2.5 font-bold text-slate-900">
+                            <span
+                              className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
+                              style={{ backgroundColor: tpl.color || "#0066cc" }}
+                            />
+                            {tpl.name}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono font-semibold text-slate-700">
+                            {tpl.startTime} – {tpl.endTime}
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-600">
+                            {tpl.breakMinutes}p / {tpl.standardWorkUnits} công
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-700">
+                            Trễ &gt;{tpl.graceLateMinutes}p: {tpl.latePenaltyPerUnit.toLocaleString("vi-VN")}đ
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteTemplate(tpl.id, tpl.name)}
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                            >
+                              <Trash2 size={12} />
+                              <span>Ẩn ca</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
