@@ -1117,3 +1117,107 @@ export default function ReceptionPage() {
                     onClick={() =>
                       void handleUpdateStatus(detailRes.id, "CANCELLED", detailRes.depositAmount > 0)
                     }
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 font-bold text-rose-700"
+                  >
+                    <XCircle size={14} /> Hủy{detailRes.depositAmount > 0 ? " & Hoàn cọc" : ""}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setPrintTicket(detailRes);
+                  window.setTimeout(() => window.print(), 200);
+                }}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 font-bold text-slate-700"
+              >
+                <Printer size={14} /> In phiếu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Thêm mới đặt bàn (F1) */}
+      {createOpen && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submittingCreate) setCreateOpen(false);
+          }}
+        >
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#0066cc] px-5 py-3 text-white">
+              <div className="flex items-center gap-2 font-black text-sm">
+                <CalendarClock size={17} />
+                <span>Thêm mới đặt bàn (F1)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="rounded-lg p-1 text-white/80 hover:bg-white/15 hover:text-white"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 overflow-y-auto p-5 text-xs lg:grid-cols-2">
+              {/* Left Column: Customer + Time + Adults/Children */}
+              <div className="space-y-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-slate-800">1. Thông tin khách đặt</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickCust((s) => !s)}
+                      className="inline-flex items-center gap-1 font-bold text-[#0066cc] hover:underline"
+                    >
+                      <UserPlus size={13} /> {showQuickCust ? "Đóng form tạo KH" : "+ Tạo KH mới"}
+                    </button>
+                  </div>
+
+                  <input
+                    value={custSearch}
+                    onChange={(e) => setCustSearch(e.target.value)}
+                    placeholder="Tìm khách hàng có sẵn theo tên / SĐT..."
+                    className="h-8 w-full rounded-md border border-slate-300 bg-white px-2.5 font-semibold"
+                  />
+
+                  {custSearch.trim() && matchingCustomers.length > 0 && (
+                    <div className="max-h-28 overflow-y-auto rounded border border-slate-200 bg-white divide-y divide-slate-100">
+                      {matchingCustomers.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCustId(c.id);
+                            setCustomerName(c.name);
+                            setCustomerPhone(c.phone);
+                            setCustSearch("");
+                          }}
+                          className="flex w-full items-center justify-between px-2.5 py-1.5 text-left hover:bg-blue-50"
+                        >
+                          <span className="font-bold text-slate-900">{c.name}</span>
+                          <span className="font-mono text-[11px] text-slate-500">{c.phone}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="Tên khách hàng *"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2.5 font-bold"
+                    />
+                    <input
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="Số điện thoại *"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2.5 font-mono font-bold"
+                    />
+                  </div>
+
