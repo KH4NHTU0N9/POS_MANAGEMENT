@@ -68,3 +68,72 @@ export default function AdminOrdersPage() {
           createdDate: string;
         }>;
       };
+
+      const orderRows: CustomerOrderRow[] = (invData.invoices ?? [])
+        .filter((inv) => inv.channel === "DELIVERY" || inv.channel === "TAKE_AWAY" || inv.orderStatus === "PENDING")
+        .map((inv) => ({
+          id: inv.id,
+          source: "ORDER" as const,
+          code: inv.code,
+          createdDate: String(inv.createdDate ?? "").slice(0, 10),
+          customer: inv.customer || "Khách lẻ",
+          customerPhone: inv.customerPhone ?? "",
+          channel:
+            inv.channel === "DELIVERY"
+              ? "Giao hàng"
+              : inv.channel === "TAKE_AWAY"
+                ? "Mang đi"
+                : "Đặt tại bàn",
+          totalAmount: toNumber(inv.total, 0),
+          status: inv.status,
+          rawStatus: inv.orderStatus ?? inv.status,
+        }));
+
+      let preOrderRows: CustomerOrderRow[] = [];
+      if (resRes.ok) {
+        const resData = (await resRes.json()) as {
+          reservations?: Array<{
+            id: string;
+            code: string;
+            customerName: string;
+            customerPhone: string;
+            reservedAt: string;
+            depositAmount: number;
+            preOrderItems: Array<unknown>;
+            status: string;
+          }>;
+        };
+        preOrderRows = (resData.reservations ?? [])
+          .filter((r) => (r.preOrderItems?.length ?? 0) > 0 || r.status === "CONFIRMED" || r.status === "PENDING")
+          .map((r) => ({
+            id: r.id,
+            source: "PRE_ORDER" as const,
+            code: r.code,
+            createdDate: r.reservedAt.slice(0, 10),
+            customer: r.customerName,
+            customerPhone: r.customerPhone,
+            channel: "Đặt trước / Đặt bàn",
+            totalAmount: toNumber(r.depositAmount, 0),
+            status: r.status === "SEATED" ? "Đã nhận bàn" : r.status === "CANCELLED" ? "Đã hủy" : "Chờ nhận đơn",
+            rawStatus: r.status,
+          }));
+      }
+
+      setRows([...preOrderRows, ...orderRows]);
+    },
+    [withBranchParam],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+    void Promise.resolve().then(async () => {
+      if (!alive) return;
+      setLoading(true);
+      try {
+        await loadOrders(controller.signal);
+        if (alive) setError(null);
+      } catch (err) {
+        if (alive && !controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Lỗi tải đơn đặt hàng");
+        }
