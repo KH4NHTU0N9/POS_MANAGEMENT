@@ -9,8 +9,10 @@ import {
   Clock3,
   CopyPlus,
   Flame,
+  History,
   Home,
   Link2,
+  Loader2,
   Minus,
   MoreHorizontal,
   PauseCircle,
@@ -21,6 +23,7 @@ import {
   Square,
   Tag,
   Trash2,
+  UserPlus,
   UserRound,
   Users,
   X,
@@ -65,6 +68,9 @@ type OrderCartPanelProps = {
   timerBusyItemId?: string | null;
   liveNowMs?: number;
   customerSearchInputRef?: RefObject<HTMLInputElement | null>;
+  discountInputRef?: RefObject<HTMLInputElement | null>;
+  branchId?: string;
+  onCustomerCreated?: (customer: PosCustomer) => void;
   onSelectLineKey: (key: string | null) => void;
   onSelectOrderOnTable: (orderId: string) => void;
   onUpdateDraft: (next: Partial<DraftSale>) => void;
@@ -122,6 +128,9 @@ export function OrderCartPanel({
   timerBusyItemId = null,
   liveNowMs,
   customerSearchInputRef,
+  discountInputRef,
+  branchId,
+  onCustomerCreated,
   onSelectLineKey,
   onSelectOrderOnTable,
   onUpdateDraft,
@@ -142,9 +151,61 @@ export function OrderCartPanel({
 }: OrderCartPanelProps) {
   const [customerQuery, setCustomerQuery] = useState("");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [footerMoreOpen, setFooterMoreOpen] = useState(false);
+  const [kitchenHistoryOpen, setKitchenHistoryOpen] = useState(false);
+  const [custModalOpen, setCustModalOpen] = useState(false);
+  const [custTab, setCustTab] = useState<"INDIVIDUAL" | "BUSINESS">("INDIVIDUAL");
+  const [newCustName, setNewCustName] = useState("");
+  const [newCustPhone, setNewCustPhone] = useState("");
+  const [newCustTaxCode, setNewCustTaxCode] = useState("");
+  const [newCustAddress, setNewCustAddress] = useState("");
+  const [custError, setCustError] = useState<string | null>(null);
+  const [creatingCust, setCreatingCust] = useState(false);
   const [voidTargetItem, setVoidTargetItem] = useState<PosOrderItem | null>(null);
   const [selectedVoidReasonId, setSelectedVoidReasonId] = useState("");
   const [voidNote, setVoidNote] = useState("");
+
+  async function handleCreateQuickCustomer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newCustName.trim()) {
+      setCustError("Vui lòng nhập tên khách hàng.");
+      return;
+    }
+    setCreatingCust(true);
+    setCustError(null);
+    try {
+      const res = await fetch("/api/pos/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          branchId: branchId || undefined,
+          name: newCustName.trim(),
+          phone: newCustPhone.trim(),
+          customerType: custTab,
+          taxCode: custTab === "BUSINESS" ? newCustTaxCode.trim() || null : null,
+          address: newCustAddress.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Không thể tạo khách hàng (${res.status})`);
+      }
+      const data = (await res.json()) as { customer: PosCustomer };
+      onCustomerCreated?.(data.customer);
+      onUpdateDraft({ customerId: data.customer.id });
+      setCustModalOpen(false);
+      setNewCustName("");
+      setNewCustPhone("");
+      setNewCustTaxCode("");
+      setNewCustAddress("");
+      setCustomerQuery("");
+    } catch (err) {
+      setCustError(err instanceof Error ? err.message : "Lỗi tạo khách hàng.");
+    } finally {
+      setCreatingCust(false);
+    }
+  }
 
   const filteredCustomers = useMemo(() => {
     const q = customerQuery.trim().toLowerCase();
