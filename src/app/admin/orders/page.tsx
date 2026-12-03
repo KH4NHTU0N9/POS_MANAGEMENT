@@ -350,3 +350,57 @@ export default function AdminOrdersPage() {
         rows={filtered}
         rowKey={(r) => `${r.source}-${r.id}`}
         loading={loading}
+        emptyMessage="Chưa có đơn đặt hàng / đặt trước nào."
+        onRowClick={(r) => setSelectedRow(r)}
+        renderActions={(r) =>
+          r.source === "ORDER" && r.status !== "Đã thanh toán" && r.status !== "Đã hủy" ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void markOrderPaid(r);
+              }}
+              className="rounded bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+            >
+              Xác nhận thu
+            </button>
+          ) : (
+            <Link
+              href={r.source === "PRE_ORDER" ? "/reception" : "/admin/invoices"}
+              onClick={(e) => e.stopPropagation()}
+              className="text-[11px] font-bold text-[#0066cc] hover:underline"
+            >
+              Mở xử lý
+            </Link>
+          )
+        }
+        detailItem={selectedRow}
+        onCloseDetail={() => setSelectedRow(null)}
+        detailTitle={selectedRow ? `Đơn đặt ${selectedRow.code}` : ""}
+        detailSubtitle={selectedRow ? `${selectedRow.channel} · ${selectedRow.createdDate}` : ""}
+        renderDetail={(row) => (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+              <div>
+                <span className="text-slate-500">Khách hàng:</span>{" "}
+                <b>
+                  {row.customer} {row.customerPhone ? `(${row.customerPhone})` : ""}
+                </b>
+              </div>
+              <div>
+                <span className="text-slate-500">Kênh đặt:</span> <b>{row.channel}</b>
+              </div>
+              <div>
+                <span className="text-slate-500">Giá trị / Tiền cọc:</span>{" "}
+                <b className="text-[#0066cc]">{formatVnd(row.totalAmount)}</b>
+              </div>
+              <div>
+                <span className="text-slate-500">Trạng thái:</span> <b>{row.status}</b>
+              </div>
+            </div>
+          </div>
+        )}
+      />
+    </AppShell>
+  );
+}
