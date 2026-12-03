@@ -891,6 +891,7 @@ export async function GET(request: Request) {
         isoDow: dow,
         revenue: bucket?.revenue ?? 0,
         orders: bucket?.orders ?? 0,
+        guests: bucket?.guests ?? 0,
       });
     }
 
@@ -915,6 +916,7 @@ export async function GET(request: Request) {
         productId: row.productId,
         name: row.name,
         categoryName: row.categoryName,
+        productType: row.productType || "STANDARD",
         unit: row.unit,
         qty: Math.round(toNumber(row.qty, 0)),
         amount,
