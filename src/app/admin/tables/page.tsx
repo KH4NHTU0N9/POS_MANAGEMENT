@@ -5,27 +5,27 @@ import Link from "next/link";
 import {
   AlertCircle,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Copy,
-  Download,
   ExternalLink,
   KeyRound,
+  LayoutGrid,
+  List,
   Loader2,
   Pencil,
   Printer,
   QrCode,
-  RefreshCw,
   Save,
-  Search,
   Trash2,
-  Upload,
   Users,
   X,
 } from "lucide-react";
 import { useAdminBranch } from "@/components/AdminBranchContext";
 import { AppShell } from "@/components/AppShell";
 import { ImportExcelModal } from "@/components/admin/ImportExcelModal";
+import {
+  KiotWorkspaceLayout,
+  type KiotColumnDef,
+} from "@/components/admin/KiotWorkspaceLayout";
 import {
   downloadWorkbookBuffer,
   exportWorkbookBuffer,
@@ -463,6 +463,9 @@ export default function AdminTablesPage() {
   const [search, setSearch] = useState("");
   const [groupFilter, setGroupFilter] = useState("Tất cả");
   const [statusFilter, setStatusFilter] = useState<"Tất cả" | TableStatus>("Tất cả");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedTable, setSelectedTable] = useState<TableRecord | null>(null);
 
   const [draft, setDraft] = useState({
     name: "",
@@ -753,6 +756,7 @@ export default function AdminTablesPage() {
       setTables(result.tables);
       setTotal(result.total);
       setDraft({ name: "", qrToken: "", group: "Tầng 1", capacity: "4", note: "" });
+      setCreateOpen(false);
       setNotice(`Đã tạo bàn "${name}" với mã QR bảo mật 128-bit`);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
@@ -1005,6 +1009,86 @@ export default function AdminTablesPage() {
       }
     }, 200);
   }
+
+  const tableColumns: KiotColumnDef<TableRecord>[] = useMemo(
+    () => [
+      {
+        key: "name",
+        label: "Phòng / Bàn",
+        hideable: false,
+        render: (table) => (
+          <div>
+            <div className="font-bold text-slate-900">{table.name}</div>
+            {table.note && <div className="text-[11px] text-slate-500 line-clamp-1">{table.note}</div>}
+          </div>
+        ),
+      },
+      {
+        key: "group",
+        label: "Khu vực",
+        render: (table) => (
+          <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#0066cc]">
+            {table.group}
+          </span>
+        ),
+      },
+      {
+        key: "capacity",
+        label: "Số ghế",
+        align: "right",
+        render: (table) => (
+          <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-slate-700">
+            <Users size={12} /> {table.capacity}
+          </span>
+        ),
+      },
+      {
+        key: "qrToken",
+        label: "Mã QR đặt món",
+        render: (table) => (
+          <div className="flex items-center gap-1">
+            <Link
+              href={`/order/${encodeURIComponent(table.qrToken)}`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-[#0066cc] hover:bg-blue-100"
+            >
+              <QrCode size={12} />
+              <span className="max-w-[110px] truncate">{table.qrToken}</span>
+              <ExternalLink size={10} />
+            </Link>
+            <span className="rounded bg-slate-100 px-1 py-0.5 text-[10px] font-bold text-slate-600">
+              v{table.qrVersion}
+            </span>
+          </div>
+        ),
+      },
+      {
+        key: "status",
+        label: "Trạng thái",
+        render: (table) => (
+          <button
+            type="button"
+            disabled={togglingId === table.id}
+            onClick={(e) => {
+              e.stopPropagation();
+              void toggleStatus(table);
+            }}
+            className={`rounded px-2 py-0.5 text-[11px] font-black transition disabled:opacity-50 ${
+              table.status === "OCCUPIED"
+                ? "bg-amber-200 text-amber-900 hover:bg-amber-300"
+                : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+            }`}
+          >
+            {formatTableStatusLabel(table.status)}
+          </button>
+        ),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [togglingId],
+  );
 
   return (
     <AppShell
