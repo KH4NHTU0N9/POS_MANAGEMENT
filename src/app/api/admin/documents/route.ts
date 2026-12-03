@@ -108,6 +108,12 @@ function formatDocumentStatus(type: DocumentType, status: DocumentStatus): strin
     return "Chờ duyệt";
   }
 
+  if (type === DocumentType.PRODUCTION) {
+    if (status === DocumentStatus.COMPLETED) return "Đã hoàn thành SX";
+    if (status === DocumentStatus.DRAFT) return "Phiếu tạm";
+    return "Đang chế biến";
+  }
+
   if (status === DocumentStatus.DRAFT) return "Phiếu tạm";
   if (status === DocumentStatus.IN_TRANSIT) return "Đang vận chuyển";
   if (status === DocumentStatus.COMPLETED) return "Hoàn thành";
@@ -204,6 +210,12 @@ const CreateDocumentSchema = z.object({
   purpose: InternalUsePurposeSchema.nullable().optional(),
   recipient: z.string().trim().max(120).nullable().optional(),
   department: z.string().trim().max(120).nullable().optional(),
+  targetVariantId: z.string().uuid().nullable().optional(),
+  targetProductName: z.string().trim().max(160).nullable().optional(),
+  targetQuantity: z.number().finite().min(0).nullable().optional(),
+  invoiceNo: z.string().trim().max(60).nullable().optional(),
+  invoiceSerial: z.string().trim().max(40).nullable().optional(),
+  vatRate: z.number().finite().min(0).max(100).nullable().optional(),
   items: z.number().int("Số mặt hàng phải là số nguyên").min(0).optional(),
   itemCount: z.number().int("Số mặt hàng phải là số nguyên").min(0).optional(),
   total: z.number().finite().min(0, "Tổng giá trị không được âm").optional(),
@@ -217,6 +229,7 @@ const CreateDocumentSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phải có định dạng YYYY-MM-DD")
     .optional(),
   status: z.string().trim().min(1).max(40).optional(),
+  metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   lines: z.array(DocumentLineInputSchema).max(500).optional(),
 });
 
@@ -235,6 +248,12 @@ const UpdateDocumentSchema = z.object({
   purpose: InternalUsePurposeSchema.nullable().optional(),
   recipient: z.string().trim().max(120).nullable().optional(),
   department: z.string().trim().max(120).nullable().optional(),
+  targetVariantId: z.string().uuid().nullable().optional(),
+  targetProductName: z.string().trim().max(160).nullable().optional(),
+  targetQuantity: z.number().finite().min(0).nullable().optional(),
+  invoiceNo: z.string().trim().max(60).nullable().optional(),
+  invoiceSerial: z.string().trim().max(40).nullable().optional(),
+  vatRate: z.number().finite().min(0).max(100).nullable().optional(),
   items: z.number().int().min(0).optional(),
   itemCount: z.number().int().min(0).optional(),
   total: z.number().finite().min(0).optional(),
@@ -248,6 +267,7 @@ const UpdateDocumentSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phải có định dạng YYYY-MM-DD")
     .optional(),
   status: z.string().trim().min(1).max(40).optional(),
+  metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   lines: z.array(DocumentLineInputSchema).max(500).optional(),
 });
 
@@ -489,6 +509,14 @@ function serializeDocument(
     purpose: typeof metaRec.purpose === "string" ? metaRec.purpose : null,
     recipient: typeof metaRec.recipient === "string" ? metaRec.recipient : null,
     department: typeof metaRec.department === "string" ? metaRec.department : null,
+    targetVariantId: typeof metaRec.targetVariantId === "string" ? metaRec.targetVariantId : null,
+    targetProductName:
+      typeof metaRec.targetProductName === "string" ? metaRec.targetProductName : null,
+    targetQuantity:
+      typeof metaRec.targetQuantity === "number" ? metaRec.targetQuantity : null,
+    invoiceNo: typeof metaRec.invoiceNo === "string" ? metaRec.invoiceNo : null,
+    invoiceSerial: typeof metaRec.invoiceSerial === "string" ? metaRec.invoiceSerial : null,
+    vatRate: typeof metaRec.vatRate === "number" ? metaRec.vatRate : null,
     fromBranchId: doc.fromBranchId ?? null,
     toBranchId: doc.toBranchId ?? null,
     fromBranch: doc.fromBranchId
