@@ -223,19 +223,30 @@ export default function AdminInternalUsePage() {
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const recQ = recipientFilter.trim().toLowerCase();
     return docs.filter((d) => {
       if (statusFilter !== "ALL" && d.rawStatus !== statusFilter) return false;
       if (purposeFilter !== "ALL" && (d.purpose ?? "OTHER") !== purposeFilter) return false;
+      if (creatorFilter !== "ALL" && (d.auditor || "").trim() !== creatorFilter) return false;
+      if (recQ) {
+        const hay = `${d.recipient ?? ""} ${d.department ?? ""}`.toLowerCase();
+        if (!hay.includes(recQ)) return false;
+      }
+      if (!showAllTime) {
+        if (fromDate && d.createdDate < fromDate) return false;
+        if (toDate && d.createdDate > toDate) return false;
+      }
       if (!q) return true;
       return (
         d.code.toLowerCase().includes(q) ||
         d.reason.toLowerCase().includes(q) ||
         (d.recipient ?? "").toLowerCase().includes(q) ||
         (d.department ?? "").toLowerCase().includes(q) ||
+        (d.auditor ?? "").toLowerCase().includes(q) ||
         d.warehouse.toLowerCase().includes(q)
       );
     });
-  }, [docs, purposeFilter, search, statusFilter]);
+  }, [creatorFilter, docs, fromDate, purposeFilter, recipientFilter, search, showAllTime, statusFilter, toDate]);
 
   const kpis = useMemo(() => {
     let completedCount = 0;
@@ -548,7 +559,12 @@ export default function AdminInternalUsePage() {
   );
 
   const activeFilterCount =
-    (statusFilter !== "ALL" ? 1 : 0) + (purposeFilter !== "ALL" ? 1 : 0);
+    (statusFilter !== "ALL" ? 1 : 0) +
+    (purposeFilter !== "ALL" ? 1 : 0) +
+    (creatorFilter !== "ALL" ? 1 : 0) +
+    (recipientFilter.trim() ? 1 : 0) +
+    (fromDate ? 1 : 0) +
+    (toDate ? 1 : 0);
 
   return (
     <AppShell
@@ -633,6 +649,76 @@ export default function AdminInternalUsePage() {
                 <option value="COMPLETED">Đã xuất dùng</option>
                 <option value="CANCELLED">Đã hủy</option>
               </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">Người tạo / Xuất kho</label>
+              <select
+                value={creatorFilter}
+                onChange={(e) => setCreatorFilter(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              >
+                <option value="ALL">Tất cả nhân sự</option>
+                {creatorOptions.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">Khoảng ngày lập</label>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => {
+                    setShowAllTime(false);
+                    setFromDate(e.target.value);
+                  }}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                />
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => {
+                    setShowAllTime(false);
+                    setToDate(e.target.value);
+                  }}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+        }
+        showAllTimeButton
+        onAllTimeFilter={() => {
+          setShowAllTime((prev) => !prev);
+          setFromDate("");
+          setToDate("");
+        }}
+        advancedSearch={
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                Người nhận / Bộ phận sử dụng
+              </label>
+              <input
+                value={recipientFilter}
+                onChange={(e) => setRecipientFilter(e.target.value)}
+                placeholder="VD: Bếp nóng, Quầy bar, Nguyễn A..."
+                className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                Tìm nhanh lý do / kho xuất
+              </label>
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Nhập mã phiếu hoặc ghi chú..."
+                className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+              />
             </div>
           </div>
         }
