@@ -986,31 +986,34 @@ export default function InvoicesPage() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={page <= 1 || loading || refreshing}
-                  onClick={() => {
-                    setRefreshing(true);
-                    setPage((p) => Math.max(1, p - 1));
-                  }}
-                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
+                  onClick={() => setPrintingInvoice(inv)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
                 >
-                  <ChevronLeft size={14} />
-                  Trước
+                  <Printer size={13} /> In lại hóa đơn
                 </button>
-                <button
-                  type="button"
-                  disabled={page >= totalPages || loading || refreshing}
-                  onClick={() => {
-                    setRefreshing(true);
-                    setPage((p) => Math.min(totalPages, p + 1));
-                  }}
-                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc] disabled:opacity-50"
-                >
-                  Sau
-                  <ChevronRight size={14} />
-                </button>
+                {inv.status !== "Đã hủy" && inv.status !== "Đã thanh toán" && (
+                  <button
+                    type="button"
+                    disabled={busyId === inv.id}
+                    onClick={() => void runInvoiceAction(inv, "mark_paid")}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white"
+                  >
+                    <Wallet size={13} /> Xác nhận thu đủ
+                  </button>
+                )}
+                {inv.status !== "Đã hủy" && !isLedgerPosted(inv) && (
+                  <button
+                    type="button"
+                    disabled={busyId === inv.id}
+                    onClick={() => void runInvoiceAction(inv, "post_ledger")}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white"
+                  >
+                    <CheckCircle2 size={13} /> Hạch toán
+                  </button>
+                )}
               </div>
-            </div>
-          </div>
+            )}
+          />
         )}
 
         {tab === "tax" && (
