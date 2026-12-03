@@ -3212,135 +3212,132 @@ export default function EnterpriseMenuPage() {
                   </div>
                 )}
 
-                  return (
-                    <div
-                      key={product.id}
-                      className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCollapsedProductIds((prev) => ({
-                                ...prev,
-                                [product.id]: !prev[product.id],
-                              }))
-                            }
-                            aria-label={isCollapsed ? "Mở rộng biến thể" : "Thu gọn biến thể"}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
-                          >
-                            {isCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-                          </button>
-                          <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
-                            {product.imageUrl ? (
-                              /* eslint-disable-next-line @next/next/no-img-element */
-                              <img
-                                src={product.imageUrl}
-                                alt={product.name}
-                                loading="lazy"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center bg-slate-100 text-slate-400">
-                                <ImagePlus size={16} />
-                              </div>
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-base font-black text-slate-900">
-                                {product.name}
-                              </span>
-                              <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-bold text-[#0066cc]">
-                                {product.category.name}
-                              </span>
-                              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                                {STATION_LABELS[product.kitchenStation] ?? product.kitchenStation}
-                              </span>
-                              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                                Thuế: {product.taxCategory.name}
-                              </span>
-                              <span className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                                ĐVT: {product.unit || "Phần"}
-                              </span>
-                              {product.allowDecimalQty && (
-                                <span className="inline-flex items-center gap-1 rounded bg-cyan-100 px-2 py-0.5 text-xs font-bold text-cyan-900">
-                                  <Scale size={11} />
-                                  Kg / Thập phân
-                                </span>
-                              )}
-                              {product.isOpenPrice && (
-                                <span className="inline-flex items-center gap-1 rounded bg-purple-100 px-2 py-0.5 text-xs font-bold text-purple-800">
-                                  <Sparkles size={11} />
-                                  Thời giá
-                                </span>
-                              )}
-                              {product.productType === "TIMED_SERVICE" && (
-                                <span className="inline-flex items-center gap-1 rounded bg-teal-100 px-2 py-0.5 text-xs font-bold text-teal-900">
-                                  <Clock3 size={11} />
-                                  Tính giờ · {formatVnd(product.hourlyRate ?? 0)}/giờ · Block{" "}
-                                  {product.billingUnitMinutes ?? 15}p
-                                </span>
-                              )}
-                              <span
-                                className={`rounded px-2 py-0.5 text-xs font-bold ${
-                                  product.isActive
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : "bg-amber-100 text-amber-800"
-                                }`}
-                              >
-                                {product.isActive ? "Đang bán" : "Tạm dừng"}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 text-xs font-medium text-slate-500">
-                              {product.variants.length} biến thể · {product.modifierGroups.length}{" "}
-                              nhóm topping
-                              {product.description ? ` · ${product.description}` : ""}
-                            </div>
-                          </div>
-                        </div>
+                {drawerTab === "variants" && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-bold text-slate-800">Danh sách Size / Biến thể</h4>
+                      {isHqAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingVariantProductId(
+                              addingVariantProductId === product.id ? null : product.id,
+                            );
+                            setNewVariantName("");
+                            setNewVariantSku("");
+                            setNewVariantPrice(String(product.variants[0]?.price ?? 0));
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-bold text-[#0066cc]"
+                        >
+                          <Plus size={12} /> Thêm biến thể
+                        </button>
+                      )}
+                    </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {isHqAdmin && (
-                            <>
+                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                      {product.variants.map((variant) => (
+                        <div
+                          key={variant.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                        >
+                          <div>
+                            <div className="font-bold text-slate-900">
+                              {variant.name || "Mặc định"}{" "}
+                              <span className="font-mono text-[11px] font-normal text-slate-500">
+                                ({variant.sku})
+                              </span>
+                            </div>
+                            <div className="font-black text-[#0066cc]">{formatVnd(variant.price)}</div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy86Id === variant.id}
+                              onClick={() =>
+                                void handleToggle86(
+                                  "VARIANT",
+                                  variant.id,
+                                  variant.isAvailable,
+                                  `${product.name}${variant.name ? ` (${variant.name})` : ""}`,
+                                )
+                              }
+                              className={`rounded px-2 py-1 text-[11px] font-bold ${
+                                variant.isAvailable
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-rose-600 text-white"
+                              }`}
+                            >
+                              {variant.isAvailable ? "Còn hàng" : "Hết 86"}
+                            </button>
+                            {isHqAdmin && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setCollapsedProductIds((prev) => ({
-                                    ...prev,
-                                    [product.id]: false,
-                                  }));
-                                  setAddingVariantProductId(isAddingVar ? null : product.id);
-                                  setNewVariantName("");
-                                  setNewVariantSku("");
-                                  setNewVariantPrice(String(product.variants[0]?.price ?? 0));
+                                  setEditingVariant({ productName: product.name, variant });
+                                  setEditVarName(variant.name ?? "");
+                                  setEditVarSku(variant.sku);
+                                  setEditVarPrice(String(variant.price));
+                                  setEditVarActive(variant.isActive);
                                 }}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-[#0066cc] hover:bg-blue-100"
+                                className="rounded border border-slate-200 p-1.5 text-slate-600 hover:text-[#0066cc]"
                               >
-                                <Plus size={14} />
-                                Thêm biến thể (Size)
+                                <Pencil size={12} />
                               </button>
+                            )}
+                            {isHqAdmin && product.variants.length > 1 && (
                               <button
                                 type="button"
-                                onClick={() => openEditProductModal(product)}
-                                title="Sửa sản phẩm"
-                                aria-label={`Sửa ${product.name}`}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+                                onClick={() => void handleDeleteVariant(variant)}
+                                className="rounded border border-slate-200 p-1.5 text-rose-600 hover:bg-rose-50"
                               >
-                                <Pencil size={14} />
+                                <Trash2 size={12} />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeletingProduct(product)}
-                                title="Xóa sản phẩm"
-                                aria-label={`Xóa ${product.name}`}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-rose-700 hover:border-rose-300 hover:bg-rose-50"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </>
-                          )}
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {addingVariantProductId === product.id && isHqAdmin && (
+                      <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+                        <div className="font-bold text-[#0066cc]">Thêm biến thể mới</div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            value={newVariantSku}
+                            onChange={(e) => setNewVariantSku(e.target.value)}
+                            placeholder="SKU (tự sinh)"
+                            className="h-8 rounded border border-slate-300 bg-white px-2 font-mono text-xs"
+                          />
+                          <input
+                            value={newVariantName}
+                            onChange={(e) => setNewVariantName(e.target.value)}
+                            placeholder="Size L / Nóng"
+                            className="h-8 rounded border border-slate-300 bg-white px-2 text-xs"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={newVariantPrice}
+                            onChange={(e) => setNewVariantPrice(e.target.value)}
+                            className="h-8 rounded border border-slate-300 bg-white px-2 text-right text-xs"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAddingVariantProductId(null)}
+                            className="h-7 rounded border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingVariant}
+                            onClick={() => void handleAddVariantSubmit(product.id)}
+                            className="inline-flex h-7 items-center gap-1 rounded bg-[#0066cc] px-3 text-xs font-bold text-white"
+                          >
+                            <Save size={12} /> Lưu Size
+                          </button>
                         </div>
                       </div>
 
