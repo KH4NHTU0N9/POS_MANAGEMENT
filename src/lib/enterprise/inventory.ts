@@ -990,11 +990,12 @@ export async function applyInventoryDocumentStockInTx(
     return { applied: true, lineVariances: [], totalVariance: 0 };
   }
 
-  // 2. OUTBOUND: PURCHASE_RETURN / WASTE / INTERNAL_USE
+  // 2. OUTBOUND: PURCHASE_RETURN / WASTE / INTERNAL_USE / PRODUCTION (ingredient consumption)
   if (
     document.type === DocumentType.PURCHASE_RETURN ||
     document.type === DocumentType.WASTE ||
-    document.type === DocumentType.INTERNAL_USE
+    document.type === DocumentType.INTERNAL_USE ||
+    document.type === DocumentType.PRODUCTION
   ) {
     const requiredByMaterial = new Map<string, number>();
     for (const line of orderedLines) {
@@ -1036,7 +1037,9 @@ export async function applyInventoryDocumentStockInTx(
         ? TransactionType.WASTE
         : document.type === DocumentType.INTERNAL_USE
           ? TransactionType.INTERNAL_USE
-          : TransactionType.ADJUSTMENT;
+          : document.type === DocumentType.PRODUCTION
+            ? TransactionType.PRODUCTION
+            : TransactionType.ADJUSTMENT;
 
     const consumedLines: Array<{
       lineId?: string;
@@ -1716,7 +1719,7 @@ export async function postInventoryConsumptionLedgerInTx(
     branchId: string;
     documentId: string;
     code: string;
-    type: "WASTE" | "INTERNAL_USE";
+    type: "WASTE" | "INTERNAL_USE" | "PRODUCTION";
     amount: number;
     reason?: string | null;
     purpose?: InternalUsePurpose | null;
@@ -1728,7 +1731,9 @@ export async function postInventoryConsumptionLedgerInTx(
       ? params.purpose === "TASTING_SAMPLE"
         ? "641"
         : "642"
-      : "811";
+      : params.type === "PRODUCTION"
+        ? "621"
+        : "811";
   const credit = "152";
   const doc = params.code;
 
@@ -1752,7 +1757,9 @@ export async function postInventoryConsumptionLedgerInTx(
   const note =
     params.type === "INTERNAL_USE"
       ? `[INTERNAL_USE] Xuất dùng nội bộ ${doc}${cleanReason ? `: ${cleanReason}` : ""}`
-      : `[WASTE] Xuất hủy kho ${doc}${cleanReason ? `: ${cleanReason}` : ""}`;
+      : params.type === "PRODUCTION"
+        ? `[PRODUCTION] Xuất chế biến / sản xuất ${doc}${cleanReason ? `: ${cleanReason}` : ""}`
+        : `[WASTE] Xuất hủy kho ${doc}${cleanReason ? `: ${cleanReason}` : ""}`;
 
   await tx.accountingEntry.create({
     data: {
