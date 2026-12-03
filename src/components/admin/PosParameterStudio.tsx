@@ -910,3 +910,98 @@ export function PosParameterStudio({
                 </>
               )}
 
+              {modal === "display_slides" && (
+                <>
+                  <div className="space-y-1.5">
+                    {slides.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-slate-500">
+                        Chưa có slide tùy chỉnh (đang hiển thị Khuyến mại đang chạy + Món nổi bật).
+                      </div>
+                    ) : (
+                      slides.map((sl) => (
+                        <div key={sl.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5">
+                          <div>
+                            <div className="font-bold text-slate-900">{sl.title}</div>
+                            <div className="text-[11px] text-slate-500">{sl.subtitle}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSlides((l) => l.filter((x) => x.id !== sl.id))}
+                            className="text-rose-600"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      placeholder="Tiêu đề slide"
+                      value={slideDraft.title}
+                      onChange={(e) => setSlideDraft((p) => ({ ...p, title: e.target.value }))}
+                      className="h-9 rounded-lg border border-slate-200 px-2.5"
+                    />
+                    <input
+                      placeholder="Nhãn (VD: HOT / COMBO)"
+                      value={slideDraft.badge}
+                      onChange={(e) => setSlideDraft((p) => ({ ...p, badge: e.target.value }))}
+                      className="h-9 rounded-lg border border-slate-200 px-2.5"
+                    />
+                  </div>
+                  <input
+                    placeholder="Mô tả khuyến mãi / URL ảnh (nếu có)"
+                    value={slideDraft.subtitle}
+                    onChange={(e) => setSlideDraft((p) => ({ ...p, subtitle: e.target.value }))}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!slideDraft.title.trim()) return;
+                        setSlides((l) => [
+                          ...l,
+                          { id: `sl-${Date.now()}`, ...slideDraft, title: slideDraft.title.trim() },
+                        ]);
+                        setSlideDraft({ title: "", subtitle: "", badge: "ƯU ĐÃI", imageUrl: "" });
+                      }}
+                      className="h-9 flex-1 rounded-lg border border-slate-300 font-bold text-slate-700"
+                    >
+                      + Thêm vào danh sách
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={async () => {
+                        await upsertSetting(
+                          "display.slides",
+                          "Cửa hàng",
+                          "Slide Màn hình phụ (/display)",
+                          JSON.stringify(slides),
+                          true,
+                        );
+                        setModal(null);
+                      }}
+                      className="h-9 flex-1 rounded-lg bg-[#0066cc] font-bold text-white"
+                    >
+                      Lưu slide (/display)
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {modal === "scale_config" && (
+                <>
+                  <label className="flex items-center gap-2 font-bold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={scaleCfg.enabled}
+                      onChange={(e) => setScaleCfg((p) => ({ ...p, enabled: e.target.checked }))}
+                    />
+                    Bật đọc mã vạch từ cân điện tử
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600">Tiền tố mã vạch</label>
+                      <input
