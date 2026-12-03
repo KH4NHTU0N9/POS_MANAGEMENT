@@ -280,3 +280,73 @@ export function PosMenuDrawerModal({
           {modal === "receipt_voucher" && (
             <form onSubmit={(e) => void handleSubmitReceipt(e)} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
+                {(["PAY_IN", "PAY_OUT"] as const).map((tp) => (
+                  <button
+                    key={tp}
+                    type="button"
+                    onClick={() => setReceiptType(tp)}
+                    className={`h-9 rounded-lg border font-bold ${
+                      receiptType === tp
+                        ? tp === "PAY_IN"
+                          ? "border-emerald-500 bg-emerald-50 text-emerald-800"
+                          : "border-rose-500 bg-rose-50 text-rose-800"
+                        : "border-slate-200 bg-white text-slate-700"
+                    }`}
+                  >
+                    {tp === "PAY_IN" ? "Phiếu thu tiền (+)" : "Phiếu chi két (-)"}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700">Số tiền (VNĐ)</label>
+                <input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  value={receiptAmount}
+                  onChange={(e) => setReceiptAmount(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-black text-[#0066cc]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700">Lý do / Diễn giải</label>
+                <input
+                  value={receiptReason}
+                  onChange={(e) => setReceiptReason(e.target.value)}
+                  placeholder="VD: Thu tiền đặt cọc tiệc, Chi mua đá/hành..."
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-semibold"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submittingReceipt}
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0066cc] font-bold text-white hover:bg-[#0052a3]"
+              >
+                {submittingReceipt && <Loader2 size={14} className="animate-spin" />}
+                <span>Ghi sổ quỹ ca hiện tại</span>
+              </button>
+            </form>
+          )}
+
+          {modal === "return_invoice" && (
+            <div className="space-y-3">
+              <input
+                type="search"
+                value={returnSearch}
+                onChange={(e) => setReturnSearch(e.target.value)}
+                placeholder="Tìm mã hóa đơn, khách hàng, bàn..."
+                className="h-9 w-full rounded-lg border border-slate-300 px-3 font-semibold"
+              />
+              {loadingPaid ? (
+                <div className="py-8 text-center text-slate-500">Đang tải hóa đơn đã thanh toán...</div>
+              ) : (
+                <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                  {paidOrders
+                    .filter((o) => {
+                      const q = returnSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        o.id.toLowerCase().includes(q) ||
+                        (o.customer?.name || "").toLowerCase().includes(q) ||
+                        (o.table?.name || "").toLowerCase().includes(q)
+                      );
