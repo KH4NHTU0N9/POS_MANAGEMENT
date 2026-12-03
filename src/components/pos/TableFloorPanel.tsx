@@ -32,6 +32,8 @@ type TableFloorPanelProps = {
   activeDraft: DraftSale | undefined;
   loadingData: boolean;
   visible: boolean;
+  autoOpenMenu?: boolean;
+  onToggleAutoOpenMenu?: (next: boolean) => void;
   onSelectTable: (tableId: string) => void;
   onRefresh: () => void;
   onOpenSplitMergeTransfer: () => void;
@@ -45,6 +47,8 @@ export function TableFloorPanel({
   activeDraft,
   loadingData,
   visible,
+  autoOpenMenu = true,
+  onToggleAutoOpenMenu,
   onSelectTable,
   onRefresh,
   onOpenSplitMergeTransfer,
@@ -188,6 +192,18 @@ export function TableFloorPanel({
             </button>
           ))}
         </div>
+
+        {onToggleAutoOpenMenu && (
+          <label className="flex cursor-pointer items-center justify-between rounded-md bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-600 hover:text-[#0066cc]">
+            <span>Mở thực đơn khi chọn bàn</span>
+            <input
+              type="checkbox"
+              checked={autoOpenMenu}
+              onChange={(e) => onToggleAutoOpenMenu(e.target.checked)}
+              className="h-3.5 w-3.5 accent-[#0066cc]"
+            />
+          </label>
+        )}
       </div>
 
       {/* Table Grid */}
