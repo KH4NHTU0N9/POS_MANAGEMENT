@@ -1392,40 +1392,75 @@ export default function AdminTablesPage() {
           : undefined}
       </KiotWorkspaceLayout>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Tổng bàn</div>
-            <div className="mt-2 text-2xl font-black text-slate-900">{summary.all}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Bàn trống</div>
-            <div className="mt-2 text-2xl font-black text-emerald-700">{summary.available}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Đang phục vụ</div>
-            <div className="mt-2 text-2xl font-black text-amber-700">{summary.occupied}</div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Thông báo</div>
-            <div className="mt-2 text-sm font-bold text-[#0066cc]">{notice}</div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[340px_1fr]">
+      {createOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creating) setCreateOpen(false);
+          }}
+        >
           <form
             onSubmit={(event) => void handleCreate(event)}
             noValidate
-            className="h-fit rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl text-xs space-y-3"
           >
-            <h3 className="text-base font-black text-slate-900">Tạo phòng/bàn mới</h3>
-            <p className="mt-1 text-xs font-medium text-slate-600">
-              Để trống QR token để hệ thống tự sinh mã bảo mật 128-bit ngẫu nhiên.
-            </p>
-            <div className="mt-4 space-y-3">
-              {createError && (
-                <div
-                  role="alert"
-                  className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Tạo phòng/bàn mới</h3>
+                <p className="text-[11px] text-slate-500">
+                  Để trống QR token để hệ thống tự sinh mã bảo mật 128-bit.
+                </p>
+              </div>
+              <button type="button" onClick={() => setCreateOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {createError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-800"
+              >
+                <AlertCircle size={15} className="shrink-0" />
+                <span>{createError}</span>
+              </div>
+            )}
+            <div>
+              <label htmlFor="table-create-name" className="block font-bold uppercase text-slate-700">
+                Tên bàn <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="table-create-name"
+                required
+                value={draft.name}
+                onChange={(event) => setDraft((prev) => ({ ...prev, name: event.target.value }))}
+                placeholder="VD: Bàn 05"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              />
+            </div>
+            <div>
+              <label htmlFor="table-create-qr" className="block font-bold uppercase text-slate-700">
+                QR token (tùy chọn)
+              </label>
+              <input
+                id="table-create-qr"
+                value={draft.qrToken}
+                onChange={(event) => setDraft((prev) => ({ ...prev, qrToken: event.target.value }))}
+                placeholder="Tự sinh mã 128-bit nếu để trống"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="table-create-group" className="block font-bold uppercase text-slate-700">
+                  Khu vực
+                </label>
+                <select
+                  id="table-create-group"
+                  value={draft.group}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, group: event.target.value }))}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
                 >
                   <AlertCircle size={15} className="shrink-0" />
                   <span>{createError}</span>
