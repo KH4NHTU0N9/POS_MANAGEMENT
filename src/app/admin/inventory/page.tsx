@@ -1006,30 +1006,42 @@ export default function AdminInventoryPage() {
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="inv-expiry"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700"
-                  >
-                    Hạn sử dụng lô mới (tùy chọn)
-                  </label>
-                  <input
-                    id="inv-expiry"
-                    type="date"
-                    value={expiryDate}
-                    onChange={(event) => setExpiryDate(event.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#0066cc]"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#0066cc] px-4 text-sm font-bold text-white hover:bg-[#0052a3] disabled:opacity-50"
-                >
-                  {creating ? (
-                    <Loader2 size={16} className="animate-spin" />
+                  <h4 className="mb-2 font-bold text-slate-800">
+                    Các lô hàng FEFO ({item.stockBatches.length})
+                  </h4>
+                  {item.stockBatches.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-slate-400">
+                      Chưa có lô StockBatch nào còn tồn.
+                    </div>
                   ) : (
-                    <PackagePlus size={16} />
+                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                      {item.stockBatches.map((b) => (
+                        <div key={b.id} className="flex items-center justify-between px-3 py-2">
+                          <div>
+                            <div className="font-mono font-bold text-slate-800">
+                              {b.id.slice(0, 8).toUpperCase()} ·{" "}
+                              <span
+                                className={
+                                  b.isExpired
+                                    ? "text-rose-700"
+                                    : b.isNearExpiry
+                                      ? "text-amber-700"
+                                      : "text-emerald-700"
+                                }
+                              >
+                                HSD: {formatDateShort(b.expiryDate)}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Nhập {formatDateShort(b.receivedDate)} · Giá {formatVnd(b.unitCost)}
+                            </div>
+                          </div>
+                          <div className="font-bold tabular-nums text-slate-900">
+                            {b.remainingQty.toLocaleString("vi-VN")} {item.unit}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   )}
                   {creating ? "Đang lưu..." : "Lưu nguyên liệu"}
                 </button>
