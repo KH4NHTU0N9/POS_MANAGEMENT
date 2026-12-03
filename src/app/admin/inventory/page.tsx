@@ -1043,56 +1043,6 @@ export default function AdminInventoryPage() {
                       ))}
                     </div>
                   )}
-                  {creating ? "Đang lưu..." : "Lưu nguyên liệu"}
-                </button>
-              </div>
-            </form>
-
-            <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-              <div className="border-b border-slate-200 p-4">
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  <div className="relative flex-1">
-                    <Search
-                      size={16}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
-                    />
-                    <input
-                      type="search"
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder="Tìm tên nguyên liệu, đơn vị..."
-                      aria-label="Tìm kiếm nguyên liệu"
-                      className="h-10 w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-[#0066cc]"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setOnlyLowStock((prev) => !prev)}
-                      aria-pressed={onlyLowStock}
-                      className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
-                        onlyLowStock
-                          ? "bg-rose-600 text-white"
-                          : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      <AlertTriangle size={14} />
-                      Dưới ngưỡng ({lowStockCount})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOnlyExpiredAlert((prev) => !prev)}
-                      aria-pressed={onlyExpiredAlert}
-                      className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
-                        onlyExpiredAlert
-                          ? "bg-amber-600 text-white"
-                          : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      <CalendarClock size={14} />
-                      Cảnh báo HSD
-                    </button>
-                  </div>
                 </div>
               </div>
 
