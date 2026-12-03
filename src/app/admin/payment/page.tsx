@@ -200,3 +200,68 @@ export default function AdminPaymentPage() {
             href="/display"
             target="_blank"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-blue-300 hover:text-[#0066cc]"
+          >
+            <span>Màn hình phụ khách</span>
+            <ExternalLink size={13} />
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadConfig()}
+            disabled={loading}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#0066cc]"
+            aria-label="Tải lại"
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSave()}
+            disabled={saving || loading}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-4 text-xs font-bold text-white hover:bg-[#0052a3] disabled:opacity-60"
+          >
+            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            <span>Lưu thiết lập</span>
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {error && (
+          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+            <AlertCircle size={15} />
+            <span>{error}</span>
+          </div>
+        )}
+        {notice && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 size={15} />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="space-y-4 lg:col-span-2">
+            {/* VietQR Bank Form */}
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                <Landmark size={17} className="text-[#0066cc]" />
+                <h2 className="text-sm font-black text-slate-900">
+                  1. Tài khoản nhận VietQR (Napas 247)
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Ngân hàng thụ hưởng
+                  </label>
+                  <select
+                    value={vietQr.bankBin}
+                    onChange={(e) => setVietQr((v) => ({ ...v, bankBin: e.target.value }))}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold"
+                  >
+                    {BANK_OPTIONS.map((b) => (
+                      <option key={b.bin} value={b.bin}>
+                        {b.label}
+                      </option>
+                    ))}
