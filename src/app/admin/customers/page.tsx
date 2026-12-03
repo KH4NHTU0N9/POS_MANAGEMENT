@@ -1108,27 +1108,73 @@ export default function CustomersPage() {
                 </div>
               </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Tổng công nợ khách
-            </div>
-            <div className="mt-2 text-2xl font-black text-amber-700">
-              {formatVnd(displaySummary.totalDebt)}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-500">
-              Công nợ phải thu TK 131
-            </div>
-          </div>
-        </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Trạng thái</label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                >
+                  <option value="Tất cả">Tất cả trạng thái</option>
+                  {STATUSES.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        {/* Search + Tier Filter Pills + Status/Debt Filters */}
-        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-            <div className="relative flex-1">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
-                size={17}
-              />
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Loại khách hàng</label>
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value as "ALL" | "INDIVIDUAL" | "COMPANY")}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                >
+                  <option value="ALL">Cá nhân &amp; Doanh nghiệp</option>
+                  <option value="INDIVIDUAL">Khách cá nhân</option>
+                  <option value="COMPANY">Công ty (Xuất VAT)</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-xs font-bold text-amber-900">
+                <input
+                  type="checkbox"
+                  checked={onlyDebt}
+                  onChange={(e) => setOnlyDebt(e.target.checked)}
+                />
+                Chỉ lọc khách còn công nợ
+              </label>
+            </div>
+          }
+          showAllTimeButton
+          onAllTimeFilter={() => {
+            setOnlyDebt(false);
+            setTierFilter("Tất cả");
+            setStatusFilter("Tất cả");
+            setTypeFilter("ALL");
+          }}
+          activeFilterCount={activeFilterCount}
+          onResetFilters={() => {
+            setQuery("");
+            setTierFilter("Tất cả");
+            setStatusFilter("Tất cả");
+            setOnlyDebt(false);
+            setTypeFilter("ALL");
+            setAdvAddress("");
+            setPage(1);
+          }}
+          searchValue={query}
+          onSearchChange={(val) => {
+            setQuery(val);
+            setPage(1);
+          }}
+          searchPlaceholder="Tìm mã khách, họ tên, số điện thoại, nhóm..."
+          advancedSearch={
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                Lọc nâng cao theo Email / Mã số thuế / Địa chỉ
+              </label>
               <input
                 type="search"
                 value={query}
