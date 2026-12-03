@@ -483,18 +483,18 @@ export default function EnterpriseDashboard() {
     if (chartGranularity === "hour" && range === "today") {
       return (stats?.revenueByHour ?? []).map((item) => ({
         label: item.hour,
-        value: chartMode === "revenue" ? item.revenue : item.orders,
+        value: pickValue(item),
       }));
     }
     if (chartGranularity === "weekday") {
       return (stats?.revenueByWeekday ?? []).map((item) => ({
         label: item.weekday,
-        value: chartMode === "revenue" ? item.revenue : item.orders,
+        value: pickValue(item),
       }));
     }
     return (stats?.revenueByDay ?? []).map((item) => ({
       label: item.day,
-      value: chartMode === "revenue" ? item.revenue : item.orders,
+      value: pickValue(item),
     }));
   }, [
     chartGranularity,
@@ -504,6 +504,55 @@ export default function EnterpriseDashboard() {
     stats?.revenueByHour,
     stats?.revenueByWeekday,
   ]);
+
+  const menuGroupBreakdown = useMemo(() => {
+    const map = new Map<string, { label: string; qty: number; amount: number; estimatedCogs: number }>();
+    for (const p of stats?.topProducts ?? []) {
+      const key = p.categoryName || "Khác";
+      const cur = map.get(key) ?? { label: key, qty: 0, amount: 0, estimatedCogs: 0 };
+      cur.qty += p.qty;
+      cur.amount += p.amount;
+      cur.estimatedCogs += p.estimatedCogs;
+      map.set(key, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [stats?.topProducts]);
+
+  const menuTypeBreakdown = useMemo(() => {
+    const buckets: Record<"FOOD" | "DRINK" | "COMBO" | "SERVICE", { label: string; qty: number; amount: number; estimatedCogs: number }> = {
+      FOOD: { label: "Món ăn / Chế biến", qty: 0, amount: 0, estimatedCogs: 0 },
+      DRINK: { label: "Đồ uống / Pha chế", qty: 0, amount: 0, estimatedCogs: 0 },
+      COMBO: { label: "Combo trọn gói", qty: 0, amount: 0, estimatedCogs: 0 },
+      SERVICE: { label: "Dịch vụ tính giờ", qty: 0, amount: 0, estimatedCogs: 0 },
+    };
+    for (const p of stats?.topProducts ?? []) {
+      const cat = p.categoryName.toLowerCase();
+      let bucketKey: keyof typeof buckets = "FOOD";
+      if (p.productType === "TIMED_SERVICE") bucketKey = "SERVICE";
+      else if (p.productType === "COMBO") bucketKey = "COMBO";
+      else if (/(đồ uống|uống|trà|cà phê|coffee|nước|bia|bar|sinh tố|cocktail)/i.test(cat)) {
+        bucketKey = "DRINK";
+      }
+      buckets[bucketKey].qty += p.qty;
+      buckets[bucketKey].amount += p.amount;
+      buckets[bucketKey].estimatedCogs += p.estimatedCogs;
+    }
+    return Object.values(buckets).filter((b) => b.qty > 0 || b.amount > 0);
+  }, [stats?.topProducts]);
+
+  const menuAverages = useMemo(() => {
+    const rows = stats?.topProducts ?? [];
+    const totalQty = rows.reduce((s, r) => s + r.qty, 0);
+    const totalRev = rows.reduce((s, r) => s + r.amount, 0);
+    const drinkEntry = menuTypeBreakdown.find((b) => b.label.startsWith("Đồ uống"));
+    const foodEntry = menuTypeBreakdown.find((b) => b.label.startsWith("Món ăn"));
+    return {
+      totalQty,
+      avgPerItem: totalQty > 0 ? Math.round(totalRev / totalQty) : 0,
+      avgPerFood: foodEntry && foodEntry.qty > 0 ? Math.round(foodEntry.amount / foodEntry.qty) : 0,
+      avgPerDrink: drinkEntry && drinkEntry.qty > 0 ? Math.round(drinkEntry.amount / drinkEntry.qty) : 0,
+    };
+  }, [menuTypeBreakdown, stats?.topProducts]);
 
   const hasChartActivity = useMemo(() => trendData.some((pt) => pt.value > 0), [trendData]);
   const activeRangeMeta = RANGE_OPTIONS.find((opt) => opt.key === range) ?? RANGE_OPTIONS[0];
