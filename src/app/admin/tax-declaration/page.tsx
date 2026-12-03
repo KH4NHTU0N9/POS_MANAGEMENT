@@ -65,3 +65,70 @@ export default function AdminTaxDeclarationPage() {
   const { user, withBranchParam } = useAdminBranch();
   const isAdmin = user?.role === "ADMIN";
 
+  const [range, setRange] = useState<"30d" | "7d" | "today">("30d");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<TaxProfile>(DEFAULT_PROFILE);
+  const [revenue, setRevenue] = useState(0);
+  const [collectedVat, setCollectedVat] = useState(0);
+  const [invoices, setInvoices] = useState<InvoiceSummaryRow[]>([]);
+  const [eInvoices, setEInvoices] = useState<EInvoiceItem[]>([]);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [sumRes, invRes, einvRes, setRes] = await Promise.all([
+        fetch(withBranchParam(`/api/admin/reports/summary?range=${range}`), { cache: "no-store" }),
+        fetch(withBranchParam(`/api/admin/invoices?range=${range}&pageSize=100`), {
+          cache: "no-store",
+        }),
+        fetch(withBranchParam(`/api/admin/e-invoices?pageSize=100`), { cache: "no-store" }),
+        fetch(withBranchParam(`/api/admin/settings?pageSize=200`), { cache: "no-store" }),
+      ]);
+
+      if (sumRes.ok) {
+        const s = (await sumRes.json()) as {
+          kpis?: { revenue?: number; taxTotal?: number };
+        };
+        setRevenue(toNumber(s.kpis?.revenue, 0));
+        setCollectedVat(toNumber(s.kpis?.taxTotal, 0));
+      }
+      if (invRes.ok) {
+        const invData = (await invRes.json()) as { rows?: InvoiceSummaryRow[] };
+        setInvoices(Array.isArray(invData.rows) ? invData.rows : []);
+      }
+      if (einvRes.ok) {
+        const eData = (await einvRes.json()) as { rows?: EInvoiceItem[] };
+        setEInvoices(Array.isArray(eData.rows) ? eData.rows : []);
+      }
+      if (setRes.ok) {
+        const settings = (await setRes.json()) as {
+          rows?: Array<{ key: string; value: string }>;
+        };
+        const row = (settings.rows ?? []).find((r) => r.key === "tax.declaration_profile");
+        if (row?.value) {
+          try {
+            setProfile({ ...DEFAULT_PROFILE, ...(JSON.parse(row.value) as Partial<TaxProfile>) });
+          } catch {
+            setProfile(DEFAULT_PROFILE);
+          }
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể tải dữ liệu kê khai thuế.");
+    } finally {
+      setLoading(false);
+    }
+  }, [range, withBranchParam]);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => clearTimeout(id);
+  }, [loadData]);
+
