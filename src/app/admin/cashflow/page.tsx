@@ -646,12 +646,141 @@ export default function CashflowPage() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => void handleRefresh()}
-              className="rounded-md bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800"
+              onClick={() => {
+                setDraft((prev) => ({
+                  ...prev,
+                  code: `PT-${String(Date.now()).slice(-5)}`,
+                  type: "Thu",
+                  category: "Bán hàng",
+                  createdDate: getVnDateKey(),
+                }));
+                setFormError(null);
+                setFormOpen(true);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
             >
-              Thử lại
+              <PlusCircle size={14} /> Lập phiếu thu
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft((prev) => ({
+                  ...prev,
+                  code: `PC-${String(Date.now()).slice(-5)}`,
+                  type: "Chi",
+                  category: "Chi phí vận hành",
+                  createdDate: getVnDateKey(),
+                }));
+                setFormError(null);
+                setFormOpen(true);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0066cc] px-3 text-xs font-bold text-white hover:bg-[#0052a3]"
+            >
+              <PlusCircle size={14} /> Lập phiếu chi
             </button>
           </div>
+        }
+        columns={columns}
+        rows={filtered}
+        rowKey={(item) => item.id}
+        loading={loading}
+        emptyMessage="Chưa có phiếu thu/chi phù hợp bộ lọc."
+        onRowClick={(item) => setDetailEntry(item)}
+        renderActions={(item) => {
+          const isCancelledOrReversed = item.status === "Đã hủy" || item.isReversed;
+          const cannotReverse = isCancelledOrReversed || item.isReversal;
+          return (
+            <div
+              className="flex items-center justify-end gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setDetailEntry(item)}
+                className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-2 text-[11px] font-bold text-slate-700 hover:text-[#0066cc]"
+              >
+                <Wallet size={12} /> Chi tiết
+              </button>
+              <button
+                type="button"
+                disabled={cannotReverse}
+                onClick={() => {
+                  setCancelError(null);
+                  setCancellingEntry(item);
+                }}
+                title={
+                  item.isReversal
+                    ? "Phiếu đảo bút toán không thể hủy trực tiếp"
+                    : isCancelledOrReversed
+                      ? "Phiếu này đã được hoàn đảo"
+                      : "Tạo phiếu đảo (append-only) để hủy hiệu lực phiếu này"
+                }
+                className="inline-flex h-7 items-center gap-1 rounded bg-rose-100 px-2 text-[11px] font-bold text-rose-800 hover:bg-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <RotateCcw size={11} /> Hoàn đảo
+              </button>
+            </div>
+          );
+        }}
+        detailItem={detailEntry}
+        onCloseDetail={() => setDetailEntry(null)}
+        detailTitle={detailEntry ? `Phiếu ${detailEntry.code}` : ""}
+        detailSubtitle={
+          detailEntry
+            ? `${detailEntry.type} · ${detailEntry.category} · ${detailEntry.createdDate || "—"}`
+            : ""
+        }
+        renderDetail={(entry) => (
+          <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Loại phiếu</dt>
+              <dd className="mt-1 font-bold text-slate-900">{entry.type}</dd>
+            </div>
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Trạng thái sổ cái</dt>
+              <dd className="mt-1 font-bold text-slate-900">
+                {entry.isReversal
+                  ? "Phiếu đảo (Reversal)"
+                  : entry.isReversed
+                    ? `Đã hoàn đảo (${entry.reversedByCode ?? "REV"})`
+                    : entry.status}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Ngày ghi nhận</dt>
+              <dd className="mt-1 font-semibold text-slate-800">{entry.createdDate || "—"}</dd>
+            </div>
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Số tiền</dt>
+              <dd className="mt-1 text-base font-black text-[#0066cc]">{formatVnd(entry.amount)}</dd>
+            </div>
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Khoản mục</dt>
+              <dd className="mt-1 font-semibold text-slate-800">{entry.category}</dd>
+            </div>
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Đối tượng</dt>
+              <dd className="mt-1 font-semibold text-slate-800">{entry.partner}</dd>
+            </div>
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Người tạo</dt>
+              <dd className="mt-1 font-mono text-[11px] font-semibold text-slate-700">
+                {entry.userId || "Hệ thống"}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-bold uppercase text-slate-500">Đơn hàng liên kết</dt>
+              <dd className="mt-1 font-mono text-[11px] font-semibold text-slate-700">
+                {entry.orderId || "Không có"}
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="font-bold uppercase text-slate-500">Ghi chú</dt>
+              <dd className="mt-1 rounded-lg border border-slate-200 bg-slate-50 p-3 font-medium text-slate-800">
+                {entry.note || "Không có ghi chú."}
+              </dd>
+            </div>
+          </dl>
         )}
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
